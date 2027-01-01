@@ -6,8 +6,8 @@ use app::actions::nanos::{open_conversation, retire};
 use app::actions::{goals, groups, routine_runs, routines, spending};
 use app::ai::NanoAgent;
 use app::models::{
-    Exchange, ExchangeStatus, Goal, GoalStatus, ModelConnection, Nano, Provider, Purpose, PushMessage, Routine, Run,
-    RunStatus, TelegramAccount, TelegramOutgoing, Trigger, UsageRecord, User,
+    AwaitedCommand, Exchange, ExchangeStatus, Goal, GoalStatus, ModelConnection, Nano, Provider, Purpose, PushMessage,
+    Routine, Run, RunStatus, TelegramAccount, TelegramOutgoing, Trigger, UsageRecord, User,
 };
 use app::services::sandbox::Sandbox;
 use app::testing::{settle, space_of};
@@ -435,6 +435,36 @@ async fn pausing_calls_off_what_nanos_asked_each_other(app: Application) -> lara
         .await?;
     assert_eq!(open, 0);
     assert_eq!(latest(&second).await?.status, RunStatus::Stopped);
+
+    Ok(())
+}
+
+#[laravel::test(app = server)]
+async fn pausing_ends_the_commands_that_nanos_wait_for(app: Application) -> laravel::Result<()> {
+    let (user, nano) = payer(&app).await?;
+    let sandbox = app.swap(Sandbox::fake());
+    sandbox.go_on(true);
+    let _model = NanoAgent::fake()
+        .script([
+            Reply::call("run_command", json!({ "command": "make" })),
+            Reply::call(
+                "check_command",
+                json!({ "command": "abcdefgh1234", "wake_me": "the build" }),
+            ),
+            Reply::text("I’ll tell you."),
+        ])
+        .prevent_stray_prompts();
+    say(&app, &user, &nano, "Build it").await?;
+    settle(&nano).await?;
+    assert_eq!(AwaitedCommand::query().count().await?, 1);
+
+    app.post("/settings/pause").acting_as(&user).await.assert_redirect();
+
+    let seen = sandbox
+        .wait_for_command(&nano.sandbox, "abcdefgh1234", Duration::ZERO)
+        .await?;
+    assert!(seen.running.is_none(), "it still runs");
+    assert_eq!(AwaitedCommand::query().count().await?, 0);
 
     Ok(())
 }

@@ -50,6 +50,12 @@ chown -R nanocrew: storage
 chmod o-rwx storage
 export SERVER_PORT="${PORT:-8000}"
 
+# Every thread holds on to memory it's done with, and a host like Railway shows a small server dozens of cores.
+# So a few threads are enough, and what they free goes back to the machine at once.
+cores=$(nproc)
+export TOKIO_WORKER_THREADS="${TOKIO_WORKER_THREADS:-$((cores < 4 ? cores : 4))}"
+export MIMALLOC_PURGE_DELAY="${MIMALLOC_PURGE_DELAY:-0}"
+
 # With the machine's Docker handed in, nanocrew needs the group its socket belongs to there.
 groups=--init-groups
 if [ $# -eq 0 ] && [ -d /var/run/docker.sock ]; then

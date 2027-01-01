@@ -68,7 +68,7 @@ function WorkplaceForm({ signedIn, workplace, onSaved }: FormProps) {
         all_nanos: workplace?.all_nanos ?? true,
         nano_ids: workplace?.nano_ids ?? [],
         asks: workplace?.asks ?? true,
-        fixes_checks: workplace?.fixes_checks ?? false,
+        follows_pulls: workplace?.follows_pulls ?? false,
     });
 
     function save(event: FormEvent) {
@@ -167,10 +167,10 @@ function WorkplaceForm({ signedIn, workplace, onSaved }: FormProps) {
                 onChange={(asks) => setData('asks', asks)}
             />
             <SwitchField
-                label="Fix failed checks"
-                hint="When GitHub Actions fails on a pull request from here, your nano has the agent fix it, up to three times. Then it asks you. Needs GitHub connected."
-                checked={data.fixes_checks}
-                onChange={(fixes) => setData('fixes_checks', fixes)}
+                label="Follow pull requests"
+                hint="Your nano has the agent fix failed checks, conflicts and what reviewers ask for, up to three times in a row. It tells you when one is ready, and never merges. Needs GitHub connected."
+                checked={data.follows_pulls}
+                onChange={(follows) => setData('follows_pulls', follows)}
             />
             <Problem text={offline} />
             <DialogFooter>

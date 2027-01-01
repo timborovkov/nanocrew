@@ -14,6 +14,7 @@ import { hasModel } from '@/lib/models';
 import { PROVIDER_IDS, PROVIDERS } from '@/lib/providers';
 import type { WelcomeProps } from '@/lib/setup';
 import type { Connection, MainModel, Provider, SharedProps } from '@/lib/types';
+import { replace } from '@/lib/focus';
 
 /** Connects a model, and shows that it answers. */
 export default function ModelStep(props: WelcomeProps) {
@@ -30,6 +31,7 @@ export default function ModelStep(props: WelcomeProps) {
             title="Connect a model"
             about={<About mainModel={mainModel} />}
             done={modelAnswered !== null && !isAdding}
+            skip={hasModel(mainModel) ? 'Continue without trying' : undefined}
         >
             <div className="space-y-6">
                 {connections.length > 0 && (
@@ -97,10 +99,14 @@ function MainModelChoice({ mainModel, connections, answered }: ChoiceProps) {
 /** Picks a provider and connects it. `onClose` is for whoever can do without. */
 function AddProvider({ onClose }: { onClose?: () => void }) {
     const [provider, setProvider] = useState<Provider | null>(null);
-    const close = () => {
-        setProvider(null);
-        onClose?.();
-    };
+    const close = () =>
+        replace(
+            () => {
+                setProvider(null);
+                onClose?.();
+            },
+            () => document.getElementById(`provider-${provider}`),
+        );
 
     if (provider === 'chat_gpt') {
         return <ChatGptSignIn onClose={close} />;
@@ -148,6 +154,7 @@ function ProviderList({ onPick }: { onPick: (provider: Provider) => void }) {
             {PROVIDER_IDS.map((provider) => (
                 <li key={provider}>
                     <button
+                        id={`provider-${provider}`}
                         type="button"
                         className="flex w-full items-center gap-3 px-4 py-3 text-left outline-none hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset"
                         onClick={() => onPick(provider)}

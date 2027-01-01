@@ -15,11 +15,21 @@ interface Props {
     about: ReactNode;
     /** Whether there's nothing left to do here, so going on is the main thing. */
     done?: boolean;
+    /** What going on without doing it is called. */
+    skip?: string;
     children: ReactNode;
 }
 
 /** One step of the welcome: what it's about, what to do, and the ways on. */
-export default function WelcomeStep({ step, steps, title, about, done, children }: Props) {
+export default function WelcomeStep({
+    step,
+    steps,
+    title,
+    about,
+    done,
+    skip = 'Skip this step',
+    children,
+}: Props) {
     const { userName } = usePage<SharedProps>().props;
     const { number, of, before, after } = placeOf(step, steps);
 
@@ -60,11 +70,11 @@ export default function WelcomeStep({ step, steps, title, about, done, children 
                                 className: '-ml-3',
                             })}
                         >
-                            Skip this step
+                            {skip}
                         </Link>
                     ) : (
                         <Button size="lg" variant="ghost" className="-ml-3" onClick={leave}>
-                            Skip this step
+                            {skip}
                         </Button>
                     ))}
                 {before && (

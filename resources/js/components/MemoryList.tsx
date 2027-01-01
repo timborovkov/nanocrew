@@ -24,6 +24,7 @@ import { inBackground } from '@/lib/saves';
 import { shortTime } from '@/lib/time';
 import { orToast } from '@/lib/toasts';
 import type { Memory, SharedProps } from '@/lib/types';
+import { replace, takeFocus } from '@/lib/focus';
 
 const MAX_CHARS = 1000;
 /** With fewer, they're all in sight anyway. */
@@ -40,6 +41,13 @@ export default function MemoryList({ memories, action }: Props) {
     const [query, setQuery] = useState('');
     const [editing, setEditing] = useState<Memory[]>([]);
     const found = listMemories(memories, query, editing);
+
+    function stopEditing(memory: Memory) {
+        replace(
+            () => setEditing((open) => open.filter(({ id }) => id !== memory.id)),
+            () => document.getElementById(`memory-${memory.id}`),
+        );
+    }
 
     return (
         <div className="space-y-4">
@@ -62,6 +70,7 @@ export default function MemoryList({ memories, action }: Props) {
                 {found.map(({ memory, gone }) => (
                     <li
                         key={memory.id}
+                        id={`memory-${memory.id}`}
                         // Takes the focus when the button that had it goes away...
                         tabIndex={-1}
                         className="rounded-xl border bg-card p-3 outline-none focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50"
@@ -71,9 +80,7 @@ export default function MemoryList({ memories, action }: Props) {
                                 memory={memory}
                                 gone={gone}
                                 action={action}
-                                onClose={() =>
-                                    setEditing((open) => open.filter(({ id }) => id !== memory.id))
-                                }
+                                onClose={() => stopEditing(memory)}
                             />
                         ) : (
                             <Entry
@@ -227,6 +234,7 @@ function EditMemory({ memory, gone, action, onClose }: EditMemoryProps) {
                 {(control) => (
                     <Textarea
                         {...control}
+                        ref={takeFocus}
                         value={data.text}
                         maxLength={MAX_CHARS}
                         required

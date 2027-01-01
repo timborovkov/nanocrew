@@ -77,13 +77,20 @@ pub struct CodingSession {
     /// Someone stopped it, so its end wakes nobody. The nano reads about it with its next turn.
     #[default]
     pub quiet: bool,
-    /// The pull request whose checks the nano hears about when they fail. None while nobody wants that.
+    /// The pull request the nano follows until it's ready to merge. None while nobody wants that.
     pub pull_request_id: Option<u64>,
-    /// How often in a row it heard that they failed.
+    /// How often in a row it heard that something there has to be fixed.
     #[default]
     pub failures: u32,
-    /// The commit it last heard that for, so it hears it once.
+    /// The commit it last heard of failed checks for, so it hears that once.
     pub failed_head: Option<String>,
+    /// The same for conflicts.
+    pub conflict_head: Option<String>,
+    /// The reviews on GitHub it heard of. Their IDs say when someone began to write one, not when others could read it.
+    pub heard_reviews: Option<Json<Vec<u64>>>,
+    /// Whether it heard that it's ready to merge, since the agent last worked on it.
+    #[default]
+    pub told_ready: bool,
     /// When it was sent off last, or got in line.
     pub began_at: Timestamp,
     pub created_at: Timestamp,
