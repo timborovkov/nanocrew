@@ -141,7 +141,7 @@ HTML can put together a message to its nano, if the nano built it that way: a pl
 - Nothing goes by itself. A bar under the artifact shows the whole message, and it's only sent when you press **Send** there. The cross drops it.
 - The nano answers in its chat, where the message says **From an artifact**. Everyone in the space who sees the chat can read it. It's work for you, with your model and your limits, and it asks you like any other.
 - The nano treats the message as something the artifact wrote, not as your words. On Auto, it asks you before anything that needs a yes. To tell it more, write to it yourself.
-- Only the newest version can do this, with text of up to 4,000 characters. As a guest, or with a public link, a copy you download or an HTML file from a chat, nothing can be sent. The same goes for a nano that's archived.
+- Only the newest version can do this, with text of up to 4,000 characters. [Guests](sharing.md#when-guests-write-to-the-nano) who may write to the nano can send it too, in a conversation of their own. With a public link, a copy you download or an HTML file from a chat, nothing can be sent. The same goes for a nano that's archived.
 
 ### When an artifact is broken
 

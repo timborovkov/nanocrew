@@ -10,7 +10,7 @@ use crate::actions::transcripts::{self, Transcript, interrupted};
 use crate::actions::{approvals, coding_sessions, groups, people, questions, unread_tools};
 use crate::ai::skills;
 use crate::ai::summary::{MANY, Summary};
-use crate::models::{ChatId, Nano, Person, Run, RunStatus, Trigger};
+use crate::models::{Nano, Person, Run, RunStatus, Trigger};
 
 /// How many messages a nano gets of its conversation, besides what its routines did.
 const MAX_MESSAGES: u64 = 100;
@@ -277,11 +277,7 @@ async fn summary_for(nano: &Nano, run: &Run) -> laravel::Result<Option<(Summary,
     let latest = Run::query()
         .filter(Run::nano_id.eq(nano.id))
         .filter(Run::user_id.eq(run.user_id))
-        .filter(match run.conversation() {
-            ChatId::Nano(_) => Run::group_id.is_null() & Run::subagent_id.is_null(),
-            ChatId::Group(id) => Run::group_id.eq(id) & Run::subagent_id.is_null(),
-            ChatId::Subagent(id) => Run::subagent_id.eq(id),
-        })
+        .filter(Run::in_conversation(run.conversation()))
         .filter(!Run::summary_until.is_null())
         // What a routine did only takes a small part of the chat...
         .filter(Run::trigger.ne(Trigger::Routine) | Run::id.eq(run.id))

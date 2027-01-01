@@ -27,10 +27,7 @@ pub async fn wait(nano: &Nano, run_id: Option<u64>, command: &str, what: &str) -
     // Elsewhere someone expects its answer from this very turn...
     let run = run
         .filter(|run| {
-            run.group_id.is_none()
-                && run.subagent_id.is_none()
-                && run.exchange_id.is_none()
-                && run.trigger != Trigger::Routine
+            run.group_id.is_none() && run.is_nanos_own() && run.exchange_id.is_none() && run.trigger != Trigger::Routine
         })
         .ok_or_else(|| {
             laravel::abort_with(
@@ -174,7 +171,7 @@ async fn look(awaited: AwaitedCommand) -> laravel::Result<()> {
     let outcome = outcome(&nano, &awaited.command).await;
 
     // It may look by itself, and then there's no need to tell it...
-    if laravel::resolve::<Runner>().await?.is_active(nano.id) {
+    if laravel::resolve::<Runner>().await?.is_occupied(nano.id) {
         return outcome.map(drop);
     }
 

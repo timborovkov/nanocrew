@@ -8,6 +8,7 @@ use std::sync::Arc;
 use laravel::ai::{Agent, ForUser, PendingPrompt};
 
 use crate::actions::approvals::Gate;
+use crate::actions::guest_chats::{self, Visitor};
 use crate::actions::mail::others;
 use crate::actions::nanos::PARTICIPANT;
 use crate::actions::runs::on_heap;
@@ -63,7 +64,9 @@ pub struct Kit {
     pub computer: Computer,
     connections: Connections,
     goal: Option<Goal>,
-    team: Team,
+    team: Option<Team>,
+    /// The guest it's for, who gets nothing that the nano has otherwise.
+    guest: Option<Visitor>,
     /// The name of the run's person, if the nano has to tell them apart from others.
     working_for: Option<String>,
     kind: SubagentKind,
@@ -85,7 +88,8 @@ impl Kit {
 
         Ok(Self {
             working_for: working_for(&nano, run, transcript).await?,
-            team: Team::of(&nano, run).await?,
+            team: Some(Team::of(&nano, run).await?),
+            guest: None,
             in_routine: routine_runs::is_behind(run).await?,
             abilities: Abilities {
                 has_logins: !on_heap(|| keychain::usable(&nano, person)).await?.is_empty(),
@@ -119,6 +123,40 @@ impl Kit {
         })
     }
 
+    /// One with nothing in it but who the guest is. Whatever someone set up for this nano isn't even looked up.
+    pub async fn for_guest(run: &Run, nano: Nano, gate: Gate, summarizer: Arc<Summarizer>) -> laravel::Result<Self> {
+        let guest = guest_chats::visitor(run.guest_id)
+            .await?
+            .ok_or_else(|| laravel::abort(404))?;
+
+        Ok(Self {
+            guest: Some(guest),
+            team: None,
+            working_for: None,
+            kind: SubagentKind::default(),
+            in_routine: false,
+            abilities: Abilities {
+                can_search: false,
+                loads_libraries: super::libraries::may_load().await?,
+                ..Abilities::default()
+            },
+            shown: Shown::default(),
+            thinking: Thinking::default(),
+            repeats: Repeats::for_guest(),
+            earlier: history::Slot::default(),
+            nano,
+            gate,
+            summarizer,
+            computer: Computer {
+                browser: Browser::Offline,
+                has_desktop: false,
+                on_tailnet: false,
+            },
+            connections: Connections::default(),
+            goal: None,
+        })
+    }
+
     pub fn keeping_at(self, goal: Option<Goal>) -> Self {
         Self { goal, ..self }
     }
@@ -127,9 +165,10 @@ impl Kit {
         // Lets the owner's messages join the run between its steps...
         let steering = steering::takes_in(run).then(|| Steering::new(run, progress.announcer()));
         // Whoever asked for work for another nano waits for an answer from that one, and nobody asked for a look back...
-        let may_ask = run.exchange_id.is_none() && !run.trigger.looks_back();
+        let may_ask = run.exchange_id.is_none() && run.guest_id.is_none() && !run.trigger.looks_back();
 
-        NanoAgent::new(self.nano.clone(), self.gate.clone(), self.computer.browser)
+        let agent = NanoAgent::new(self.nano.clone(), self.gate.clone(), self.computer.browser)
+            .for_guest(self.guest.clone())
             .connected_to(self.connections.clone())
             .cached_by(with.model.caching())
             .taking_in(steering)
@@ -140,7 +179,6 @@ impl Kit {
             .on_tailnet(self.computer.on_tailnet)
             .summed_up_by(Arc::clone(&self.summarizer))
             .working_on(self.in_routine, self.earlier.clone())
-            .working_with(self.team.clone())
             .working_for(self.working_for.clone())
             .as_subagent(run.subagent_id)
             .made_for(self.kind)
@@ -148,7 +186,12 @@ impl Kit {
             .asking(may_ask)
             .looking_back(run.trigger == Trigger::Learning)
             .only_reporting(run.trigger == Trigger::WorkReport)
-            .with_abilities(self.abilities.clone())
+            .with_abilities(self.abilities.clone());
+
+        match &self.team {
+            Some(team) => agent.working_with(team.clone()),
+            None => agent,
+        }
     }
 
     /// The nano, ready for the next thing in its conversation.

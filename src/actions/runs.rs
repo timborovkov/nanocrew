@@ -28,8 +28,8 @@ use crate::actions::transcripts::{Draft, Transcript};
 use crate::actions::tries::{Next, Tries, With};
 use crate::actions::waiting::{self, Step};
 use crate::actions::{
-    awaited_commands, chat_reads, coding_sessions, computers, connections, delegation, goals, groups, message_queue,
-    own_commands, pull_requests, questions, quiet_chats, subagents, unread_tools, uploads,
+    awaited_commands, chat_reads, coding_sessions, computers, connections, delegation, goals, groups, guest_chats,
+    message_queue, own_commands, pull_requests, questions, quiet_chats, subagents, unread_tools, uploads,
 };
 use crate::ai::memory::Shown;
 use crate::ai::nano_agent::ANSWER_TIME;
@@ -187,6 +187,8 @@ pub struct Place {
     pub group_message_id: Option<u64>,
     /// The nano's subagent that it's for.
     pub subagent_id: Option<u64>,
+    /// The guest who asked for it.
+    pub guest_id: Option<u64>,
     pub may_pass: bool,
     pub exchange_id: Option<u64>,
     pub answer_to: Option<u64>,
@@ -477,7 +479,10 @@ pub async fn add(
     };
 
     // Whatever it goes on with in its own chat is answered in the group it began in...
-    let is_own = place.group_id.is_none() && place.subagent_id.is_none() && place.exchange_id.is_none();
+    let is_own = place.group_id.is_none()
+        && place.subagent_id.is_none()
+        && place.guest_id.is_none()
+        && place.exchange_id.is_none();
     let among_others = is_own
         && Run::query()
             .filter(Run::nano_id.eq(nano.id))
@@ -500,6 +505,7 @@ pub async fn add(
         group_id: place.group_id,
         group_message_id: place.group_message_id,
         subagent_id: place.subagent_id,
+        guest_id: place.guest_id,
         may_pass: place.may_pass,
         exchange_id: place.exchange_id,
         answer_to: place.answer_to,
@@ -718,17 +724,12 @@ pub async fn unfinished(nano_ids: Vec<u64>) -> laravel::Result<Vec<Run>> {
 pub async fn latest(nano: &Nano, chat: ChatId) -> laravel::Result<Option<Run>> {
     let runs = Run::query()
         .filter(Run::nano_id.eq(nano.id))
+        .filter(Run::in_conversation(chat))
         .filter(Run::status.ne(RunStatus::Steered))
         .filter(Run::trigger.is_not_in(Trigger::LOOKS_BACK))
         // One that waited for an answer may have ended after newer ones...
         .order_by(Run::updated_at.desc())
         .order_by(Run::id.desc());
-
-    let runs = match chat {
-        ChatId::Nano(_) => runs.filter(Run::group_id.is_null()).filter(Run::subagent_id.is_null()),
-        ChatId::Group(id) => runs.filter(Run::group_id.eq(id)).filter(Run::subagent_id.is_null()),
-        ChatId::Subagent(id) => runs.filter(Run::subagent_id.eq(id)),
-    };
 
     runs.first().await
 }
@@ -776,6 +777,7 @@ pub async fn record_stop(nano: &Nano, person: Person, spared: Option<&str>) -> l
         let own = Run::unfinished()
             .filter(Run::nano_id.eq(nano.id))
             .filter(Run::group_id.is_null())
+            .filter(Run::guest_id.is_null())
             .get()
             .await?;
         // An answer or a report carries on with what the owner asked for...
@@ -823,7 +825,7 @@ pub async fn stop_group(group: &Group, person: impl Into<Person>) -> laravel::Re
         let mut chains: Vec<_> = groups::unfinished(group)
             .await?
             .into_iter()
-            .filter(|run| Person::from(run) == person || run.status == RunStatus::Running && run.subagent_id.is_none())
+            .filter(|run| Person::from(run) == person || run.status == RunStatus::Running && run.is_nanos_own())
             .map(|run| run.chain)
             .collect();
 
@@ -852,7 +854,7 @@ fn is_message(run: &Run) -> bool {
 pub fn asks_for_owner(run: &Run) -> bool {
     run.status == RunStatus::Waiting
         && run.trigger != Trigger::Routine
-        && run.conversation() == ChatId::Nano(run.nano_id)
+        && run.is_in_own_chat()
         && run.exchange_id.is_none()
 }
 
@@ -863,7 +865,7 @@ pub async fn held(nano: &Nano) -> laravel::Result<Vec<Run>> {
         .filter(Run::nano_id.eq(nano.id))
         .filter(Run::status.is_in([RunStatus::Stopped, RunStatus::Failed]))
         .filter(Run::trigger.is_in(Trigger::WRITTEN))
-        .filter(Run::subagent_id.is_null())
+        .filter(Run::nanos_own())
         .filter(Run::prompt_saved.eq(false))
         .order_by(Run::id.asc())
         .get()
@@ -947,6 +949,12 @@ async fn finish(run: &Run, nano: &Nano, status: RunStatus, ending: Ending) -> la
 /// The part of `finish` that belongs in a transaction.
 async fn conclude(run: &Run, nano: &Nano, status: RunStatus, ending: Ending) -> laravel::Result<Aftermath> {
     db::transaction(async |_tx| {
+        if run.guest_id.is_some() {
+            guest_chats::ended(run, nano, status, &ending).await?;
+
+            return Ok(Aftermath::default());
+        }
+
         let latest = Run::find(run.id).await?;
         let stopping = latest.as_ref().is_some_and(|run| run.stopping);
 
@@ -1109,10 +1117,11 @@ pub async fn execute(mut run: Run, nano: Nano, progress: &Progress) -> laravel::
     };
 
     // It may wait for hours now, or be over...
-    if let Err(error) = laravel::resolve::<Sandbox>()
-        .await?
-        .end_recording_of(&nano.sandbox, run.id)
-        .await
+    if run.guest_id.is_none()
+        && let Err(error) = laravel::resolve::<Sandbox>()
+            .await?
+            .end_recording_of(&nano.sandbox, run.id)
+            .await
     {
         laravel::report(error);
     }
@@ -1179,7 +1188,7 @@ pub async fn execute(mut run: Run, nano: Nano, progress: &Progress) -> laravel::
         }
         None => {
             // It runs none, and what the nano left going there isn't its own...
-            if !run.trigger.looks_back() {
+            if !run.trigger.looks_back() && run.guest_id.is_none() {
                 progress.end_commands().await;
             }
 
@@ -1204,6 +1213,10 @@ async fn converse(run: &mut Run, nano: Nano, progress: &Progress) -> laravel::Re
     let nano = groups::present(&nano, run.conversation())
         .await?
         .ok_or_else(|| laravel::abort_with(410, "the nano isn't in this chat any more"))?;
+
+    if run.guest_id.is_some() {
+        return on_heap(|| converse_with_guest(run, nano, progress)).await;
+    }
 
     if run.subagent_id.is_some() {
         subagents::begins(run).await?;
@@ -1243,11 +1256,42 @@ async fn converse(run: &mut Run, nano: Nano, progress: &Progress) -> laravel::Re
 
     on_heap(|| history::note_outside(&nano, run)).await?;
 
-    let mut with = With::new(model, computer.has_screen(run)).await?;
+    let with = With::new(model, computer.has_screen(run)).await?;
     subagents::works_with(run, with.model.name()).await?;
     let kit = on_heap(|| Kit::for_run(run, &transcript, nano, gate, summarizer, computer, connections))
         .await?
         .keeping_at(goal);
+
+    work_through(run, kit, with, tries, answer, transcript, progress).await
+}
+
+/// `converse`, for a guest. The nano has nothing but the artifact there, so nothing else is even looked up.
+async fn converse_with_guest(run: &mut Run, nano: Nano, progress: &Progress) -> laravel::Result<Outcome> {
+    let mut tries = Tries::default();
+    let model = tries.first_model(&nano, run).await?;
+    let sum_up_at = User::find_or_fail(run.user_id).await?.summarize_at.into();
+    let summarizer = Arc::new(Summarizer::new(Arc::clone(&model), sum_up_at, nano.clone(), run.id).await?);
+    let gate = Gate::of(run);
+    let answer = Answered::take(run, &nano).await?;
+    let transcript = Transcript::load(&nano).await?;
+    gate.refresh(&nano).await?;
+
+    let with = With::new(model, false).await?;
+    let kit = Kit::for_guest(run, nano, gate, summarizer).await?;
+
+    work_through(run, kit, with, tries, answer, transcript, progress).await
+}
+
+/// Ask the model, and go on until there's nothing left to do or someone has to answer.
+async fn work_through(
+    run: &Run,
+    kit: Kit,
+    mut with: With,
+    mut tries: Tries,
+    answer: Answered,
+    transcript: Transcript,
+    progress: &Progress,
+) -> laravel::Result<Outcome> {
     let mut prompt = on_heap(|| first_prompt(run, &kit, &with, answer, transcript, progress)).await?;
     let mut so_far = SoFar::new(&kit);
 

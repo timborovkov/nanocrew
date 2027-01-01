@@ -110,7 +110,7 @@ pub async fn load(group: &Group, viewer: impl Into<Person>) -> laravel::Result<G
         let transcript = Transcript::load(&here).await?;
         let mine: Vec<Run> = unfinished
             .iter()
-            .filter(|run| run.nano_id == nano.id && run.subagent_id.is_none())
+            .filter(|run| run.nano_id == nano.id && run.is_nanos_own())
             .cloned()
             .collect();
         let working = mine.iter().any(|run| run.status != RunStatus::Waiting);

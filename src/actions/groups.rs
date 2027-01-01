@@ -15,13 +15,13 @@ use crate::actions::nanos::PARTICIPANT;
 use crate::actions::replies;
 use crate::actions::runs::{self, Place};
 use crate::actions::{
-    chat_reads, delegation, message_queue, people, pins, previews, questions, shared_files, spaces, subagents, uploads,
-    waiting,
+    chat_reads, delegation, guest_chats, message_queue, people, pins, previews, questions, shared_files, spaces,
+    subagents, uploads, waiting,
 };
 use crate::ai::skills;
 use crate::models::{
-    ChatId, Group, GroupMessage, Nano, Person, Question, Reply, Run, RunStatus, Seat, SharedFile, Subagent, Trigger,
-    User,
+    ChatId, Group, GroupMessage, Nano, PageGuest, Person, Question, Reply, Run, RunStatus, Seat, SharedFile, Subagent,
+    Trigger, User,
 };
 use crate::services::feed::Feed;
 
@@ -112,7 +112,7 @@ pub async fn list(space_id: u64, viewer: impl Into<Person>) -> laravel::Result<V
     let ids: Vec<u64> = groups.iter().map(|group| group.id).collect();
     let mut unfinished = Run::unfinished()
         .filter(Run::group_id.is_in(ids.clone()))
-        .filter(Run::subagent_id.is_null())
+        .filter(Run::nanos_own())
         .order_by(Run::id.asc())
         .get()
         .await?;
@@ -265,6 +265,7 @@ pub async fn present(nano: &Nano, chat: ChatId) -> laravel::Result<Option<Nano>>
                 .value(Subagent::conversation_id)
                 .await?
         }
+        ChatId::Guest(id) => guest_chats::conversation_of(nano, id).await?,
     };
 
     Ok(conversation_id.map(|conversation_id| Nano {
@@ -291,7 +292,16 @@ pub async fn chat_of(nano: &Nano) -> laravel::Result<ChatId> {
         .value(Subagent::id)
         .await?;
 
-    Ok(subagent.map_or(ChatId::Nano(nano.id), ChatId::Subagent))
+    if let Some(id) = subagent {
+        return Ok(ChatId::Subagent(id));
+    }
+
+    let guest = PageGuest::query()
+        .filter(PageGuest::conversation_id.eq(conversation_id))
+        .value(PageGuest::id)
+        .await?;
+
+    Ok(guest.map_or(ChatId::Nano(nano.id), ChatId::Guest))
 }
 
 pub async fn start(

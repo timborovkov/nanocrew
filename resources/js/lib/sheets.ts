@@ -29,6 +29,8 @@ export interface Place {
 export interface Editing {
     page: number;
     revision: number;
+    /** Where to save them, if it's not where people of the space do. */
+    address?: string;
 }
 
 /** What someone changed and hasn't saved, and the version it began with. */

@@ -6,19 +6,32 @@ use serde::{Deserialize, Serialize};
 
 use super::{Page, PagePolicy, User};
 
-/// What someone from outside a space may do with the one artifact that was shared with them.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Enum)]
+/// What someone from outside a space may do with the one artifact that was shared with them. Each may do what the
+/// ones before it may.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, Enum)]
 #[serde(rename_all = "snake_case")]
 pub enum GuestRole {
     /// Looks at it, with what it saved for everyone, and changes nothing.
     Viewer,
-    /// Also uses it, so they change what it saves.
+    /// Also uses it, so they change what it saves, and writes to its nano.
     Participant,
+    /// Also has the nano change it, and goes back to older versions.
+    Editor,
 }
 
 impl GuestRole {
     pub const fn may_change_data(self) -> bool {
-        matches!(self, Self::Participant)
+        matches!(self, Self::Participant | Self::Editor)
+    }
+
+    /// Whether they may write to the nano that made it, which whoever invited them pays for.
+    pub const fn may_write(self) -> bool {
+        self.may_change_data()
+    }
+
+    /// Whether they may change the artifact itself, by themselves or with its nano.
+    pub const fn may_edit(self) -> bool {
+        matches!(self, Self::Editor)
     }
 }
 
@@ -49,8 +62,11 @@ pub struct PageGuest {
     pub page_id: u64,
     /// The link they came by, while that's there.
     pub link_id: Option<u64>,
-    /// Nobody once that person left the space.
+    /// Who pays for what they ask of the nano, and reads it. Nobody once that person left the space.
     pub invited_by: Option<u64>,
+    /// What they and the nano say to each other. Empty until they write.
+    #[serde(skip)]
+    pub conversation_id: Option<String>,
     /// What they called themselves, so it may be anything.
     pub name: String,
     pub role: GuestRole,
@@ -60,6 +76,15 @@ pub struct PageGuest {
     pub last_seen_at: Timestamp,
     pub created_at: Timestamp,
     pub updated_at: Timestamp,
+}
+
+/// That a guest wrote to a nano, for how often they may. It has nothing of what they wrote, and stays when they go.
+#[model]
+pub struct GuestMessage {
+    pub id: u64,
+    pub page_id: u64,
+    pub guest_id: u64,
+    pub created_at: Timestamp,
 }
 
 pub struct GuestLinkPolicy;
@@ -77,5 +102,14 @@ pub struct PageGuestPolicy;
 impl PageGuestPolicy {
     pub async fn manage(user: &User, guest: &PageGuest) -> laravel::Result<Access> {
         PagePolicy::manage(user, &Page::find_or_fail(guest.page_id).await?).await
+    }
+
+    /// What they say to the nano is only for the two of them and whoever pays for it, if that one still uses the nano.
+    pub async fn read(user: &User, guest: &PageGuest) -> laravel::Result<Access> {
+        if guest.invited_by != Some(user.id) {
+            return Ok(Access::deny_as_not_found());
+        }
+
+        PagePolicy::view(user, &Page::find_or_fail(guest.page_id).await?).await
     }
 }

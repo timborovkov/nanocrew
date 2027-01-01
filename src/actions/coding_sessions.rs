@@ -313,7 +313,7 @@ pub struct Task<'a> {
 
 /// Whether a nano can hear how it went where it is. Elsewhere someone expects its answer from this very turn.
 pub fn can_wait(run: &Run) -> bool {
-    run.group_id.is_none() && run.subagent_id.is_none() && run.exchange_id.is_none() && run.trigger != Trigger::Routine
+    run.group_id.is_none() && run.is_nanos_own() && run.exchange_id.is_none() && run.trigger != Trigger::Routine
 }
 
 /// What a nano can have done in this run, and what it can tell its owner if that's nothing.
@@ -612,7 +612,7 @@ async fn asked_in(run: &Run) -> laravel::Result<u64> {
         .filter(Run::nano_id.eq(run.nano_id))
         .filter(Run::user_id.eq(run.user_id))
         .filter(Run::group_id.is_null())
-        .filter(Run::subagent_id.is_null())
+        .filter(Run::nanos_own())
         .filter(Run::trigger.is_in(Trigger::WRITTEN))
         .order_by(Run::id.desc())
         .first()
@@ -871,7 +871,7 @@ async fn start_if_room(session: CodingSession) -> laravel::Result<()> {
     is_over(&session, &over).await?;
 
     // Or it hears of it once it's free...
-    if laravel::resolve::<Runner>().await?.is_active(nano.id) {
+    if laravel::resolve::<Runner>().await?.is_occupied(nano.id) {
         return Ok(());
     }
 
@@ -1130,7 +1130,7 @@ async fn look_at_pull(mut session: CodingSession) -> laravel::Result<()> {
     let user = User::find_or_fail(session.user_id).await?;
 
     // All of these may be over by the next look...
-    if laravel::resolve::<Runner>().await?.is_active(nano.id)
+    if laravel::resolve::<Runner>().await?.is_occupied(nano.id)
         || is_being_heard(&session).await?
         || spending::hold_on(&nano, &user).await?.is_some()
         || !is_followed_there(&nano, &session).await?
@@ -1373,7 +1373,7 @@ async fn look(session: CodingSession) -> laravel::Result<()> {
 
     // Its nano was busy, and hears the same as its person saw...
     if let Some(over) = Over::saved(&session) {
-        if laravel::resolve::<Runner>().await?.is_active(nano.id) {
+        if laravel::resolve::<Runner>().await?.is_occupied(nano.id) {
             return Ok(());
         }
 
@@ -1403,7 +1403,7 @@ async fn look(session: CodingSession) -> laravel::Result<()> {
         is_over(&session, &Over::too_long()).await?;
     }
 
-    if laravel::resolve::<Runner>().await?.is_active(nano.id) {
+    if laravel::resolve::<Runner>().await?.is_occupied(nano.id) {
         return outcome.map(drop);
     }
 

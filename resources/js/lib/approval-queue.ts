@@ -1,3 +1,4 @@
+import { reveal } from '@/lib/reveal';
 import { needsHands } from '@/lib/screen';
 import type { Card, Look } from '@/lib/types';
 
@@ -18,6 +19,8 @@ export interface Approval {
     /** The space it's in, for someone who's in several. */
     space: string | null;
     routine: string | null;
+    /** The guest of an artifact who asked for it. */
+    guest: { id: number; name: string; page_id: number; page: string } | null;
     since: string;
 }
 
@@ -29,13 +32,19 @@ export function approvalId(messageId: number): string {
 }
 
 /** Where the chat is that it was asked in. */
-export function chatOf({ nano, group }: Pick<Approval, 'nano' | 'group'>): string {
+export function chatOf({ nano, group, guest }: Pick<Approval, 'nano' | 'group' | 'guest'>): string {
+    if (guest) {
+        return `/pages/${guest.page_id}`;
+    }
+
     return group ? `/groups/${group.id}` : `/nanos/${nano.id}`;
 }
 
 /** Where and why it was asked, as far as that isn't plain. */
-export function placeOf({ group, routine, space }: Approval): string {
-    return [group && `in ${group.name}`, routine && `for the routine “${routine}”`, space]
+export function placeOf({ group, routine, space, guest }: Approval): string {
+    const asker = guest && `for ${reveal(guest.name)}, a guest of “${reveal(guest.page)}”`;
+
+    return [asker, group && `in ${group.name}`, routine && `for the routine “${routine}”`, space]
         .filter(Boolean)
         .join(' · ');
 }

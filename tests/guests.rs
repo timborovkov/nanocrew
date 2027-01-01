@@ -226,6 +226,7 @@ async fn someone_joins_with_a_link_and_only_a_name(app: Application) -> laravel:
 async fn a_guest_gets_nothing_but_the_artifact(app: Application) -> laravel::Result<()> {
     let home = Home::new(app).await?;
     let mia = home.joiner("Mia", GuestRole::Participant).await?;
+    let vera = home.joiner("Vera", GuestRole::Viewer).await?;
     home.joiner("Otto", GuestRole::Viewer).await?;
     artifact_data::save(
         &home.page,
@@ -254,16 +255,31 @@ async fn a_guest_gets_nothing_but_the_artifact(app: Application) -> laravel::Res
     // A new prop here has to be something that anyone with a link may know...
     for name in &names {
         assert!(
-            ["appName", "artifactData", "errors", "guest", "head", "page", "shown"].contains(name),
+            [
+                "appName",
+                "artifactData",
+                "errors",
+                "guest",
+                "guestChat",
+                "head",
+                "page",
+                "shown",
+                "versions"
+            ]
+            .contains(name),
             "{name}"
         );
     }
 
+    assert_eq!(props["versions"], Value::Null);
+
+    // Whoever may write to the nano hears who answers and who pays. Nobody else does...
+    let looked = home.open(&vera).await.text();
+    assert!(!looked.contains(&home.ann.name) && !looked.contains(&home.nano.name));
+
     for secret in [
-        home.ann.name.as_str(),
         home.ann.email.as_str(),
         home.ben.name.as_str(),
-        home.nano.name.as_str(),
         "Ann's own",
         "Otto",
         "Salaries",
@@ -467,9 +483,9 @@ async fn nobody_comes_back_with_the_link_they_had(app: Application) -> laravel::
     assert!(!works(&removed).await?);
 
     let noah = join(&demoted, "Noah").await?;
-    guests::change_role(&noah, &login(), GuestRole::Participant).await?;
+    guests::change_role(&noah, &login(), &home.ann, GuestRole::Participant).await?;
     assert!(works(&demoted).await?);
-    guests::change_role(&noah, &login(), GuestRole::Viewer).await?;
+    guests::change_role(&noah, &login(), &home.ann, GuestRole::Viewer).await?;
     assert!(!works(&demoted).await?);
 
     // Whoever goes by themselves ends nothing for the others...

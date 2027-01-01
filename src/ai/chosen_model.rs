@@ -28,6 +28,9 @@ use crate::services::providers::{self, Access, Refusal};
 const NO_MODEL: &str = "No model is connected yet. Connect one in Settings, under Models.";
 const NO_MODEL_OF_THEIR_OWN: &str = "You need a model of your own here. Connect one in Settings, under Models. The \
     server has one too, but only whoever set the server up may use it. They can share it with SHARE_SERVER_MODEL.";
+/// Only whoever pays reads this.
+const NOT_FOR_GUESTS: &str = "OpenAI doesn't let a ChatGPT plan answer other people, so your guest got no answer. \
+    Choose a model with an API key for this nano, or as your backup, in Settings, under Models.";
 const TURNED_DOWN: &str = "The model's provider turned the request down. Try again, or choose another model.";
 /// What the framework says when an answer never came or stopped short. It has no types for these.
 const RAN_OUT_OF_TIME: &str = "AI run exceeded its configured timeout";
@@ -86,7 +89,58 @@ impl ChosenModel {
             return Ok(picked);
         }
 
-        Self::of(nano, run).await
+        let chosen = Self::of(nano, run).await?;
+
+        if run.guest_id.is_some() && !chosen.may_answer_guests() {
+            return Err(RunFailure::new(
+                NOT_FOR_GUESTS,
+                "a ChatGPT plan can't be used for someone else's requests",
+            )
+            .only_here()
+            .into());
+        }
+
+        Ok(chosen)
+    }
+
+    /// Whether someone else may be answered with this. A ChatGPT plan is for its owner's own requests alone:
+    /// openai.com/policies/sign-in-with-chatgpt-terms. A key has no such limit.
+    fn may_answer_guests(&self) -> bool {
+        self.asked().is_none_or(|(provider, _)| provider != Provider::ChatGpt)
+    }
+
+    /// Whether a nano could answer a guest at this person's cost, with their model or its backup.
+    pub async fn may_serve_guests(nano: &Nano, person: impl Into<Person>) -> laravel::Result<bool> {
+        let person = person.into();
+
+        let has_other = match provider_for(nano, person).await? {
+            Some(provider) => provider != Provider::ChatGpt,
+            // The server can have one that nobody can connect by themselves...
+            None => server_has_model(),
+        };
+
+        if has_other {
+            return Ok(true);
+        }
+
+        let user = User::find_or_fail(person.id()).await?;
+        let Some(id) = user.backup_connection_id.filter(|_| user.backup_model_name.is_some()) else {
+            return Ok(false);
+        };
+
+        Ok(ModelConnection::query()
+            .filter(ModelConnection::id.eq(id))
+            .filter(ModelConnection::user_id.eq(person.id()))
+            .first()
+            .await?
+            .is_some_and(|connection| connection.provider != Provider::ChatGpt))
+    }
+
+    /// `backup_for`, unless it can't be used for whoever the run answers.
+    pub async fn backup_for_run(nano: &Nano, run: &Run) -> laravel::Result<Option<Self>> {
+        let backup = Self::backup_for(nano, run).await?;
+
+        Ok(backup.filter(|backup| run.guest_id.is_none() || backup.may_answer_guests()))
     }
 
     /// The model someone picked for this kind of work, or nothing if they haven't. Its provider reads that work,

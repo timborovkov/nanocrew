@@ -1,109 +1,151 @@
-import { Head, router } from '@inertiajs/react';
-import { PrinterIcon } from 'lucide-react';
+import { Head } from '@inertiajs/react';
 import { useState } from 'react';
 
 import ArtifactView from '@/components/artifacts/ArtifactView';
-import ConfirmButton from '@/components/ConfirmButton';
+import GuestBar from '@/components/guests/GuestBar';
+import GuestChatPanel from '@/components/guests/GuestChatPanel';
+import GuestVersion from '@/components/guests/GuestVersion';
 import Problem from '@/components/Problem';
 import { Button } from '@/components/ui/button';
-import type { ArtifactData, Me } from '@/lib/artifact-data';
+import type { ArtifactData, Me, Memory } from '@/lib/artifact-data';
 import type { Kind, Shown } from '@/lib/artifacts';
-import { printArtifact } from '@/lib/frames';
+import { hasChat } from '@/lib/guest-chat';
+import type { GuestChat } from '@/lib/guest-chat';
 import { useGuestFeed } from '@/lib/guest-feed';
 import type { GuestRole } from '@/lib/guests';
+import type { Version } from '@/lib/pages';
 import { useLightPrint } from '@/lib/print';
 import { reveal } from '@/lib/reveal';
-import { orSay } from '@/lib/saves';
+import type { Editing } from '@/lib/sheets';
 import { useTheme } from '@/lib/theme';
 import { useIsOld } from '@/lib/updates';
 import { cn } from '@/lib/utils';
 
 interface Props {
     page: { id: number; kind: Kind; language: string | null; title: string };
-    shown: Omit<Shown, 'number'>;
+    /** Only an editor hears which version it is. */
+    shown: Omit<Shown, 'number'> & { number?: number };
+    /** Those an editor can go back to, the newest first. */
+    versions: Version[] | null;
     guest: Me & { role: GuestRole };
+    /** Nothing for someone who can only look. */
+    guestChat?: GuestChat | null;
     artifactData: ArtifactData | null;
 }
 
 /** An artifact, for someone who joined it without an account. There's nothing else here they could get to. */
-export default function Show({ page, shown, guest, artifactData }: Props) {
+export default function Show(props: Props) {
+    const { page, shown, versions, guest, guestChat } = props;
     const address = `/guest/${page.id}`;
-    const isOld = useIsOld();
     const [error, setError] = useState<string>();
     // Only HTML has something to use, and not only to read...
     const isApp = page.kind === 'html';
     // It scrolls by itself, and may fill whatever room there is...
     const fills = isApp || page.kind === 'sheet';
+    const newest = versions?.[0]?.number;
+    const chat = hasChat(guestChat) ? guestChat : undefined;
+    const [isChatting, setIsChatting] = useState(false);
 
     useGuestFeed(address);
     useTheme();
     useLightPrint();
 
     return (
-        <main className={cn('relative min-h-dvh', fills && 'flex h-dvh flex-col')}>
-            <Head title={reveal(page.title)} />
-            {isOld && (
+        <div className={cn('lg:flex', isChatting && 'lg:h-dvh lg:overflow-hidden')}>
+            <main
+                className={cn(
+                    'relative min-h-dvh min-w-0 flex-1',
+                    fills && 'flex h-dvh flex-col',
+                    isChatting && 'lg:min-h-0 lg:overflow-y-auto',
+                )}
+            >
+                <Head title={reveal(page.title)} />
+                <NewApp />
+                {newest !== undefined && (
+                    <GuestVersion
+                        address={address}
+                        shown={shown.number}
+                        newest={newest}
+                        onError={setError}
+                    />
+                )}
                 <div
-                    role="status"
-                    className="flex items-center justify-center gap-3 border-b bg-card px-4 py-2 text-body-sm print:hidden"
+                    data-scroller
+                    className={cn(
+                        'overflow-x-auto print:overflow-visible',
+                        fills && 'flex min-h-0 flex-1 flex-col',
+                    )}
                 >
-                    <p>
-                        There’s a new version of Nanocrew. Until you load it, nothing new shows up.
-                    </p>
-                    <Button variant="secondary" size="sm" onClick={() => window.location.reload()}>
-                        Load it
-                    </Button>
+                    <ArtifactView
+                        alone
+                        kind={page.kind}
+                        title={page.title}
+                        language={page.language}
+                        shown={shown}
+                        pictures={`${address}/pictures/`}
+                        editing={editingOf(props)}
+                        memory={{ ...memoryOf(props), onSent: () => setIsChatting(true) }}
+                    />
                 </div>
-            )}
-            <div
-                data-scroller
-                className={cn(
-                    'overflow-x-auto print:overflow-visible',
-                    fills && 'flex min-h-0 flex-1 flex-col',
-                )}
-            >
-                <ArtifactView
-                    alone
-                    kind={page.kind}
-                    title={page.title}
-                    language={page.language}
-                    shown={shown}
-                    pictures={`${address}/pictures/`}
-                    memory={{
-                        page: page.id,
-                        data: artifactData ?? undefined,
-                        canSave: guest.role !== 'viewer',
-                        me: guest,
-                    }}
+                <Problem text={error} className="border-t px-5 py-2 print:hidden" />
+                <GuestBar
+                    page={page}
+                    role={guest.role}
+                    name={guest.name}
+                    versions={versions}
+                    shown={shown.number}
+                    chat={chat}
+                    isChatting={isChatting}
+                    onChat={() => setIsChatting((isOpen) => !isOpen)}
+                    onError={setError}
                 />
-            </div>
-            <Problem text={error} className="border-t px-5 py-2 print:hidden" />
-            <footer
-                className={cn(
-                    'mx-auto flex max-w-3xl flex-wrap items-center gap-x-4 gap-y-1 px-5 pb-8 text-body-sm text-muted-foreground md:px-8 print:hidden',
-                    fills && 'w-full max-w-none border-t py-1 md:px-5',
-                )}
-            >
-                <p className="min-w-0 flex-1 break-words">
-                    You’re here as {reveal(guest.name)}
-                    {isApp && guest.role === 'viewer' && ', and can only look'}
-                </p>
-                <Button variant="ghost" size="sm" onClick={printArtifact}>
-                    <PrinterIcon /> Print
-                </Button>
-                <ConfirmButton
-                    label="Leave"
-                    title="Leave this?"
-                    action="Leave"
-                    variant="outline"
-                    size="sm"
-                    onConfirm={() => router.delete(address, { ...orSay(setError) })}
-                >
-                    This browser can’t open it any more
-                    {isApp && ', and what it saved only for you is deleted'}. To come back, you need
-                    a link that still works.
-                </ConfirmButton>
-            </footer>
-        </main>
+            </main>
+            {chat && isChatting && (
+                <GuestChatPanel page={page.id} chat={chat} onClose={() => setIsChatting(false)} />
+            )}
+        </div>
+    );
+}
+
+/** Where an editor saves the cells of the newest version. */
+function editingOf({ page, shown, versions, guest }: Props): Editing | undefined {
+    const newest = versions?.[0]?.number;
+
+    return guest.role === 'editor' && newest !== undefined && newest === shown.number
+        ? { page: page.id, revision: newest, address: `/guest/${page.id}/sheet` }
+        : undefined;
+}
+
+/** What the artifact gets to work with. Only an editor ever sees one that isn't the newest. */
+function memoryOf({ page, shown, versions, guest, guestChat, artifactData }: Props): Memory {
+    const mayWrite = guestChat?.why_not === null || guestChat?.why_not === 'busy';
+
+    return {
+        page: page.id,
+        data: artifactData ?? undefined,
+        canSave: guest.role !== 'viewer' && shown.number === versions?.[0]?.number,
+        me: guest,
+        writesTo: mayWrite ? guestChat?.nano : undefined,
+    };
+}
+
+/** Says that this page is older than the server by now. */
+function NewApp() {
+    const isOld = useIsOld();
+
+    if (!isOld) {
+        return null;
+    }
+
+    return (
+        <div
+            role="status"
+            className="flex items-center justify-center gap-3 border-b bg-card px-4 py-2 text-body-sm print:hidden"
+        >
+            <p>There’s a new version of Nanocrew. Until you load it, nothing new shows up.</p>
+            <Button variant="secondary" size="sm" onClick={() => window.location.reload()}>
+                Load it
+            </Button>
+        </div>
     );
 }

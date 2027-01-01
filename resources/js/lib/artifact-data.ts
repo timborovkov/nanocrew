@@ -42,6 +42,8 @@ export interface Memory {
     me: Me;
     /** What the nano is called that it may write to, if there's one that can answer. */
     writesTo?: string;
+    /** For a guest: something the artifact put together went to the nano. */
+    onSent?: () => void;
 }
 
 /** What an open page loads again when an artifact saved something, or something went wrong in it. */

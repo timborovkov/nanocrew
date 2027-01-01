@@ -152,6 +152,8 @@ pub fn open_in(chat: ChatId, person: Person) -> db::Builder<Question> {
         ChatId::Nano(id) | ChatId::Subagent(id) => open
             .filter(Question::group_id.is_null())
             .filter(Question::nano_id.eq(id)),
+        // Nobody is asked there...
+        ChatId::Guest(_) => open.filter(db::raw!("FALSE")),
     }
 }
 

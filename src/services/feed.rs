@@ -52,6 +52,9 @@ pub enum FeedEvent {
     ArtifactDataChanged { page_id: u64 },
     /// Who from outside may open an artifact is different now, so open pages of guests look again at what they may.
     GuestsChanged { page_id: u64 },
+    /// A guest wrote to the nano that made an artifact, or it got further with that. Only the guest and whoever
+    /// pays for it hear this.
+    GuestChatChanged { page_id: u64 },
     /// Someone commented on an artifact, or a comment there is done or gone.
     CommentsChanged { page_id: u64 },
     /// Something on a space's board changed.
@@ -179,6 +182,13 @@ impl Feed {
 
     pub fn guests_changed(&self, space_id: u64, page_id: u64) {
         self.publish(Audience::Space(space_id), FeedEvent::GuestsChanged { page_id });
+    }
+
+    /// What one guest and a nano say to each other. Nobody else in the space hears that there's anything.
+    pub fn guest_chat_changed(&self, guest_id: u64, page_id: u64, payer: Person) {
+        for audience in [Audience::Guest(guest_id), Audience::Person(payer)] {
+            self.publish(audience, FeedEvent::GuestChatChanged { page_id });
+        }
     }
 
     /// Only an open board has to read it again.

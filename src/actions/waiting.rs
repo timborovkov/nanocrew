@@ -463,7 +463,13 @@ pub struct Elsewhere {
 pub async fn elsewhere(nano: &Nano, run: &Run) -> laravel::Result<Vec<Elsewhere>> {
     let mut calls = Vec::new();
 
-    let theirs = |other: &Run| other.id != run.id && Person::from(other) == Person::from(run);
+    // What a guest had it do is nothing that this person asked for...
+    let theirs = |other: &Run| {
+        other.id != run.id
+            && Person::from(other) == Person::from(run)
+            && other.guest_id.is_none()
+            && run.guest_id.is_none()
+    };
     // Its own chat isn't always the one it's loaded for...
     let nano = &Nano::find_or_fail(nano.id).await?;
 

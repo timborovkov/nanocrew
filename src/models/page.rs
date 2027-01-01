@@ -54,6 +54,13 @@ pub struct Page {
     pub shared_revision: Option<u32>,
     /// The title they see with that revision.
     pub shared_title: Option<String>,
+    /// How often each guest may write to the nano in a day. None of them can if it's 0.
+    #[default]
+    #[serde(skip)]
+    pub guest_messages_a_day: u32,
+    /// The newest revision when it was first shared with a guest. They never get to older ones.
+    #[serde(skip)]
+    pub guests_since: Option<u32>,
     /// The start of its newest revision, for a card in the chat. If it isn't a page, that's a single text:
     /// how its source starts, or all of a small drawing.
     pub preview: Json<Vec<Block>>,

@@ -29,7 +29,7 @@ const MOST_CHARS: usize = 70_000;
 
 /// Whether nanos can use these computers in a run: in their own chat with someone, and in that person's routines.
 pub fn can_run(run: &Run) -> bool {
-    run.group_id.is_none() && run.subagent_id.is_none() && run.exchange_id.is_none() && !run.trigger.looks_back()
+    run.group_id.is_none() && run.is_nanos_own() && run.exchange_id.is_none() && !run.trigger.looks_back()
 }
 
 /// Whether something from outside started a run, or any before it in its chain. Then its owner says yes to every

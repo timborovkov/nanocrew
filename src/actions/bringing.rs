@@ -244,10 +244,10 @@ async fn start(
         while let Some(mut job) = line.pop_front() {
             let nano = job.nano.clone();
             let nano_id = nano.id;
-            let worker = if runner.is_active(nano_id) {
+            let worker = if runner.is_occupied(nano_id) {
                 None
             } else {
-                runner.reserve(nano_id)
+                runner.reserve_computer(nano_id)
             };
 
             // Others go first while this one's nano works...
@@ -344,11 +344,11 @@ pub async fn clear_cut_off(sandbox: Inject<Sandbox>, runner: Inject<Runner>) -> 
         };
 
         // It isn't worth waking a computer for...
-        if runner.is_active(nano.id) || !sandbox.is_running(&nano.sandbox).await.unwrap_or_default() {
+        if runner.is_occupied(nano.id) || !sandbox.is_running(&nano.sandbox).await.unwrap_or_default() {
             continue;
         }
 
-        if let Some(worker) = runner.reserve(nano.id) {
+        if let Some(worker) = runner.reserve_computer(nano.id) {
             // Only once, whatever comes of it. Doing it again and again would keep a machine on...
             update!(computer { may_have_left: false }).await?;
             let cleared = sandbox.discard_brought(&nano.sandbox).await;

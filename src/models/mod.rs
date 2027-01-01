@@ -111,7 +111,7 @@ pub use nano_choice::{Effort, NanoChoice};
 pub use own_command::{OwnCommand, OwnCommandState};
 pub use own_computer::{OwnComputer, OwnComputerCode, OwnComputerKey, OwnComputerPolicy};
 pub use page::{Page, PageKind, PagePicture, PagePolicy, PageRevision};
-pub use page_guest::{GuestLink, GuestLinkPolicy, GuestRole, PageGuest, PageGuestPolicy};
+pub use page_guest::{GuestLink, GuestLinkPolicy, GuestMessage, GuestRole, PageGuest, PageGuestPolicy};
 pub use passkey::{Passkey, PasskeyPolicy};
 pub use payment::{Payment, PaymentStatus};
 pub use payment_card::{PaymentCard, PaymentCardPolicy};

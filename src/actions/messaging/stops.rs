@@ -10,7 +10,7 @@ use crate::services::hidden::reveal;
 pub async fn stop(nano: &Nano, person: Person, is_dropped: bool) -> laravel::Result<(String, Aftermath)> {
     // It ends what's in progress for whoever it is, and otherwise only what's theirs...
     let mut open = runs::unfinished(vec![nano.id]).await?;
-    open.retain(|run| run.status == RunStatus::Running || Person::from(run) == person);
+    open.retain(|run| run.guest_id.is_none() && (run.status == RunStatus::Running || Person::from(run) == person));
     let is_stopped = open.iter().any(|run| match run.status {
         // What its subagents do for others goes on...
         _ if run.subagent_id.is_some() => run.group_id.is_none() && Person::from(run) == person,
@@ -32,7 +32,7 @@ pub async fn stop(nano: &Nano, person: Person, is_dropped: bool) -> laravel::Res
     let still_waits = runs::unfinished(vec![nano.id])
         .await?
         .into_iter()
-        .find(|run| run.status == RunStatus::Waiting && Person::from(run) == person);
+        .find(|run| run.status == RunStatus::Waiting && run.guest_id.is_none() && Person::from(run) == person);
 
     let name = reveal(&nano.name);
     let mut answer = if is_stopped {

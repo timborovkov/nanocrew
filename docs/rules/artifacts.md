@@ -40,7 +40,9 @@ paths:
 - What the public gets is what `page_links::show` puts in its props, so add nothing there that isn't on the page, and never what an artifact remembers or what went wrong in it. `guard_shared_pages` covers everything under `/p`, and a visit there has no session.
 - Guests are in `page_guests`, and only `actions::guests` reads or writes them and their links. Only a person's own request invites one, never a tool, and a nano never learns a link, a guest's name or that there are any.
 - A guest is never a `Person`, so never make one for them. Everything a guest may open is under `/guest/{page}`, behind `know_guest`, and works with its `Visit` alone.
-- Add nothing to the props of `guest_pages::show` that isn't on the artifact: not its nano, its space, other guests, versions or comments. Lists go through `page_links::hide_lists`. `tests/guests.rs` names every prop.
+- Add nothing to the props of `guest_pages::show` that isn't on the artifact: not its space, other guests or comments. Only whoever may write to the nano gets its name and the payer's (`guestChat`), and only an editor gets versions. Lists go through `page_links::hide_lists`. `tests/guests.rs` names every prop.
 - A guest's role is checked where something is saved, in that transaction (`Visit::save`). What the page or the artifact hides is only for looks.
+- What a nano does for a guest goes only through `guest_chats::send`, as a run with `guest_id`. It gets `ai::tools::guest` and nothing else. A new tool there takes no ID, reads only that artifact, and looks the guest up again before it changes something. Never put anything of the nano, its people or its work into what such a run is told.
+- A guest's editor rights only go through `Visit::edit`, and older versions through `Visit::may_open`.
 - A guest's open page only hears what `Following::next` names. Whatever ends access calls `Feed::guests_changed` after it's saved.
 - A picture on a page always goes through `pictures::redraw`.

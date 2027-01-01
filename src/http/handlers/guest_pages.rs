@@ -8,8 +8,8 @@ use serde_json::json;
 
 use super::guest_invites;
 use super::pages::{content, serve};
-use crate::actions::artifact_data;
 use crate::actions::guests::{self, Joined, PATH, Visit};
+use crate::actions::{artifact_data, guest_chats};
 
 /// Holds a guest's token. Each artifact has one of its own, and browsers only send it there.
 pub const COOKIE: &str = "guest";
@@ -60,17 +60,30 @@ pub async fn store(
     }
 }
 
-/// The artifact, as a guest sees it. What isn't in here doesn't reach them: not its nano or its space, nor who
-/// else has it, nor that there are other versions.
-pub async fn show(Extension(visit): Extension<Visit>) -> laravel::Result<View> {
-    let mut shown = content(&visit.page, &visit.shown().await?).await?;
+/// Which version to show. Only editors can ask for one.
+#[laravel::query]
+pub struct Version {
+    pub revision: Option<u32>,
+}
+
+/// The artifact, as a guest sees it. What isn't in here doesn't reach them: not its space, nor who else has it, nor
+/// that there are other versions, unless they may go back to those. Whoever may write hears what its nano is called
+/// and who pays, and nobody else does.
+pub async fn show(Extension(visit): Extension<Visit>, Query(version): Query<Version>) -> laravel::Result<View> {
+    let may_edit = visit.guest.role.may_edit();
+    let revision = match version.revision {
+        Some(number) => visit.version(number).await?.ok_or_else(|| laravel::abort(404))?,
+        None => visit.shown().await?,
+    };
+    let mut shown = content(&visit.page, &revision).await?;
+    let versions = may_edit.then_some(visit.versions().await?);
 
     // It would say how many versions there were before...
-    if let Some(shown) = shown.as_object_mut() {
+    if !may_edit && let Some(shown) = shown.as_object_mut() {
         shown.remove("number");
     }
 
-    let Visit { page, guest } = visit;
+    let (writing, Visit { page, guest }) = (visit.clone(), visit);
 
     Ok(inertia::render(
         "Guests/Show",
@@ -82,7 +95,12 @@ pub async fn show(Extension(visit): Extension<Visit>) -> laravel::Result<View> {
                 "title": page.title,
             }),
             shown => shown,
+            versions => versions,
             guest => json!({ "name": guest.name, "role": guest.role }),
+            guestChat => inertia::lazy(async move || match writing.guest.role.may_write() {
+                true => guest_chats::load(&writing).await.map(Some),
+                false => Ok(None),
+            }),
             artifactData => inertia::lazy(async move || artifact_data::load(&page, &guest).await),
         },
     ))

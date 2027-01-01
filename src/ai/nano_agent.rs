@@ -32,6 +32,7 @@ use super::tools::{
 };
 use crate::actions::approvals::Gate;
 use crate::actions::delegation::{plain, quoted};
+use crate::actions::guest_chats::Visitor;
 use crate::actions::history::{Slot, complete};
 use crate::actions::steering::{self, Steering};
 use crate::actions::{self, coding_steps, people, places, subagents, work_history};
@@ -50,6 +51,10 @@ const LAST_TURN_FOR_OWNER: &str = "If anything is left, add that your owner can 
     in the language your owner writes in.";
 const LAST_TURN_FOR_NANO: &str = "The nano that gave you this work gets your reply, not your owner, so write it for \
     that nano, in the language it wrote to you in.";
+const LAST_TURN_FOR_GUEST: &str = "This is an automatic note, not a message from whoever you work for here. You have \
+    done all you can for one message, so you can't use your tools now. Say what you did and what is still left, and \
+    that they can write again to have you go on. Don't say or suggest that something is done when it isn't. Write in \
+    the language they write in.";
 const STUCK: &str = "I keep doing the same things without getting any further.";
 
 const LOOK_UP: &str = "To look something up on the web, use web_search, and fetch_page to read a page. Both work \
@@ -199,6 +204,8 @@ pub struct NanoAgent {
     pub(crate) team: Option<Team>,
     /// Which subagent it is, if it's one. Those know only their task and have no chat or memory.
     subagent_id: Option<u64>,
+    /// The guest it works for, who gets nothing but what `ai::guest` says.
+    pub(super) guest: Option<Visitor>,
     /// Whether it checks someone's work, which a subagent does then.
     is_checker: bool,
     /// What it's made for, if it's a subagent.
@@ -240,6 +247,7 @@ impl NanoAgent {
             abilities: Abilities::default(),
             team: None,
             subagent_id: None,
+            guest: None,
             is_checker: false,
             kind: SubagentKind::General,
             goal: None,
@@ -391,7 +399,7 @@ impl NanoAgent {
     pub(super) fn catalog(&self) -> &Catalog {
         self.catalog.get_or_init(|| {
             // Those have no use for them, or nothing to look up with...
-            if self.is_subagent() || self.looks_back || self.only_reports {
+            if self.is_subagent() || self.is_for_guest() || self.looks_back || self.only_reports {
                 return Catalog::default();
             }
 
@@ -463,8 +471,8 @@ impl NanoAgent {
     fn offered(&self) -> Tools<Self> {
         let mut tools = self.own_tools();
 
-        // It has to have been asked for something...
-        if self.looks_back || self.only_reports {
+        // Those who didn't ask for anything, or are from outside, get nothing that someone connected...
+        if self.is_for_guest() || self.looks_back || self.only_reports {
             return tools;
         }
 
@@ -481,6 +489,10 @@ impl NanoAgent {
 
     /// Its tools without the connected ones.
     fn own_tools(&self) -> Tools<Self> {
+        if let Some(guest) = &self.guest {
+            return self.guest_tools(guest);
+        }
+
         // Nobody asked for this, so there's nothing here that reaches further than what it knows...
         if self.looks_back {
             return ai::tools![
@@ -703,6 +715,10 @@ impl Agent for NanoAgent {
             return self.subagent_instructions();
         }
 
+        if let Some(guest) = &self.guest {
+            return self.guest_instructions(guest);
+        }
+
         let Nano { name, role, job, .. } = &self.nano;
         let role = if role.is_empty() { "an AI teammate" } else { role };
         let by = if self.nano.job_by == Some(self.gate.person().id()) {
@@ -887,7 +903,7 @@ impl Agent for NanoAgent {
 
         let mut step = without_empty_replies(step);
 
-        if !self.is_subagent() {
+        if !self.is_subagent() && !self.is_for_guest() {
             step = memory::include(self, step).await?;
             step = skill_list::include(self, step).await?;
             step = subagents::include(self, step).await?;
@@ -942,6 +958,10 @@ fn only_answer(step: PendingStep, caching: &Caching, note: String) -> PendingSte
 impl NanoAgent {
     /// What it reads on its last turn, which goes by who gets its reply.
     fn last_turn(&self) -> String {
+        if self.is_for_guest() {
+            return LAST_TURN_FOR_GUEST.to_owned();
+        }
+
         let is_for_nano = self.is_subagent() || self.team.as_ref().is_some_and(|team| team.is_awaited);
         let more = if is_for_nano {
             LAST_TURN_FOR_NANO

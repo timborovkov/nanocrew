@@ -10,7 +10,7 @@ use app::ai::nano_agent::NanoAgent;
 use app::models::{
     ApprovalRule, Block, CallStatus, Can, ChatAccount, ChatApp, ChatKind, Choice, CodingSession, CodingWorkplace,
     Effect, FieldKind, Goal, GroupMessage, GuestLink, GuestRole, IncomingMail, MailAccount, McpServer, Meeting,
-    MeetingService, MeetingStatus, Memory, ModelConnection, Nano, NanoPicture, OwnComputer, Page, PageGuest,
+    MeetingService, MeetingStatus, Memory, ModelConnection, Nano, NanoPicture, OwnComputer, Page, PageGuest, PageKind,
     PagePicture, PageRevision, Passkey, Pause, PaymentCard, PhoneCall, Platform, Provider, PushSubscription, Question,
     QueuedMessage, Recording, RecordsPart, RecordsView, RegisteredApp, Routine, RuleKind, Run, SavedLogin, Screenshot,
     SharedFile, Skill, SpaceInvite, SpaceMember, SsoAccount, SsoSetting, Subagent, TaskChange, TaskPart, TaskStatus,
@@ -21,7 +21,7 @@ use app::services::sandbox::{Sandbox, ScreenOf};
 use app::testing::join;
 use laravel::ai::Agent;
 use laravel::db::Json;
-use laravel::model::create;
+use laravel::model::{create, update};
 use laravel::storage;
 use laravel::testing::TestResponse;
 use laravel::testing::prelude::*;
@@ -51,6 +51,8 @@ enum Who {
     Guests,
     /// Those of them who may use it, and not only look.
     Participants,
+    /// Those of them who may also change what it is.
+    Editors,
 }
 use Who::*;
 
@@ -210,8 +212,12 @@ const ROUTES: &[(&str, Who)] = &[
     ("DELETE /pages/{page}/link", MakerOrOwners),
     ("POST /pages/{page}/guest-links", MakerOrOwners),
     ("DELETE /guest-links/{guest_link}", MakerOrOwners),
+    ("PUT /pages/{page}/guest-limit", MakerOrOwners),
     ("PATCH /guests/{page_guest}", MakerOrOwners),
     ("DELETE /guests/{page_guest}", MakerOrOwners),
+    ("GET /guests/{page_guest}/chat", Theirs),
+    ("POST /guests/{page_guest}/chat", MakerOrOwners),
+    ("DELETE /guests/{page_guest}/chat", Theirs),
     ("GET /guest/{page}/join", Anyone),
     ("POST /guest/{page}/join", Anyone),
     ("POST /guest/{page}", Anyone),
@@ -220,6 +226,10 @@ const ROUTES: &[(&str, Who)] = &[
     ("GET /guest/{page}/pictures/{picture}", Guests),
     ("GET /guest/{page}/feed", Guests),
     ("PUT /guest/{page}/data", Participants),
+    ("POST /guest/{page}/messages", Participants),
+    ("DELETE /guest/{page}/messages", Participants),
+    ("POST /guest/{page}/versions", Editors),
+    ("PUT /guest/{page}/sheet", Editors),
     ("GET /p/frame", Anyone),
     ("GET /p/{key}", Anyone),
     ("GET /p/{key}/pictures/{picture}", Anyone),
@@ -436,6 +446,8 @@ enum Visitor {
     Viewer,
     /// The same, and may use it.
     Participant,
+    /// The same, and may also have it changed.
+    Editor,
     Outsider,
     /// Was in the space, and was removed.
     Former,
@@ -447,14 +459,15 @@ enum Visitor {
 
 impl Visitor {
     fn has_account(self) -> bool {
-        !matches!(self, Self::Stranger | Self::Viewer | Self::Participant)
+        !matches!(self, Self::Stranger | Self::Viewer | Self::Participant | Self::Editor)
     }
 }
 
-const VISITORS: [Visitor; 8] = [
+const VISITORS: [Visitor; 9] = [
     Visitor::Stranger,
     Visitor::Viewer,
     Visitor::Participant,
+    Visitor::Editor,
     Visitor::Outsider,
     Visitor::Former,
     Visitor::Member,
@@ -722,8 +735,13 @@ impl World {
             token_hash: invites::hash(&format!("link {}", page.id)),
         })
         .await?;
-        let viewer = guest(&page, GuestRole::Viewer).await?;
+        let mut viewer = guest(&page, GuestRole::Viewer).await?;
+        update!(viewer {
+            invited_by: Some(holder.id)
+        })
+        .await?;
         guest(&page, GuestRole::Participant).await?;
+        guest(&page, GuestRole::Editor).await?;
         let task = tasks::add(space.id, &holder, "Private task", TaskStatus::Todo, None, None)
             .await?
             .expect("a task");
@@ -1006,7 +1024,7 @@ impl World {
 
     async fn visit(&self, app: &Application, route: &str, visitor: Visitor) -> TestResponse {
         let person = match visitor {
-            Visitor::Stranger | Visitor::Viewer | Visitor::Participant => None,
+            Visitor::Stranger | Visitor::Viewer | Visitor::Participant | Visitor::Editor => None,
             Visitor::Outsider => Some(&self.outsider),
             Visitor::Former => Some(&self.former),
             Visitor::Member => Some(&self.member),
@@ -1017,6 +1035,7 @@ impl World {
         let role = match visitor {
             Visitor::Viewer => Some(GuestRole::Viewer),
             Visitor::Participant => Some(GuestRole::Participant),
+            Visitor::Editor => Some(GuestRole::Editor),
             _ => None,
         };
 
@@ -1085,6 +1104,20 @@ impl World {
 
                 request.json(json!({ "scope": "mine", "changes": [change] })).await
             }
+            "PUT /pages/{page}/guest-limit" => request.json(json!({ "messages_a_day": 5 })).await,
+            "POST /guest/{page}/messages" => request.json(json!({ "text": "Hi" })).await,
+            "POST /guest/{page}/versions" => request.json(json!({ "revision": 1 })).await,
+            "PUT /guest/{page}/sheet" => {
+                // The one they share is HTML, which has no cells...
+                Page::query()
+                    .filter(Page::id.eq(page))
+                    .update()
+                    .kind(PageKind::Sheet)
+                    .await
+                    .expect("a sheet");
+
+                request.json(json!({ "revision": 1, "source": "a,b" })).await
+            }
             _ if path.starts_with("/tasks/") => request.json(json!({ "version": 1 })).await,
             _ if method == "GET" => request.await,
             _ => request.json(json!({})).await,
@@ -1112,8 +1145,9 @@ async fn guest(page: &Page, role: GuestRole) -> laravel::Result<PageGuest> {
 fn may(who: Who, visitor: Visitor) -> bool {
     match (who, visitor) {
         (Anyone, _) => true,
-        (Guests, visitor) => matches!(visitor, Visitor::Viewer | Visitor::Participant),
-        (Participants, visitor) => visitor == Visitor::Participant,
+        (Guests, visitor) => matches!(visitor, Visitor::Viewer | Visitor::Participant | Visitor::Editor),
+        (Participants, visitor) => matches!(visitor, Visitor::Participant | Visitor::Editor),
+        (Editors, visitor) => visitor == Visitor::Editor,
         (_, visitor) if !visitor.has_account() => false,
         (SignedIn, _) => true,
         (_, Visitor::Outsider | Visitor::Former) => false,
@@ -1177,8 +1211,9 @@ async fn nobody_gets_in_where_they_should_not(app: Application) -> laravel::Resu
                 // Closed, or without what it takes. That's for everyone alike...
                 _ if *who == Anyone => status != 500,
                 _ if inside => !matches!(status, 401 | 403 | 404 | 500),
-                Visitor::Viewer if *who == Participants => status == 403,
-                _ if matches!(who, Guests | Participants) => status == 404,
+                Visitor::Viewer if matches!(who, Participants | Editors) => status == 403,
+                Visitor::Participant if *who == Editors => status == 403,
+                _ if matches!(who, Guests | Participants | Editors) => status == 404,
                 visitor if !visitor.has_account() => {
                     status == 401 || answer.header("location").is_some_and(|to| to.ends_with("/login"))
                 }

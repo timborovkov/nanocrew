@@ -106,7 +106,7 @@ pub async fn change_page(
 
     let changed = pages::change(
         &agent.nano,
-        &sandbox,
+        Some(&sandbox),
         &page,
         revision,
         title.as_deref(),
@@ -271,7 +271,7 @@ async fn problems_of(agent: &NanoAgent, page: &Page, source: &str) -> laravel::R
 }
 
 impl BlockEdit {
-    fn into_edit(self) -> Edit {
+    pub(super) fn into_edit(self) -> Edit {
         let blocks = self.blocks.unwrap_or_default();
 
         match self.action {
