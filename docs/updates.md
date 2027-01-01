@@ -58,7 +58,7 @@ To move from your own build to releases, take `COMPOSE_FILE` and `COMPOSE_PATH_S
 1. In the [app's settings](https://api.slack.com/apps), turn on **Interactivity** under Interactivity & Shortcuts, and save. It asks for no address, because the app uses Socket Mode. You don't have to install it again.
 2. In Nanocrew, open Settings, then Messaging, then the Slack app, and turn on **Buttons for questions**.
 
-If Slack shows a warning beside a button when you press it, the first step is missing. Your number or your own words still work.
+If nothing comes of pressing a button, or Slack shows a warning beside it, check the first step. Your number or your own words still work.
 
 ## From 0.3.1 to 0.3.2
 
