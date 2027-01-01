@@ -275,13 +275,20 @@ impl ChosenModel {
             purpose,
         );
         let prompt = prompt.middleware(meter.middleware(trace));
+        let destination = self.destination();
+        let prompt = match &destination {
+            Some(to) => to.tell(prompt),
+            None => prompt,
+        };
         let prompt = match purpose {
             Purpose::Work => match nano {
                 Some(nano) => {
                     let prompt = self.caching().ask(prompt);
 
-                    match self.destination() {
-                        Some(to) => to.name_conversation(prompt, &nano.conversation_id, self.person),
+                    match &destination {
+                        Some(to) => {
+                            to.instructions_first(to.name_conversation(prompt, &nano.conversation_id, self.person))
+                        }
                         None => prompt,
                     }
                 }
@@ -449,15 +456,16 @@ impl ChosenModel {
                 options,
                 address: to.access.base(),
                 model: to.model.clone(),
+                is_responses: matches!(to.access.provider, Provider::OpenAi | Provider::Xai),
             });
         }
 
         let config = laravel::config();
         let ai = config.section::<Ai>();
-        let (options, address) = match ai.provider(&ai.default)? {
-            ProviderConfig::OpenAi(config) => (OPENAI, &config.base_url),
-            ProviderConfig::Xai(config) => (OPENAI, &config.base_url),
-            ProviderConfig::OpenAiCompatible(config) => (ai.default.as_str(), &config.base_url),
+        let (options, address, is_responses) = match ai.provider(&ai.default)? {
+            ProviderConfig::OpenAi(config) => (OPENAI, &config.base_url, true),
+            ProviderConfig::Xai(config) => (OPENAI, &config.base_url, true),
+            ProviderConfig::OpenAiCompatible(config) => (ai.default.as_str(), &config.base_url, false),
             _ => return None,
         };
 
@@ -465,6 +473,7 @@ impl ChosenModel {
             options: options.to_owned(),
             address: address.clone(),
             model: server_model()?,
+            is_responses,
         })
     }
 

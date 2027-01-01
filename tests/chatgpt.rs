@@ -428,6 +428,9 @@ async fn a_nano_works_on_the_plan(app: Application) -> laravel::Result<()> {
     let first = sent[0].data();
     assert!(sent[0].has_header("authorization", "Bearer access-1"));
     assert_eq!((&first["store"], &first["stream"]), (&json!(false), &json!(true)));
+    // Newer models never cache what's in `instructions`...
+    assert!(first.get("instructions").is_none());
+    assert_eq!(first["input"][0]["role"], "developer");
     // OpenAI doesn't say whether a plan takes one...
     assert!(first.get("prompt_cache_key").is_none());
     assert_eq!(first["model"], "gpt-new");

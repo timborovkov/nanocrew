@@ -17,6 +17,7 @@ use laravel::time::ToSpan;
 use serde_json::{Value, json};
 
 use super::RunFailure;
+use super::caching::first_message;
 use super::chosen_model::plain_code;
 use crate::actions::chatgpt;
 use crate::services::chatgpt::API;
@@ -213,17 +214,19 @@ impl Reply {
 }
 
 fn body(request: &StepRequest) -> Value {
+    let instructions = request.instructions.as_deref().filter(|text| !text.is_empty());
+    let messages = request
+        .messages
+        .iter()
+        .flat_map(|message| input(message, &request.provider));
     let mut body = json!({
         "model": request.model,
-        "input": request.messages.iter().flat_map(|message| input(message, &request.provider)).collect::<Vec<_>>(),
+        // Not in their own field, where newer models don't cache them...
+        "input": instructions.map(first_message).into_iter().chain(messages).collect::<Vec<_>>(),
         "store": false,
         "stream": true,
         "include": ["reasoning.encrypted_content"],
     });
-
-    if let Some(instructions) = request.instructions.as_deref().filter(|text| !text.is_empty()) {
-        body["instructions"] = json!(instructions);
-    }
 
     let tools: Vec<Value> = request.tools.iter().filter_map(tool).collect();
 
