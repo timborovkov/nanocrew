@@ -133,7 +133,7 @@ function TerminalSession({ path, title, about, starting, onClose }: SessionProps
                 {!terminal && !ending && (
                     <div className="absolute inset-0 flex flex-col items-center justify-center gap-3 p-4 text-center">
                         <Spinner aria-hidden />
-                        <p role="status" className="max-w-sm text-muted-foreground">
+                        <p role="status" className="max-w-sm">
                             {starting}
                         </p>
                     </div>
