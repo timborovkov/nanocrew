@@ -68,7 +68,8 @@ const CLAUDE: Program = Program {
     email: "noreply@anthropic.com",
     turn: r#"turn() {
     printf '%s' "$task" | claude -p "$@" --output-format stream-json --verbose --permission-mode bypassPermissions \
-        --strict-mcp-config --settings '{"disableClaudeAiConnectors":true}' --append-system-prompt "$about" \
+        --strict-mcp-config --settings '{"disableClaudeAiConnectors":true,"enableArtifact":false}' \
+        --append-system-prompt "$about" \
         >"$out" 2>"$log"
     [ "$(result | jq -r .is_error)" = false ]
 }

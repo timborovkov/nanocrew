@@ -133,6 +133,8 @@ pub struct Seen {
     pub state: PullState,
     /// None while GitHub works that out.
     pub conflicts: Option<bool>,
+    /// Whether GitHub itself would let someone merge it now, with all that the repository asks for.
+    pub can_be_merged: bool,
     pub additions: u32,
     pub deletions: u32,
     pub files: u32,
@@ -159,6 +161,7 @@ pub async fn read(token: Option<&str>, repository: &str, number: u32) -> Result<
         #[serde(default)]
         merged: bool,
         mergeable: Option<bool>,
+        mergeable_state: Option<String>,
         #[serde(default)]
         additions: u32,
         #[serde(default)]
@@ -180,6 +183,8 @@ pub async fn read(token: Option<&str>, repository: &str, number: u32) -> Result<
             _ => PullState::Closed,
         },
         conflicts: pull.mergeable.map(|mergeable| !mergeable),
+        can_be_merged: pull.mergeable == Some(true)
+            && matches!(pull.mergeable_state.as_deref(), Some("clean" | "has_hooks")),
         additions: pull.additions,
         deletions: pull.deletions,
         files: pull.changed_files,
@@ -190,7 +195,22 @@ pub async fn read(token: Option<&str>, repository: &str, number: u32) -> Result<
 }
 
 /// What people said about it, where the last word of each one counts.
-pub async fn review(token: Option<&str>, repository: &str, number: u32) -> Result<Option<PullReview>, Trouble> {
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Reviewed {
+    pub review: Option<PullReview>,
+    /// Those that ask for changes, the oldest first.
+    pub asking: Vec<Asking>,
+}
+
+/// A review that asks for changes. Anyone can write one where the repository is public.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Asking {
+    pub id: u64,
+    /// None once their account is gone.
+    pub login: Option<String>,
+}
+
+pub async fn reviews(token: Option<&str>, repository: &str, number: u32) -> Result<Reviewed, Trouble> {
     let mut said: Vec<Said> = Vec::new();
 
     // GitHub names the oldest first, and the latest count most...
@@ -215,6 +235,7 @@ pub async fn review(token: Option<&str>, repository: &str, number: u32) -> Resul
 
 #[derive(Deserialize)]
 struct Said {
+    id: u64,
     /// None once their account is gone.
     user: Option<Reviewer>,
     state: String,
@@ -223,26 +244,54 @@ struct Said {
 #[derive(Deserialize)]
 struct Reviewer {
     id: u64,
+    login: String,
 }
 
-fn settled(said: &[Said]) -> Option<PullReview> {
-    let mut last: Vec<(Option<u64>, &str)> = Vec::new();
+fn settled(said: &[Said]) -> Reviewed {
+    let mut last: Vec<&Said> = Vec::new();
 
-    for Said { user, state } in said {
+    for one in said {
         // A comment takes nothing back...
-        if matches!(state.as_str(), "APPROVED" | "CHANGES_REQUESTED" | "DISMISSED") {
-            let who = user.as_ref().map(|user| user.id);
-            last.retain(|(other, _)| *other != who);
-            last.push((who, state));
+        if matches!(one.state.as_str(), "APPROVED" | "CHANGES_REQUESTED" | "DISMISSED") {
+            let who = |said: &Said| said.user.as_ref().map(|user| user.id);
+            last.retain(|other| who(other) != who(one));
+            last.push(one);
         }
     }
 
-    if last.iter().any(|(_, state)| *state == "CHANGES_REQUESTED") {
+    let asking: Vec<_> = last
+        .iter()
+        .filter(|one| one.state == "CHANGES_REQUESTED")
+        .map(|one| Asking {
+            id: one.id,
+            login: one.user.as_ref().map(|user| user.login.clone()),
+        })
+        .collect();
+    let review = if !asking.is_empty() {
         Some(PullReview::ChangesRequested)
-    } else if last.iter().any(|(_, state)| *state == "APPROVED") {
+    } else if last.iter().any(|one| one.state == "APPROVED") {
         Some(PullReview::Approved)
     } else {
         None
+    };
+
+    Reviewed { review, asking }
+}
+
+/// Whether someone may write to a repository. What GitHub says beside a review isn't enough: a member of an
+/// organization, or someone who was invited, may only be allowed to read.
+pub async fn can_write(token: Option<&str>, repository: &str, login: &str) -> Result<bool, Trouble> {
+    #[derive(Deserialize)]
+    struct Access {
+        permission: String,
+    }
+
+    let path = format!("repos/{repository}/collaborators/{login}/permission");
+
+    match ask::<Access>(token, &path, &[], MAX_BYTES).await {
+        Ok(access) => Ok(matches!(access.permission.as_str(), "admin" | "write")),
+        Err(Trouble::NotFound) => Ok(false),
+        Err(trouble) => Err(trouble),
     }
 }
 
@@ -456,12 +505,16 @@ mod tests {
             let said: Vec<_> = said
                 .iter()
                 .map(|&(id, state)| Said {
-                    user: Some(Reviewer { id }),
+                    id: 100 + id,
+                    user: Some(Reviewer {
+                        id,
+                        login: format!("reviewer-{id}"),
+                    }),
                     state: state.to_owned(),
                 })
                 .collect();
 
-            settled(&said)
+            settled(&said).review
         };
 
         assert_eq!(settled(&[]), None);

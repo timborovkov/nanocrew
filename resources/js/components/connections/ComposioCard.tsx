@@ -36,7 +36,11 @@ export default function ComposioCard({ on, onOpen }: Props) {
                     <AppLogo key={app} app={app} name={app} className="size-8" />
                 ))}
             </div>
-            <Button className="shrink-0 @max-2xl/settings:self-start" onClick={onOpen}>
+            <Button
+                id="open-composio"
+                className="shrink-0 @max-2xl/settings:self-start"
+                onClick={onOpen}
+            >
                 {on ? 'Browse apps' : 'Set up Composio'}
             </Button>
         </section>

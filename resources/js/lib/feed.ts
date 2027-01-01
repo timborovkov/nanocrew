@@ -374,6 +374,7 @@ const LIVE_PROPS = [
     'memories',
     'memoryFitsShared',
     'accountApprovalMode',
+    'hasTelegram',
     'mayDelete',
     'mayManage',
     'isShared',

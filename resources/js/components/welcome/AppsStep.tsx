@@ -11,6 +11,7 @@ import type { App } from '@/lib/connections';
 import { registrarOf } from '@/lib/registrars';
 import { firstApps } from '@/lib/setup';
 import type { WelcomeProps } from '@/lib/setup';
+import { replace } from '@/lib/focus';
 
 /** There may be no nano to pick yet, so it's for all of someone's. */
 const EVERY_NANO = { all_nanos: true, nano_ids: [] };
@@ -67,7 +68,12 @@ export default function AppsStep(props: WelcomeProps) {
                     redirectAddress={props.redirectAddress}
                     access={EVERY_NANO}
                     servers={servers}
-                    onClose={() => setPicked(null)}
+                    onClose={() =>
+                        replace(
+                            () => setPicked(null),
+                            () => document.getElementById(`app-${adding.id}`),
+                        )
+                    }
                 />
             ) : (
                 <>

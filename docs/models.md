@@ -26,6 +26,8 @@ Checking actions for you and summing up long conversations always take low effor
 
 Nanocrew only tells a model what the [public list](configure.md) says it takes. For any other model, one on your own server, or with `MODEL_LIST_URL=off`, your choice changes nothing.
 
+If you connect DeepSeek's own API as a server, its models answer without thinking first, because it refuses work with tools otherwise. Through OpenRouter they think.
+
 ## When a model doesn't answer
 
 If a provider is busy or can't be reached, or a model breaks off or says nothing, a nano tries again up to three times. Each time it waits a bit longer, and nothing it did before is lost or done twice.

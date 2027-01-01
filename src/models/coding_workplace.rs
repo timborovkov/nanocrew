@@ -25,9 +25,9 @@ pub struct CodingWorkplace {
     pub all_nanos: bool,
     /// Whether its owner says yes to each task.
     pub asks: bool,
-    /// Whether nanos have the agent fix its pull requests when GitHub Actions fails there.
+    /// Whether nanos follow the agent's pull requests: they have it fix what's in the way, and say when one is ready.
     #[default]
-    pub fixes_checks: bool,
+    pub follows_pulls: bool,
     pub created_at: Timestamp,
     pub updated_at: Timestamp,
     #[belongs_to_many]

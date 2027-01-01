@@ -29,6 +29,7 @@ use crate::services::error_reports::ErrorReports;
 use crate::services::providers;
 use crate::services::runner::Runner;
 use crate::services::sandbox::Sandbox;
+use crate::services::search::built_in;
 
 laravel::db::migrations!(fn migrations = "database/migrations");
 
@@ -267,6 +268,10 @@ pub fn configure() -> ApplicationBuilder {
             ticks
                 .every(10.minutes(), bringing::clear_cut_off)
                 .name("clear-files-cut-off")
+                .when(|host| host.is_server());
+            ticks
+                .every(1.minute(), built_in::stop_when_idle)
+                .name("stop-idle-search")
                 .when(|host| host.is_server());
             ticks
                 .every(30.seconds(), backup_schedules::start_due)

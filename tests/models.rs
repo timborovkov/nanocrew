@@ -200,9 +200,10 @@ async fn each_provider_lists_only_models_a_nano_can_use(app: Application) -> lar
             json!({ "models": [
                 { "name": "models/gemini-x", "displayName": "Gemini X", "supportedGenerationMethods": ["generateContent"] },
                 { "name": "models/embed", "supportedGenerationMethods": ["embedContent"] },
+                { "name": "models/gemini-nano-banana-3", "supportedGenerationMethods": ["generateContent"] },
             ] }),
         )
-        .with("api.openai.com/*", list(&["gpt-x", "text-embedding-3", "gpt-x-realtime"]))
+        .with("api.openai.com/*", list(&["gpt-x", "text-embedding-3", "gpt-x-realtime", "gpt-live-1"]))
         .prevent_stray_requests();
 
     for (provider, id) in [("open_router", "a/tools"), ("gemini", "gemini-x"), ("open_ai", "gpt-x")] {

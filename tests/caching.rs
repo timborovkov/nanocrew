@@ -655,7 +655,7 @@ async fn openai_gets_a_key_for_each_conversation_of_each_person(app: Application
         settle_all().await?;
         let (work, reports): (Vec<_>, Vec<_>) = std::mem::take(&mut *requests.lock().expect("lock"))
             .into_iter()
-            .partition(|request| request["instructions"].to_string().contains("You are a subagent"));
+            .partition(|request| request["input"][0].to_string().contains("You are a subagent"));
         assert_eq!(work.len(), 1);
         subagents.push(key(&work[0]));
         // Its report is read in the chat it was started in...
@@ -777,6 +777,78 @@ async fn only_providers_that_take_a_key_get_one(app: Application) -> laravel::Re
         assert_eq!(requests.len(), 1, "{model}");
         assert_eq!(keys_in(&requests[0]), fields, "{provider:?} {model}");
     }
+
+    Ok(())
+}
+
+/// Both for a nano's work and for a check, which goes another way.
+#[laravel::test]
+async fn providers_that_would_keep_an_answer_are_told_not_to(app: Application) -> laravel::Result<()> {
+    for (provider, model, address, field, value) in [
+        (Provider::OpenAi, "gpt-a", None, "store", json!(false)),
+        (Provider::Xai, "grok-a", None, "store", json!(false)),
+        (Provider::OpenRouter, "openai/gpt-a", None, "store", Value::Null),
+        // It refuses a later step without the thinking of earlier ones, which can't be sent back...
+        (
+            Provider::Compatible,
+            "deepseek-a",
+            Some("https://api.deepseek.com"),
+            "thinking",
+            json!({ "type": "disabled" }),
+        ),
+        (
+            Provider::Compatible,
+            "a",
+            Some("https://93.184.216.34/v1"),
+            "thinking",
+            Value::Null,
+        ),
+    ] {
+        let (user, nano) = nano(&app, provider, model).await?;
+        db::table("model_connections")
+            .update(db::values! { address: address })
+            .await?;
+        nano_choices::set_mode(&nano, &user, Some(ApprovalMode::Auto)).await?;
+        let (_provider, requests, others) = like_openai();
+
+        runs::enqueue(&nano, &user, Trigger::Message, RUN_LS).await?;
+        settle(&nano).await?;
+
+        for requests in [requests, others] {
+            let requests = requests.lock().expect("lock");
+            assert!(!requests.is_empty(), "{provider:?}");
+            assert!(requests.iter().all(|request| request[field] == value), "{provider:?}");
+        }
+    }
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn thinking_a_provider_kept_for_a_while_is_left_out(app: Application) -> laravel::Result<()> {
+    let (user, nano) = nano(&app, Provider::OpenAi, "gpt-a").await?;
+    let (_provider, requests, _) = like_openai();
+    runs::enqueue(&nano, &user, Trigger::Message, "Hello").await?;
+    settle(&nano).await?;
+
+    let mut answer = laravel::ai::Message::assistant("Noted.");
+    answer.replay_blocks = [
+        json!({ "type": "reasoning", "id": "rs_kept", "summary": [] }),
+        json!({ "type": "reasoning", "id": "rs_whole", "summary": [], "encrypted_content": "sealed" }),
+    ]
+    .map(laravel::ai::ReplayBlock::new)
+    .into();
+    let changed = db::table("agent_conversation_messages")
+        .filter(db::col("role").eq("assistant"))
+        .update(db::values! { payload: serde_json::to_string(&answer)? })
+        .await?;
+    assert_eq!(changed, 1);
+    runs::enqueue(&nano, &user, Trigger::Message, "Go on").await?;
+    settle(&nano).await?;
+
+    let sent = requests.lock().expect("lock")[1]["input"].to_string();
+    assert!(sent.contains("rs_whole") && sent.contains("Noted."), "{sent}");
+    assert!(!sent.contains("rs_kept"), "{sent}");
 
     Ok(())
 }
@@ -934,9 +1006,11 @@ async fn openai_gets_the_same_start_in_each_step_and_run(app: Application) -> la
 
     // As text, because the order of the tools and of what's in them counts too...
     for request in requests.iter() {
-        for part in ["instructions", "tools"] {
-            assert_eq!(request[part].to_string(), first[part].to_string(), "{part}");
-        }
+        assert_eq!(request["tools"].to_string(), first["tools"].to_string());
+        assert_eq!(request["input"][0].to_string(), first["input"][0].to_string());
+        // Newer models read that field last, and never cache it...
+        assert!(request.get("instructions").is_none());
+        assert_eq!(request["input"][0]["role"], "developer");
     }
 
     // A step sends all of the one before it again, and only adds to it...
@@ -949,8 +1023,8 @@ async fn openai_gets_the_same_start_in_each_step_and_run(app: Application) -> la
     // Only the latest message has the memories and skills with it, so that one changes with the next run. What
     // was said before it doesn't...
     let (end, thanks, third) = (input(second), input(thanks), input(third));
-    assert!(end[0].to_string().contains("Likes oats") && !thanks[0].to_string().contains("Likes oats"));
-    assert_eq!(thanks[1..end.len()], end[1..]);
+    assert!(end[1].to_string().contains("Likes oats") && !thanks[1].to_string().contains("Likes oats"));
+    assert_eq!(thanks[2..end.len()], end[2..]);
     assert_eq!(third[..thanks.len() - 1], thanks[..thanks.len() - 1]);
 
     Ok(())
