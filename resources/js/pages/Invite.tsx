@@ -87,7 +87,10 @@ function Gone() {
             <p className="text-body text-muted-foreground">
                 It was used, cancelled or is too old. Ask whoever sent it for a new one.
             </p>
-            <Link href="/" className="text-body underline underline-offset-4">
+            <Link
+                href="/"
+                className="inline-block text-body underline underline-offset-4 pointer-coarse:py-2.5"
+            >
                 Go to Nanocrew
             </Link>
         </AuthPage>
@@ -147,7 +150,10 @@ function Join({ userName }: { userName: string }) {
             >
                 Join as {userName}
             </Button>
-            <Link href="/" className="block text-body underline underline-offset-4">
+            <Link
+                href="/"
+                className="block text-body underline underline-offset-4 pointer-coarse:py-2.5"
+            >
                 Not now
             </Link>
         </div>

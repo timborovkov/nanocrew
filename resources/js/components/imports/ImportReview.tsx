@@ -18,6 +18,7 @@ import {
 import type { Chosen, ImportPreview, NewGroup, Outcome, Source } from '@/lib/imports';
 import { reveal } from '@/lib/reveal';
 import type { SharedProps } from '@/lib/types';
+import { takeFocus } from '@/lib/focus';
 
 interface Props {
     source: Source;
@@ -75,7 +76,11 @@ export default function ImportReview({ source, files, preview, onDone, onStartOv
     return (
         <div className="space-y-6">
             <div className="space-y-1">
-                <h2 tabIndex={-1} ref={focus} className="text-heading3 font-medium outline-none">
+                <h2
+                    tabIndex={-1}
+                    ref={takeFocus}
+                    className="text-heading3 font-medium outline-none"
+                >
                     {source === 'nanocrew'
                         ? count(bots.length, 'nano', 'nanos')
                         : count(bots.length, 'bot', 'bots')}{' '}
@@ -127,11 +132,6 @@ export default function ImportReview({ source, files, preview, onDone, onStartOv
             </div>
         </div>
     );
-}
-
-/** What was there before is gone, so this is what gets read out next. */
-function focus(heading: HTMLHeadingElement | null) {
-    heading?.focus();
 }
 
 interface GroupsProps {

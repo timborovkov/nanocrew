@@ -6,11 +6,11 @@ use laravel::db::{self, FromRow, Json, col};
 use laravel::model::{create, update};
 use laravel::time::Timestamp;
 use serde::Serialize;
-use sha2::{Digest, Sha256};
 
 use super::pictures::{self, MAX_BYTES, Redrawn};
 use super::sources::{self, Rewrite, Source};
 use super::{artifact_problems, page_lists};
+use crate::actions::invites::hash;
 use crate::models::{
     Block, Checked, Nano, NewBlock, Page, PageKind, PagePicture, PageRevision, PictureSource, Screenshot,
 };
@@ -674,10 +674,7 @@ pub async fn inlined(revision: &PageRevision) -> laravel::Result<BTreeMap<String
 
 /// The page may have the same picture from before, and then it isn't kept twice.
 async fn keep(page: &Page, picture: Redrawn) -> laravel::Result<PagePicture> {
-    let digest: String = Sha256::digest(&picture.bytes)
-        .iter()
-        .map(|byte| format!("{byte:02x}"))
-        .collect();
+    let digest = hash(&picture.bytes);
 
     let kept = PagePicture::query()
         .filter(PagePicture::page_id.eq(page.id))
@@ -841,10 +838,7 @@ async fn edit(
 ) -> laravel::Result<Vec<Drawn>> {
     let mut instead: BTreeMap<usize, Vec<Drawn>> = BTreeMap::new();
     let mut after: BTreeMap<usize, Vec<Drawn>> = BTreeMap::new();
-    let added = edits.iter().map(|edit| match edit {
-        Edit::Replace(_, blocks) | Edit::InsertAfter(_, blocks) => blocks.len(),
-        Edit::Remove(_) => 0,
-    });
+    let added = edits.iter().map(|edit| edit.blocks().len());
 
     if added.sum::<usize>() > MAX_BLOCKS {
         return Err(too_many());

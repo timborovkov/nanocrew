@@ -1,8 +1,7 @@
 import { useState } from 'react';
 
-import { keepRoutineDraft, readRoutineDraft } from '@/lib/routine-drafts';
+import { changes, keepRoutineDraft, readRoutineDraft } from '@/lib/routine-drafts';
 import type { RoutineDraft } from '@/lib/routine-drafts';
-import { changes } from '@/lib/routines';
 import type { RoutineForm } from '@/lib/routines';
 import { NEW_WHEN } from '@/lib/schedules';
 import type { Routine } from '@/lib/types';

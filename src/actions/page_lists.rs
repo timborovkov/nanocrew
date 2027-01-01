@@ -282,17 +282,21 @@ pub async fn views(
         .collect();
 
     for id in own.union(&linked) {
-        if let Some(list) = lists.remove(id) {
-            let records = lists::records(&list).await?;
+        let Some(list) = lists.remove(id) else { continue };
 
-            if linked.contains(id) {
-                titles.insert(*id, lists::titles(&list, &records));
-            }
+        if !own.contains(id) {
+            titles.insert(*id, lists::titles_in(&list).await?);
 
-            if own.contains(id) {
-                loaded.insert(*id, Loaded { list, records });
-            }
+            continue;
         }
+
+        let records = lists::records(&list).await?;
+
+        if linked.contains(id) {
+            titles.insert(*id, lists::titles(&list, &records));
+        }
+
+        loaded.insert(*id, Loaded { list, records });
     }
 
     Ok(parts

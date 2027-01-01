@@ -19,7 +19,7 @@ pub struct SignUp {
     #[transform(lowercase)]
     #[validate(required, email, max_length(255), unique(User::email))]
     pub email: String,
-    #[validate(required, password, confirmed)]
+    #[validate(required, password)]
     pub password: Password,
     #[validate(max_length(255))]
     pub code: Option<String>,

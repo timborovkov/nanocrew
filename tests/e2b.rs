@@ -111,15 +111,15 @@ impl E2b {
         let parts: Vec<_> = path.trim_matches('/').split('/').collect();
 
         match (request.method().as_str(), parts.as_slice()) {
-            ("GET", ["templates"]) => {
-                let build = self.account().build;
-                let other = json!({ "templateID": "other", "names": ["team/mine"], "buildStatus": "ready" });
+            // Ours is on the second page...
+            ("GET", ["v2", "templates"]) if query.contains("nextToken=second") => {
                 let ours = |status| json!({ "templateID": TEMPLATE, "names": ["team/nanocrew-docker-1"], "buildStatus": status });
 
-                client::response().json(Value::Array(
-                    [Some(other), build.map(ours)].into_iter().flatten().collect(),
-                ))
+                client::response().json(Value::Array(self.account().build.map(ours).into_iter().collect()))
             }
+            ("GET", ["v2", "templates"]) => client::response()
+                .header("x-next-token", "second")
+                .json(json!([{ "templateID": "other", "names": ["team/mine"], "buildStatus": "ready" }])),
             ("GET", ["templates", TEMPLATE]) => {
                 let account = self.account();
                 let builds = account

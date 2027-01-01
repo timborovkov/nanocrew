@@ -27,7 +27,12 @@ export default function ImportSkill({ address, looked }: Props) {
             <Head title="Add a skill from GitHub" />
             <BackTo href="/settings/skills" label="Skills" />
             <h2 className="text-heading3 font-medium">Add from GitHub</h2>
-            <AddressForm key={address} address={address} problem={problem} />
+            <AddressForm
+                key={address}
+                address={address}
+                problem={problem}
+                found={looked !== null && looked.kind !== 'nothing'}
+            />
             {looked?.kind === 'several' && <Several address={address} folders={looked.folders} />}
             {looked?.kind === 'one' && (
                 <Preview key={looked.preview.fingerprint} preview={looked.preview} />
@@ -36,7 +41,14 @@ export default function ImportSkill({ address, looked }: Props) {
     );
 }
 
-function AddressForm({ address, problem }: { address: string; problem?: string }) {
+interface AddressProps {
+    address: string;
+    problem?: string;
+    /** Whether what's there shows below, with a next step of its own. */
+    found: boolean;
+}
+
+function AddressForm({ address, problem, found }: AddressProps) {
     const { data, setData, get, processing } = useForm({ address });
 
     function look(event: FormEvent) {
@@ -62,7 +74,7 @@ function AddressForm({ address, problem }: { address: string; problem?: string }
                     />
                 )}
             </Field>
-            <Button type="submit" variant="outline" disabled={processing}>
+            <Button type="submit" variant={found ? 'outline' : 'default'} disabled={processing}>
                 {processing ? 'Looking' : 'Look inside'}
             </Button>
         </form>

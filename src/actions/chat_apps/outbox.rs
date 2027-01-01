@@ -128,7 +128,7 @@ async fn deliver(app: &ChatApp, api: &Api, mut message: ChatOutgoing, now: Times
 
         // It may take words but no files, or not this kind. They get the link then, as the next message...
         let is_refused = match &sent {
-            Err(Refusal::Rejected(_) | Refusal::NotAllowed) => true,
+            Err(Refusal::Rejected(_) | Refusal::NotAllowed | Refusal::Stuck(_)) => true,
             Err(Refusal::Down) => outgoing::gives_up_on_file(message.attempts),
             _ => false,
         };
@@ -187,6 +187,12 @@ async fn deliver(app: &ChatApp, api: &Api, mut message: ChatOutgoing, now: Times
 
             return Ok(false);
         }
+        Err(Refusal::ChatTooFast { seconds }) => {
+            update!(message {
+                not_before: Some(outgoing::paused_until(seconds)),
+            })
+            .await?;
+        }
         // It can be about that one number or group, so everyone else's still go out...
         Err(refusal @ Refusal::NotAllowed)
             if app.kind == ChatKind::Sms || !is_own_chat(app.kind, &message.chat).await? =>
@@ -194,7 +200,7 @@ async fn deliver(app: &ChatApp, api: &Api, mut message: ChatOutgoing, now: Times
             setup::note_refusal(app.kind, &refusal).await?;
             put_off(message, now).await?;
         }
-        Err(refusal @ (Refusal::BadToken | Refusal::NotAllowed)) => {
+        Err(refusal @ (Refusal::BadToken | Refusal::NotAllowed | Refusal::Stuck(_))) => {
             setup::note_refusal(app.kind, &refusal).await?;
             pause(app, 60).await?;
 

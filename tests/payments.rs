@@ -720,13 +720,14 @@ async fn neither_a_changed_call_nor_an_option_is_a_yes_to_a_payment(app: Applica
             field: field.to_owned(),
             text: "€1.00".to_owned(),
         };
-        let answered = runs::record_edited(
+        let answered = runs::record_filled(
             &nano,
             Person::from(&user),
             given["message_id"].as_u64().expect("a message"),
             std::slice::from_ref(&edit.call),
             runs::Answer::Payment,
             std::slice::from_ref(&edit),
+            None,
         );
         assert!(answered.await.is_err(), "{field}");
     }

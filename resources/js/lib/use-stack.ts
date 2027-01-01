@@ -103,17 +103,23 @@ function shownAt(path: string, left: string | undefined): 'list' | 'tab' | 'top'
 }
 
 /** Whether the screens are changing places. */
-function useMoving() {
+function useMoving(): { isMoving: boolean; move: () => void } {
     /** Counts, so that one that begins during another gets all of its time. */
     const [moves, setMoves] = useState(0);
 
     useEffect(() => {
+        // Setting it to what it already is, React may do that only after the next move has begun...
+        if (moves === 0) {
+            return undefined;
+        }
+
         const timer = setTimeout(() => setMoves(0), PUSH);
 
         return () => clearTimeout(timer);
     }, [moves]);
 
-    return { isMoving: moves > 0, move: () => setMoves((before) => before + 1) };
+    // Without motion, one takes the other's place at once...
+    return { isMoving: moves > 0, move: () => isStill() || setMoves((before) => before + 1) };
 }
 
 /** The chat that was put away, until the page follows. */

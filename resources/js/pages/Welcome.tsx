@@ -36,7 +36,7 @@ export default function Welcome(props: WelcomeProps) {
                             className: '-mr-2.5 text-muted-foreground',
                         })}
                     >
-                        Do this later
+                        Set up later
                     </Link>
                 </header>
                 <Current key={props.step} {...props} />

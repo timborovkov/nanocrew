@@ -222,6 +222,28 @@ pub fn is_paid(provider: Option<Provider>) -> bool {
     may_know(provider) && provider != Some(Provider::ChatGpt)
 }
 
+/// What an answer cost in dollars, from the ones that say so with it. That's what they charge, while the list only
+/// knows the usual price of a model that several companies may run, at a price of their own:
+///
+/// - <https://openrouter.ai/docs/cookbook/administration/usage-accounting>
+/// - <https://docs.grok.com/developers/cost-tracking>
+pub fn told(provider: Option<Provider>, usage: &serde_json::Value) -> Option<f64> {
+    /// How many of its ticks xAI counts in a dollar.
+    const TICKS: f64 = 10_000_000_000.0;
+
+    let cost = match provider? {
+        // With someone's own key at the company that answers, that one charges too...
+        Provider::OpenRouter if usage["is_byok"] == true => {
+            usage["cost"].as_f64()? + usage["cost_details"]["upstream_inference_cost"].as_f64()?
+        }
+        Provider::OpenRouter => usage["cost"].as_f64()?,
+        Provider::Xai => usage["cost_in_usd_ticks"].as_f64()? / TICKS,
+        _ => return None,
+    };
+
+    (cost.is_finite() && cost >= 0.0).then_some(cost)
+}
+
 fn listed_as(provider: Provider) -> Option<&'static str> {
     match provider {
         Provider::Anthropic => Some("anthropic"),

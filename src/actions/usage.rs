@@ -102,6 +102,7 @@ impl Meter {
             Some((_, provider)) => Some(provider),
             None => chosen_model::server_provider(&response.provider),
         };
+        let cost = prices::told(provider, &response.raw_usage);
 
         async move {
             // Some providers don't count, or not when an answer breaks off...
@@ -124,8 +125,8 @@ impl Meter {
                 output_tokens: usage.output_tokens,
                 seconds: None::<u32>,
                 characters: None::<u32>,
-                cost: None::<f64>,
-                price_after: prices::may_know(provider).then(|| Timestamp::from(laravel::now())),
+                cost: cost,
+                price_after: (cost.is_none() && prices::may_know(provider)).then(|| Timestamp::from(laravel::now())),
             })
             .await?;
 

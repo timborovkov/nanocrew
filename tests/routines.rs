@@ -499,6 +499,32 @@ async fn a_nano_has_a_limited_number_of_routines(app: Application) -> laravel::R
 }
 
 #[laravel::test]
+async fn a_routine_without_a_name_goes_by_how_its_instruction_begins(app: Application) -> laravel::Result<()> {
+    let (user, nano) = nano(&app, true).await?;
+
+    for (instruction, name) in [
+        ("Summarise the news.\nOnly the important ones.", "Summarise the news"),
+        (
+            "Look through the new mail, and tell me what matters today and what can wait.",
+            "Look through the new mail, and tell me what\u{2026}",
+        ),
+    ] {
+        app.post(format!("/nanos/{}/routines", nano.id))
+            .acting_as(&user)
+            .json(json!({ "name": "", "instruction": instruction, "when": daily() }))
+            .await
+            .assert_redirect();
+
+        assert!(
+            routines::of(nano.id).await?.iter().any(|routine| routine.name == name),
+            "{name}"
+        );
+    }
+
+    Ok(())
+}
+
+#[laravel::test]
 async fn bad_schedules_are_refused_with_the_field_to_fix(app: Application) -> laravel::Result<()> {
     let (user, nano) = nano(&app, true).await?;
 

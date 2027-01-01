@@ -21,9 +21,10 @@ async fn pages_and_their_files_are_compressed(app: Application) -> laravel::Resu
         .header("accept-encoding", "gzip, br")
         .await
         .assert_ok()
-        .assert_header("content-encoding", "gzip")
+        .assert_header("content-encoding", "br")
         .assert_header("cache-control", "no-cache");
 
+    // Browsers only ask for Brotli over HTTPS, or on the same computer...
     let page = app.get("/").acting_as(&user).header("accept-encoding", "gzip").await;
     page.assert_ok().assert_header("content-encoding", "gzip");
 

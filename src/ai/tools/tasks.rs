@@ -205,10 +205,18 @@ pub async fn change_task(
             doer,
             note: note.map(|note| note.trim().to_owned()).filter(|note| !note.is_empty()),
         };
-        let task = find_called(agent, task, &current_title).await?;
-        let task = tasks::change(&task, by, version, change).await??;
+        let before = find_called(agent, task, &current_title).await?;
+        let has_lost_note = change.note.is_some() && status.is_none_or(|status| status == before.status);
+        let task = tasks::change(&before, by, version, change).await??;
+        let mut saved = saved(agent, &task, doer.flatten());
 
-        Ok(saved(agent, &task, doer.flatten()))
+        // It would think that everyone can read it...
+        if has_lost_note {
+            saved["note_left_out"] =
+                json!("A note goes with a move, and the task stayed in its column. Use comment_on_task for it.");
+        }
+
+        Ok(saved)
     };
     let changed: laravel::Result<Value> = change.await;
 

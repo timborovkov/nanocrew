@@ -46,7 +46,7 @@ async fn home() -> laravel::Result<Home> {
 #[laravel::test]
 async fn everyone_starts_with_a_space_of_their_own(app: Application) -> laravel::Result<()> {
     app.post("/register")
-        .form(json!({ "name": "Ann", "email": "ann@home.test", "password": "a-long-password", "password_confirmation": "a-long-password" }))
+        .form(json!({ "name": "Ann", "email": "ann@home.test", "password": "a-long-password" }))
         .await
         .assert_redirect();
 

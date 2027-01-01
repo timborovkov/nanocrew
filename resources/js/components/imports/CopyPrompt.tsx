@@ -22,7 +22,7 @@ export default function CopyPrompt({ prompt }: { prompt: string }) {
                 {result === 'failed' && 'That didn’t work. Open the prompt and copy it by hand.'}
             </p>
             <details>
-                <summary className="cursor-pointer rounded-md py-1 text-body-sm text-muted-foreground outline-none focus-visible:ring-3 focus-visible:ring-ring/50">
+                <summary className="cursor-pointer rounded-md py-1 text-body-sm pointer-coarse:py-2.5 text-muted-foreground outline-none focus-visible:ring-3 focus-visible:ring-ring/50">
                     Read the prompt
                 </summary>
                 {/* Nothing in it takes focus, so arrow keys need something to scroll... */}

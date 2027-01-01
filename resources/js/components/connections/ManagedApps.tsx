@@ -10,6 +10,7 @@ import ServerRow from '@/components/connections/ServerRow';
 import { Button } from '@/components/ui/button';
 import type { Composio, ManagedLibrary as Library, ManagedPick } from '@/lib/composio';
 import type { Server, SharedProps } from '@/lib/types';
+import { takeFocus } from '@/lib/focus';
 
 interface Props {
     composio: Composio;
@@ -30,7 +31,12 @@ export default function ManagedApps(props: Props) {
     const { runsInstall } = usePage<SharedProps>().props;
 
     return (
-        <section aria-labelledby="composio" className="space-y-8">
+        <section
+            ref={takeFocus}
+            tabIndex={-1}
+            aria-labelledby="composio"
+            className="space-y-8 outline-none"
+        >
             <div className="space-y-3">
                 <Button variant="ghost" className="-ml-2.5" onClick={onClose}>
                     <ArrowLeftIcon />

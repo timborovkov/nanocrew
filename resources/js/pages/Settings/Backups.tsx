@@ -15,6 +15,8 @@ import { fileSize } from '@/lib/files';
 import { ifOffline } from '@/lib/saves';
 import type { BackupsCard, SharedProps } from '@/lib/types';
 
+const GUIDE = 'https://github.com/timborovkov/nanocrew/blob/main/docs/backups.md';
+
 export default function Backups({ backups }: { backups: BackupsCard }) {
     const { timezone } = usePage<SharedProps>().props;
     const { schedule, last, making, saved } = backups;
@@ -119,7 +121,16 @@ function Elsewhere({ newest }: { newest: string | undefined }) {
             />
             <CopyLine label="Start" text="docker compose up --detach --wait" />
             <p className="text-body-sm text-muted-foreground">
-                docs/backups.md says how to do it on Railway, from source and on a new machine.
+                On Railway, from source or on a new machine,{' '}
+                <a
+                    href={GUIDE}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="text-link hover:underline"
+                >
+                    it goes a little differently
+                </a>
+                .
             </p>
         </Setting>
     );

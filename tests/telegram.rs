@@ -4,7 +4,7 @@ use std::time::Duration;
 
 use app::actions::lists::{self, Entry, NewField};
 use app::actions::nanos::open_conversation;
-use app::actions::telegram::{accounts, bots, inbox};
+use app::actions::telegram::{accounts, bots, inbox, replies};
 use app::actions::{chats, goals, groups, members, nano_choices, page_links, routine_runs, routines, runs, skills};
 use app::ai::NanoAgent;
 use app::models::{
@@ -2247,6 +2247,69 @@ async fn telegrams_limits_are_respected(app: Application) -> laravel::Result<()>
     assert_eq!(telegram.texts().len(), 2);
     app.tick("send-telegram").await?;
     assert_eq!(telegram.texts().len(), 3);
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_busy_group_holds_up_nobody_else(app: Application) -> laravel::Result<()> {
+    let telegram = Telegram::start();
+    install(true).await?;
+    telegram.answer(
+        "sendMessage",
+        429,
+        json!({ "ok": false, "description": "Too Many Requests", "parameters": { "retry_after": 30 } }),
+    );
+    replies::tell(GROUP, "To all").await?;
+    replies::tell(ADA, "To Ada").await?;
+
+    app.tick("send-telegram").await?;
+    app.tick("send-telegram").await?;
+    assert_eq!(
+        telegram.sent(),
+        [(GROUP, "To all".to_owned()), (ADA, "To Ada".to_owned())]
+    );
+
+    app.travel(31.seconds());
+    app.tick("send-telegram").await?;
+    assert_eq!(telegram.sent().pop(), Some((GROUP, "To all".to_owned())));
+    assert_eq!(TelegramOutgoing::query().count().await?, 0);
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_group_that_got_another_id_still_hears(app: Application) -> laravel::Result<()> {
+    const BIGGER: i64 = -100_900;
+
+    let telegram = Telegram::start();
+    install(true).await?;
+    telegram.answer(
+        "sendMessage",
+        400,
+        json!({ "ok": false, "description": "Bad Request: group chat was upgraded to a supergroup chat",
+            "parameters": { "migrate_to_chat_id": BIGGER } }),
+    );
+
+    for text in ["One", "Two"] {
+        create!(TelegramOutgoing {
+            chat_id: GROUP,
+            method: "sendMessage",
+            body: json!({ "chat_id": GROUP, "text": text, "reply_parameters": { "message_id": 7 } }).to_string(),
+        })
+        .await?;
+    }
+
+    send_all(&app).await?;
+    assert_eq!(
+        telegram.sent(),
+        [
+            (GROUP, "One".to_owned()),
+            (BIGGER, "One".to_owned()),
+            (BIGGER, "Two".to_owned())
+        ]
+    );
+    assert_eq!(telegram.calls("sendMessage")[1]["reply_parameters"], Value::Null);
 
     Ok(())
 }

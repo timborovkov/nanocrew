@@ -51,10 +51,9 @@ export default function Show({ list, view, deletions, imports, mayDelete }: Prop
             <div className="min-h-0 flex-1 overflow-y-auto">
                 <div className="mx-auto max-w-3xl space-y-6 px-5 py-8 md:px-8">
                     <p className="text-body text-muted-foreground">
-                        Everyone in this space can open this list and see all of it, and so can the
-                        nanos here. A page that shows only some fields, or has no button to delete,
-                        guides people but keeps nothing from them. To change what’s in the list, use
-                        a page that shows it, or ask a nano.
+                        Everyone in this space sees all of this list, and so do its nanos, also what
+                        a page leaves out. To change something, use a page that shows it, or ask a
+                        nano.
                     </p>
                     <Problem text={error} />
                     <Records view={view} name={name} />
@@ -93,7 +92,7 @@ function Deletions({ list, deletions, onError }: DeletionsProps) {
 
     return (
         <details>
-            <summary className="w-fit cursor-pointer rounded-md text-body font-medium outline-none focus-visible:ring-3 focus-visible:ring-ring/50">
+            <summary className="w-fit cursor-pointer rounded-md text-body font-medium outline-none focus-visible:ring-3 focus-visible:ring-ring/50 pointer-coarse:py-2.5">
                 Recently deleted ({count})
             </summary>
             <ul className="mt-2 divide-y rounded-xl border">

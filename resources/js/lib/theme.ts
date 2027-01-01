@@ -50,9 +50,9 @@ function colorBar(): void {
     }
 }
 
-/** Do that again when the page takes on another nano's colour. */
-export function useBar(color?: string): void {
-    useEffect(colorBar, [color]);
+/** Do that once the page is there. */
+export function useBar(): void {
+    useEffect(colorBar, []);
 }
 
 /** The chosen theme. The layout uses this too, so the page follows the system as it changes. */

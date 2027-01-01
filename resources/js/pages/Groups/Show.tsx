@@ -6,13 +6,14 @@ import BesideChat from '@/components/chat/BesideChat';
 import type { Beside } from '@/components/chat/BesideChat';
 import Composer from '@/components/chat/Composer';
 import MessageQueue from '@/components/chat/MessageQueue';
+import { ForPeopleButton, ForPeopleLine } from '@/components/groups/ForPeople';
 import GroupConversation from '@/components/groups/GroupConversation';
 import GroupHeader from '@/components/groups/GroupHeader';
 import GroupSettings from '@/components/groups/GroupSettings';
 import SentTo from '@/components/groups/SentTo';
 import SidePanel from '@/components/SidePanel';
 import { newestOwn } from '@/lib/chat';
-import { goesTo, isBusy } from '@/lib/groups';
+import { goesTo, isBusy, namedIn } from '@/lib/groups';
 import { answerWith, useMessage, useOpenChat } from '@/lib/message';
 import type { Answered } from '@/lib/replies';
 import { useWatching } from '@/lib/watching';
@@ -122,21 +123,35 @@ interface MessageBoxProps extends Pick<ChatProps, 'group' | 'chat'> {
 
 /** On its own, because it's drawn again with every key and the chat is long. */
 function MessageBox({ group, chat, scroller, box }: MessageBoxProps) {
-    const { crew } = usePage<SharedProps>().props;
+    const { crew, isShared } = usePage<SharedProps & { isShared: boolean }>().props;
     const address = `/groups/${group.id}`;
     const message = useMessage(address, newestOwn(chat.lines), () =>
         scroller.current?.scrollTo({ top: scroller.current.scrollHeight }),
     );
-    const recipients = goesTo(message.whole, message.picked, chat, message.replies);
+    const { forPeople } = message;
+    const recipients = forPeople
+        ? []
+        : goesTo(message.whole, message.picked, chat, message.replies);
+    const named = forPeople ? namedIn(message.whole, message.picked, chat.members) : undefined;
     const asking = chat.members.find(({ id }) => id === chat.asking);
 
     return (
         <Composer
             name={group.name}
             chat={address}
-            placeholder={asking && `Answer ${asking.name}`}
+            placeholder={forPeople ? 'Message the people here' : asking && `Answer ${asking.name}`}
             working={isBusy(chat)}
-            canQueue={chat.queue.is_busy}
+            // Nobody works on it, so there's nothing to wait for...
+            canQueue={chat.queue.is_busy && !forPeople}
+            tools={
+                (isShared || forPeople) && (
+                    <ForPeopleButton
+                        isOn={forPeople}
+                        onToggle={() => message.onlyForPeople(!forPeople)}
+                    />
+                )
+            }
+            lead={forPeople && <ForPeopleLine named={named} />}
             nanos={crew.filter(({ id }) => chat.members.some((member) => member.id === id))}
             note={
                 recipients.length > 0 && (
@@ -145,7 +160,9 @@ function MessageBox({ group, chat, scroller, box }: MessageBoxProps) {
                     </div>
                 )
             }
-            message={message}
+            message={
+                named ? { ...message, canSend: false, send: () => box.current?.focus() } : message
+            }
             box={box}
         />
     );
