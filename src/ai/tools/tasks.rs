@@ -276,7 +276,7 @@ fn saved(agent: &NanoAgent, task: &Task, doer: Option<Doer>) -> Value {
 }
 
 /// Who wrote something, in our own words.
-fn wrote(agent: &NanoAgent, by: &Byline) -> &'static str {
+pub(super) fn wrote(agent: &NanoAgent, by: &Byline) -> &'static str {
     if by.is_from_others(agent.gate.person().id()) {
         return "outside, or someone else";
     }
@@ -290,7 +290,7 @@ fn wrote(agent: &NanoAgent, by: &Byline) -> &'static str {
 
 /// Whose words a nano writes down: its person's, unless something else was in sight and that person hasn't
 /// said yes to exactly this.
-fn byline(agent: &NanoAgent, is_approved: bool) -> Byline {
+pub(super) fn byline(agent: &NanoAgent, is_approved: bool) -> Byline {
     Byline::of_nano(
         &agent.nano,
         agent.gate.person(),

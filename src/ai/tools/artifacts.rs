@@ -52,6 +52,19 @@ pub enum ArtifactKind {
     /// A script or another file of code. It's shown as text and nothing runs it, so HTML that someone wants
     /// to look at goes in html.
     Code,
+    /// A spreadsheet: cells in rows and columns, with formulas and more than one sheet if it needs them. Your owner
+    /// can change the cells and download it for Excel, and it takes no other app. Take it whenever they ask
+    /// for a spreadsheet, a sheet or an Excel file, unless they want it in an app such as Google Sheets. The
+    /// source is JSON: {"sheets":[{"name":"Costs","formats":{"B":"money EUR"},"rows":[["What","Price"],["Tea",3.5],
+    /// ["Total","=SUM(B2:B2)"]]}]}. The first row has the names of the columns. A cell is text, a number, true,
+    /// false or null, so give a number as one and a date as 2026-03-09. `formats` says how the numbers in a column
+    /// look: number, percent (0.2 is 20%), or money and a currency. Text that starts with = is a formula, as in
+    /// Excel, with another sheet as Costs!B2 or 'My costs'!B2. There are ABS, AND, AVERAGE, AVERAGEIF,
+    /// CONCATENATE, COUNT, COUNTA, COUNTIF, IF, IFERROR, LEN, LOWER, MAX, MEDIAN, MIN, MOD, NOT, OR, ROUND,
+    /// ROUNDDOWN, ROUNDUP, SUM, SUMIF, SUMPRODUCT, TRIM and UPPER. You don't see what a formula comes to, so
+    /// work a figure out yourself before you name it. A CSV file works too, and becomes one sheet. It holds up to
+    /// 20,000 cells. It's kept with each row on a line of its own and no spaces between the cells, so look at it before you change a part.
+    Sheet,
     /// A diagram, a logo or another picture, as one SVG element with an xmlns and a viewBox. It's shown on
     /// white as an image, so scripts, links, web fonts and pictures from elsewhere do nothing in it.
     Drawing,
@@ -65,10 +78,10 @@ pub struct SourceEdit {
     pub replace: String,
 }
 
-/// Make something your owner will want to keep, use or work on with you: HTML, a document, code or a
-/// drawing. They see a card in the chat, and open it beside that. Write it straight into `source`, unless
+/// Make something your owner will want to keep, use or work on with you: HTML, a document, a
+/// spreadsheet, code or a drawing. They see a card in the chat, and open it beside that. Write it straight into `source`, unless
 /// it's in a file on your computer already. Then give its path in `file`, and don't write it out again. Don't build, serve or test it on your computer first unless they ask you to, because that only makes them wait
-/// and you can still change it here. For figures, tables or lists use make_page, and
+/// and you can still change it here. For a report with figures, tables or lists use make_page, and
 /// for a short answer just write it in the chat. HTML that has mistakes in it is saved too, and `problems` says which.
 /// Fix those with change_artifact. Prefer changing one you already have to making another
 /// one about the same thing. Only people who use you see it, and only they can share it.
@@ -119,7 +132,7 @@ pub async fn make_artifact(
     with_problems(&page, with_note(saved(&page), note)).await
 }
 
-/// Change HTML, a document, code or a drawing of yours. Look at it first with look_at_page, unless you give a whole new one. The last
+/// Change HTML, a document, a spreadsheet, code or a drawing of yours. Look at it first with look_at_page, unless you give a whole new one. The last
 /// versions are kept, up to 50 of them or 5 MB, so your owner can go back. A picture that's saved with HTML
 /// is picture: and a key in its source. Leave that as it is to keep the picture, or write the path of another.
 #[ai::tool(sequential)]
@@ -262,6 +275,7 @@ impl From<ArtifactKind> for PageKind {
             ArtifactKind::Html => Self::Html,
             ArtifactKind::Document => Self::Document,
             ArtifactKind::Code => Self::Code,
+            ArtifactKind::Sheet => Self::Sheet,
             ArtifactKind::Drawing => Self::Drawing,
         }
     }

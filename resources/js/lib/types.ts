@@ -1353,6 +1353,7 @@ export type FeedEvent =
     | { type: 'list_changed'; list_id: number }
     | { type: 'page_changed'; page_id: number }
     | { type: 'artifact_data_changed'; page_id: number }
+    | { type: 'comments_changed'; page_id: number }
     | { type: 'tasks_changed'; space_id: number }
     | { type: 'moved' }
     | { type: 'logged_out' }
@@ -1363,6 +1364,19 @@ export type FeedEvent =
           subagent_id: number | null;
           draft: Draft;
       };
+
+/** What came to a draft since the one before. `lib/feed-line.ts` makes a whole one of it, so pages never see this. */
+export interface DraftAdded {
+    type: 'draft_added';
+    nano_id: number;
+    group_id: number | null;
+    subagent_id: number | null;
+    after: number;
+    version: number;
+    text: string;
+    /** The calls that are new or changed, by their place. */
+    tools: [place: number, tool: ToolUse][];
+}
 
 /** What some calls to models took. */
 export interface Figures {
