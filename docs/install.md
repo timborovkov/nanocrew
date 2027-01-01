@@ -46,7 +46,7 @@ Each nano has a [computer](computers.md) with tools for code and documents, and 
 
 ## Build it yourself
 
-Instead of downloading an image, you can build it from source. That needs 4 GB of free memory and 10 GB of disk space, and takes about 10 minutes on four cores. Docker Desktop has limits of its own for both, in its settings under Resources. On Windows, the one for memory is [in WSL's settings](https://learn.microsoft.com/windows/wsl/wsl-config).
+Instead of downloading an image, you can build it from source. That needs 4 GB of free memory and 10 GB of disk space, and takes 10 to 20 minutes on four cores. Building it again after an update is usually faster. Docker Desktop has limits of its own for both, in its settings under Resources. On Windows, the one for memory is [in WSL's settings](https://learn.microsoft.com/windows/wsl/wsl-config).
 
 ```sh
 git clone https://github.com/timborovkov/nanocrew && cd nanocrew

@@ -3,9 +3,10 @@ import { describe, expect, test } from 'bun:test';
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import ReactMarkdown from 'react-markdown';
+import remarkBreaks from 'remark-breaks';
 import remarkGfm from 'remark-gfm';
 
-import { splitIntoPassages } from '@/lib/passages';
+import { piecesOf, splitIntoPassages } from '@/lib/passages';
 
 /** What's in each passage, by the tags at its top. */
 function passages(markdown: string): string[] {
@@ -60,5 +61,53 @@ describe('splitIntoPassages', () => {
 
         expect(html).not.toContain('<b>');
         expect(html).toContain('&lt;b&gt;');
+    });
+});
+
+describe('piecesOf', () => {
+    const textsOf = (markdown: string) => piecesOf(markdown).map(({ text }) => text);
+    const html = (markdown: string) =>
+        renderToStaticMarkup(
+            createElement(
+                ReactMarkdown,
+                { remarkPlugins: [remarkGfm, remarkBreaks], rehypePlugins: [splitIntoPassages] },
+                markdown,
+            ),
+        );
+
+    test('leaves what was there alone as more is written', () => {
+        expect(textsOf('One.\n\nTwo:\n\n- a\n\n**Three** is next.\n\nF')).toEqual([
+            'One.\n\n',
+            'Two:\n\n- a\n\n',
+            '**Three** is next.\n\n',
+            'F',
+        ]);
+    });
+
+    test.each([
+        ['a heading', '# A\n\nText.\n\nB\n===\n\nText.\n\nMore.'],
+        [
+            'lists and quotes',
+            '1. a\n\n   more\n\n2. b\n\nText.\n\n> q\n\nText.\n\n- a\n\n  b\n\nEnd.',
+        ],
+        [
+            'code with empty lines',
+            'Run:\n\n```sh\na\n\nb\n```\n\nText.\n\n~~~\n```\n\nc\n\n~~~\n\nEnd.',
+        ],
+        ['code in a list', '- ```\n  a\n\n  b\n  ```\n\nText.\n\n```\na\n\nb\n```\n\nEnd.'],
+        ['a longer fence', '````\n```\n\na\n\n```\n\nb\n````\n\nEnd.'],
+        ['a line between passages', 'One.\n\n---\n\nTwo.\n\n***\n\nThree.\n\n***'],
+        ['a link by name', 'See [it][a].\n\nText.\n\n[a]: https://example.com'],
+        ['a footnote', 'See.[^1]\n\nText.\n\n[^1]: There.\n\nEnd.'],
+        ['HTML', 'One.\n\n<!-- a\n\nb\n\n-->\n\nTwo.\n\n<div>\n\nThree.\n\n</div>'],
+        ['a table without lines around it', 'One.\n\na | b\n- | -\nc | d\n\nTwo.\n\nThree.'],
+        ['a table', 'One.\n\n| a | b |\n| - | - |\n| c | d |\n\nTwo.\n\nThree.'],
+    ])('draws the same with %s, however far it is written', (_, markdown) => {
+        for (let end = 1; end <= markdown.length; end++) {
+            const text = markdown.slice(0, end);
+
+            expect(textsOf(text).join('')).toBe(text);
+            expect(textsOf(text).map(html).join('')).toBe(html(text));
+        }
     });
 });

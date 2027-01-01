@@ -277,7 +277,11 @@ fn of_group(message: GroupMessage, person: Person) -> Found {
         from: match (&message.author, is_theirs) {
             (Some(author), _) => format!("{author}, a nano"),
             (None, true) if message.picked.is_some() => CLICKED.to_owned(),
+            (None, true) if message.for_people => "your owner, only to the other people here".to_owned(),
             (None, true) => "your owner".to_owned(),
+            (None, false) if message.for_people => {
+                "someone else in this group, who isn't your owner, only to the other people here".to_owned()
+            }
             (None, false) => "someone else in this group, who isn't your owner".to_owned(),
         },
         at: shown(message.created_at),

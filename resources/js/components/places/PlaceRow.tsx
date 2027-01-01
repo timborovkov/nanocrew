@@ -77,7 +77,7 @@ export default function PlaceRow({ card, current }: Props) {
                 {card.needs_key && (
                     <p
                         role="status"
-                        className="mt-1 flex items-center gap-2 text-body-sm text-muted-foreground"
+                        className="mt-1 flex items-center gap-2 text-body-sm text-muted-foreground empty:hidden"
                     >
                         {card.setting_up && <Spinner aria-hidden className="shrink-0" />}
                         {keyText(card)}

@@ -12,6 +12,7 @@ import { firstName, nameHint } from '@/lib/connections';
 import type { Access } from '@/lib/connections';
 import { reveal } from '@/lib/reveal';
 import type { Server } from '@/lib/types';
+import { takeFocus } from '@/lib/focus';
 
 interface Props {
     pick: ManagedPick;
@@ -44,8 +45,14 @@ export default function ManagedForm({ pick, access, servers, onClose }: Props) {
     }
 
     return (
-        <form onSubmit={submit} className="space-y-4 rounded-xl border p-4">
-            <h3 className="text-body font-medium">
+        <form
+            ref={takeFocus}
+            tabIndex={-1}
+            aria-labelledby="connect"
+            onSubmit={submit}
+            className="space-y-4 rounded-xl border p-4 outline-none"
+        >
+            <h3 id="connect" className="text-body font-medium">
                 Connect {isAnother ? `another ${name} account` : name} through Composio
             </h3>
             <ComposioNotice />

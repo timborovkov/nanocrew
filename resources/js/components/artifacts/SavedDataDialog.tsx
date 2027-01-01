@@ -15,6 +15,7 @@ import { amountOf, holdSaves } from '@/lib/artifact-data';
 import type { ArtifactData } from '@/lib/artifact-data';
 import { restartArtifact } from '@/lib/frames';
 import { inBackground, orSay } from '@/lib/saves';
+import { takeFocus } from '@/lib/focus';
 
 type Scope = 'shared' | 'mine';
 
@@ -90,7 +91,7 @@ export default function SavedDataDialog({ data, mayManage, open, onOpenChange }:
                         </DialogHeader>
                         <DialogFooter>
                             <Button
-                                ref={focus}
+                                ref={takeFocus}
                                 variant="outline"
                                 onClick={() => setIsAsking(false)}
                             >
@@ -155,7 +156,7 @@ function Part({ scope, entries, mayDelete, wasAsked, onDelete }: PartProps) {
             </div>
             {mayDelete && Object.keys(entries).length > 0 && (
                 <Button
-                    ref={wasAsked ? focus : undefined}
+                    ref={wasAsked ? takeFocus : undefined}
                     variant="destructive-secondary"
                     size="sm"
                     aria-label={`Delete: ${title}`}
@@ -166,8 +167,4 @@ function Part({ scope, entries, mayDelete, wasAsked, onDelete }: PartProps) {
             )}
         </div>
     );
-}
-
-function focus(button: HTMLButtonElement | null) {
-    button?.focus();
 }

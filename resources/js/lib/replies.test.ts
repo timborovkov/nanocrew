@@ -6,13 +6,13 @@ import {
     answersBeingSent,
     answersIn,
     dropReply,
-    holds,
     inOne,
     namesIn,
     pickedIn,
     rewrite,
     wholeText,
 } from '@/lib/replies';
+import { holds } from '@/lib/shown';
 import type { Words } from '@/lib/replies';
 import cases from '../../../tests/fixtures/picked-words.json';
 

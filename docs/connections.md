@@ -46,6 +46,8 @@ In a shared space, everyone who can use the nano can also open what's on its com
 
 Gmail through [Composio](#composio-for-most-apps) doesn't get that tool.
 
+**To sort mail in Gmail,** such as adding labels or moving it to the trash, a nano needs a permission that older sign-ins don't have. If you connected Gmail before, sign in to it again.
+
 What works for which kind of connection:
 
 | The app sends the file                            | Directly, or with an MCP server's address | Through Composio | An API with an OpenAPI description |

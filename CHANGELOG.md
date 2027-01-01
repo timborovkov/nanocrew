@@ -15,7 +15,7 @@ New:
 - **Pictures on your ChatGPT plan.** Codex makes them on your coding computer, and they count towards your plan. Sign in to Codex once in Settings, under Models. Computers need internet access for it. OpenAI doesn't let other apps use a plan for sound, so dictation and reading aloud stay with your browser and device, or another provider. [What a plan covers](https://github.com/timborovkov/nanocrew/blob/main/docs/models.md#a-chatgpt-plan)
 - **See what each of your models does.** After you connect a provider, Nanocrew shows what does the thinking, pictures, dictation, reading aloud and voice chats, already filled in. Change what you like, while you set up or in Settings, under Models.
 - **Nanos follow the pull requests of their coding agents.** Turn on **Follow pull requests** for a code workplace. When GitHub Actions fails on a pull request from there, it has conflicts, or a reviewer with write access asks for changes, your nano sends the agent back to fix it. It tells you once it's ready to merge, and never merges by itself. After three tries in a row it asks you instead. It's off until you turn it on. [How that goes](https://github.com/timborovkov/nanocrew/blob/main/docs/coding.md#follow-pull-requests)
-- **Choose when long chats are summed up.** In Settings, under Models, pick "Summarize long chats at": Automatic, or 20% to 80% of what the model can read. Later means that a nano has more of the chat in mind, but each step costs more. The page says how many tokens that is with your main model.
+- **Choose when long chats are summed up.** In Settings, under Models, pick "Summarise long chats at": Automatic, or 20% to 80% of what the model can read. Later means that a nano has more of the chat in mind, but each step costs more. The page says how many tokens that is with your main model.
 - **A terminal survives a lost connection.** Close your laptop for a moment or change networks, and what runs in a nano's terminal goes on. The page connects again by itself, within 10 minutes, and shows what you missed. The same goes for signing in to a coding agent on your phone, when you switch to another app for the code.
 - **See which chats you haven't read.** When a nano is done, or couldn't finish, its row in the list gets a dot and bolder text until you open the chat, on your phone and on a computer. Reading it on one device clears it on the others.
 - **HTML artifacts remember things.** Ask a nano for a poll, a shared checklist or a small app that keeps your settings, and it's all still there when you open it again, also in a new version. Some of it can be for everyone in the space, who see each change at once, and some only for you. Nanos can read and change the shared part. Artifacts you already have need a change by their nano first, unless they use the browser's own storage. [What it keeps, and who sees it](https://github.com/timborovkov/nanocrew/blob/main/docs/using.md#what-an-artifact-remembers)
@@ -25,6 +25,7 @@ New:
 - **Files from your apps, however they send them.** Many apps answer with a link to a file, such as those you connect through Composio. Nanocrew now downloads it for your nano, also when its computer has no internet access. An API that you added with an OpenAPI description can send files too, up to 25 MB. On Ask, you're asked before a link is used. [What works for which app](https://github.com/timborovkov/nanocrew/blob/main/docs/connections.md#files-from-your-apps)
 - **Use the API credits of your Claude plan.** Max, Ultra and Team plans include some each month, and your nanos can use them with an ordinary API key. Settings now says so where you connect Anthropic. [How to use them](https://github.com/timborovkov/nanocrew/blob/main/docs/models.md#a-claude-plan)
 - **Nanos can send mail with Gmail.** Google asks you before a mail goes to someone else, and Nanocrew now shows you that question as a card. Before, sending failed. Other connected services that ask first work the same way. [When a service asks you](https://github.com/timborovkov/nanocrew/blob/main/docs/connections.md#when-a-service-asks-you)
+- **Nanos can sort your mail in Gmail.** They can add labels, and move mail to the trash or out of spam. What asks you first stays up to your approval rules. If you connected Gmail before, sign in to it again. [What that takes](https://github.com/timborovkov/nanocrew/blob/main/docs/updates.md#from-033-to-the-next-version)
 - **Answer a nano's question with a button in Telegram.** When a nano gives you options, press one there, as you click it in the app. The buttons go away once the question is answered, wherever that was. That also works for questions from routines, if you turned on **Show names and messages** in Settings, under General. In a Telegram group, a question stays text. [How it works](https://github.com/timborovkov/nanocrew/blob/main/docs/telegram.md)
 - **Answer a nano's question with a button in Slack.** It works as in Telegram, in your own chat with the app. In a channel, a question stays text. If you set up Slack before this update, [turn the buttons on](https://github.com/timborovkov/nanocrew/blob/main/docs/updates.md#from-033-to-the-next-version) once. Until then you answer with a number, as before. [How it works](https://github.com/timborovkov/nanocrew/blob/main/docs/slack.md#when-a-nano-asks-you-something)
 - **Nanos look at pictures on the web.** Give one the address of a chart, a diagram or another picture, and it tells you what it shows, without opening its browser. It needs a model that can see. [How a page is read](https://github.com/timborovkov/nanocrew/blob/main/docs/web-search.md#pictures)
@@ -32,6 +33,7 @@ New:
 - **Nanos read compressed data from the web.** When a site offers its data as a file such as `results.csv.gz` or `data.json.gz`, a nano can read it and look for words in it, also when its computer has no internet access. That works up to 5 MB unpacked, and for the first 400,000 characters. When a file or a page goes on after that, the nano now knows.
 - **Nanos can pick a model for the nanos they make.** Ask for one with a cheaper or stronger model, or that thinks more or less, and your nano looks up what your providers have. On Ask and Auto you say yes first, on a card with the model and its provider. [Leading a team](https://github.com/timborovkov/nanocrew/blob/main/docs/using.md#several-nanos)
 - **Nanos look at pictures on their computer.** A nano can check how a chart it drew turned out, and see pictures it downloaded or made. That needs a model that can look at pictures. [How it works](https://github.com/timborovkov/nanocrew/blob/main/docs/computers.md#pictures-among-its-files)
+- **Write in a group without waking the nanos.** In a shared space, press the button with two people in the message box, and your messages are only for the other people: no nano answers, so they cost nothing by themselves. It stays on until you press it again. Nanos still read those messages the next time someone asks them something there. [What nanos read in a group](https://github.com/timborovkov/nanocrew/blob/main/docs/sharing.md#what-nanos-read-in-a-group)
 
 Changed:
 
@@ -49,6 +51,10 @@ Changed:
 - **Nanos ask the nano that would know.** Before one says that it doesn't know something, it asks a nano that's more likely to, such as the one that looks after your analytics.
 - **Open chats use much less data.** While a nano writes, your browser only gets the new words, and when something in a long chat changes, only what's new. Before, both came in full each time. That helps most on a phone, and on a server where you pay for traffic.
 - **The built-in search stops when nobody needs it.** After 15 minutes without a search, it gives back the 100 MB or so of memory it takes. The next search starts it again, which takes about a second. [How it works](https://github.com/timborovkov/nanocrew/blob/main/docs/web-search.md#the-built-in-search)
+- **Chats open and switch faster.** You see the outline of the app at once while it loads, and logging in loads half as much. Replies are written more smoothly on slow devices. A page starts with far fewer files, long chats and groups load and update sooner, most of all with nanos that have done a lot, nanos begin to answer sooner in them, and going back to your list on a phone is smoother. Lists that link to other lists open faster too.
+- **Less to read before you start.** Making an account asks for your password once. Approval modes say in a line what they do, and the rest when you open it. A new group or routine no longer needs a name, and error pages say what happened in plain words.
+- **Long chats with OpenAI's newest models cost less.** From GPT-6.2 on, a nano's instructions were charged in full at each step. Now they're cached, also on a ChatGPT plan.
+- **Costs from OpenRouter and xAI are what they charged**, no longer an estimate.
 
 Fixed:
 
@@ -59,6 +65,22 @@ Fixed:
 - **The built-in search fails far less often.** A search showed as failed when Google had answered that there's nothing and only DuckDuckGo refused. Now it only fails when neither answers. DuckDuckGo is only asked when Google finds nothing, and never twice within five seconds, so it refuses less. When both refuse, nanos are told to stop searching for a while.
 - Nanos can read web pages that have a stray NUL character in them, such as in a script. Before, they took such a page for a file.
 - A nano that looked at its desktop, or did something there, sometimes waited a minute and then couldn’t see it.
+- **Pausing your nanos ends what they left running.** A command that a nano was waiting for went on after you paused all your nanos or left a space, and could wake the nano again. Now it ends.
+- **One nano in trouble no longer holds up the others.** After a restart, work that couldn't be picked up again kept other nanos waiting too.
+- **Notes on tasks don't get lost.** When a nano adds a note without moving the task, it now hears that the note wasn't kept, and can write a comment instead.
+- **WhatsApp says why it's silent.** If Meta can't charge for messages, restricted the account or lost the number's registration, Settings tells you. Messages that it refuses for that wait instead of getting lost.
+- **Busy chats hold up nobody else.** A Telegram group or a WhatsApp chat that gets too much at once no longer stops your other chats.
+- **Telegram groups that grow keep their nano.** Messages on their way follow a group that Telegram gives a new ID.
+- **Lark catches up on what you wrote** while the server was down, up to 200 messages in a chat.
+- **Slack asks you to sign in again when it has to.** Before, an ended sign-in looked like a server that doesn't work. A wrong client ID or secret is now noticed when you enter it.
+- When you reach a spending limit at OpenAI, your nano says so instead of telling you to try again in a minute.
+- On a ChatGPT plan, you see what the model says when it declines something.
+- DeepSeek's own API works with tools. Its models answer there without thinking first.
+- A chat no longer shows its beginning for a moment before it jumps to the end.
+- When a terminal or a screen can't open, you see the whole reason, such as the command to run.
+- With a keyboard, you can skip the sidebar, and forms in Settings keep your place.
+- Prices in Teams look like prices and not like a formula.
+- The text on a connecting terminal can be read in the light theme.
 
 Security:
 
@@ -68,6 +90,8 @@ Security:
 - A stranger who opens many connections can no longer keep [your own computers](https://github.com/timborovkov/nanocrew/blob/main/docs/computers.md#your-own-computer) from staying connected. Behind your own proxy, set [`TRUSTED_PROXIES`](https://github.com/timborovkov/nanocrew/blob/main/docs/server.md#your-own-proxy), so that each address only gets its share.
 - There’s a limit to how many connections for phone calls strangers can open.
 - With 46elks, once a connection has named its call, someone who shows a caller’s number as theirs can’t take over that caller’s connection.
+- **OpenAI and xAI are asked not to store your nanos' answers.** Before, both kept them in your account there for 30 days. They can still keep a copy for a while to look for abuse.
+- **Keys stay out of work reports.** A key with an invisible character in it could get into a report to your work history. It's now left out like any other.
 
 ## 0.3.3
 

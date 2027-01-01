@@ -198,7 +198,7 @@ impl Api {
     fn kept_at(&self) -> String {
         let Keys { app, tenant, secret } = &self.keys;
 
-        format!("teams-token:{}", hash(&format!("{tenant}:{app}:{secret}")))
+        format!("teams-token:{}", hash(format!("{tenant}:{app}:{secret}")))
     }
 }
 
@@ -264,7 +264,8 @@ fn linked(line: &str) -> String {
 
 /// Pictures as links. Whoever has a picture learns that it was looked at, and what else its address says, so nothing
 /// may load before someone opens it. Teams may take something for a picture that we don't, so any other `![` outside
-/// code gets a backslash. It reads the same, and can't start one.
+/// code gets a backslash. It reads the same, and can't start one. So does a `$`, because Teams takes what's between
+/// two prices for a formula.
 fn without_pictures(markdown: &str) -> String {
     let mut pictures = BTreeSet::new();
     let mut tags = BTreeSet::new();
@@ -304,12 +305,22 @@ fn without_pictures(markdown: &str) -> String {
         } else if markdown[at..].starts_with("![") && !is_code(at) {
             let is_escaped = (done.len() - done.trim_end_matches('\\').len()) % 2 == 1;
             done.push_str(if is_escaped { "!" } else { "\\!" });
+        } else if char == '$' && !is_code(at) && !is_in_address(markdown, at) {
+            let is_escaped = (done.len() - done.trim_end_matches('\\').len()) % 2 == 1;
+            done.push_str(if is_escaped { "$" } else { "\\$" });
         } else {
             done.push(char);
         }
     }
 
     done
+}
+
+/// A backslash would become part of an address that stands on its own.
+fn is_in_address(markdown: &str, at: usize) -> bool {
+    let start = markdown[..at].rfind(char::is_whitespace).map_or(0, |space| space + 1);
+
+    markdown[start..at].contains("://")
 }
 
 #[cfg(test)]
@@ -324,6 +335,14 @@ mod tests {
              [https://a.test/z](https://a.test/z)"
         );
         assert_eq!(written("a <http or so"), "a <http or so");
+    }
+
+    #[test]
+    fn prices_are_no_formula() {
+        assert_eq!(
+            written("From $5 to **$10**, \\$1, `$PATH`, https://a.test/$b\n```\n$HOME $USER\n```"),
+            "From \\$5 to **\\$10**, \\$1, `$PATH`, https://a.test/$b\n```\n$HOME $USER\n```"
+        );
     }
 
     #[test]

@@ -5,6 +5,7 @@ import {
     endingOf,
     fitsClipboard,
     givePageTime,
+    hearWhy,
     pauseAfter,
     screenAddress,
     needsHands,
@@ -136,4 +137,20 @@ test('a picture that changes all the time is drawn a bit in each frame', () => {
         clock.mockRestore();
         timer.mockRestore();
     }
+});
+
+test('why it ended is heard in full, and never drawn', () => {
+    const socket = Object.assign(new EventTarget(), {
+        onmessage: null,
+    }) as unknown as WebSocket;
+    const why = hearWhy(socket);
+    const drawn: unknown[] = [];
+    socket.addEventListener('message', ({ data }) => drawn.push(data));
+
+    socket.dispatchEvent(new MessageEvent('message', { data: new ArrayBuffer(1) }));
+    expect(why()).toBeUndefined();
+
+    socket.dispatchEvent(new MessageEvent('message', { data: 'To get it, run: docker' }));
+    expect(why()).toBe('To get it, run: docker');
+    expect(drawn).toHaveLength(1);
 });

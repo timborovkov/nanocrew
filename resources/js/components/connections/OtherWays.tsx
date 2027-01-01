@@ -48,7 +48,7 @@ export default function OtherWays({ search, found, onPick, onComposio }: Props) 
                     title="Enter the address of an MCP server"
                     about="If the service gave you one, or you run it yourself."
                     action={
-                        <Button variant="outline" onClick={() => onPick(CUSTOM)}>
+                        <Button id="own-address" variant="outline" onClick={() => onPick(CUSTOM)}>
                             Enter an address
                         </Button>
                     }

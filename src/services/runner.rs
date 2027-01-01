@@ -344,24 +344,31 @@ impl Runner {
         }
 
         for (nano_id, lanes) in nanos {
-            if let Some(worker) = self.reserve(nano_id) {
-                self.recover_lanes(nano_id, &lanes, true).await?;
-                drop(worker);
-            } else {
-                // One lane may have failed while others go on...
-                for lane in lanes {
-                    if let Some(worker) = self.reserve_lane(nano_id, lane) {
-                        self.recover_lanes(nano_id, &HashSet::from([lane]), false).await?;
-                        drop(worker);
-                    }
-                }
+            // One that fails is no reason to hold up the others...
+            if let Err(error) = self.recover_nano(nano_id, lanes).await {
+                laravel::report(error);
             }
-
-            self.wake(nano_id)?;
-            self.wake_subagents(nano_id).await?;
         }
 
         message_queue::recover().await
+    }
+
+    async fn recover_nano(&self, nano_id: u64, lanes: HashSet<Lane>) -> laravel::Result<()> {
+        if let Some(worker) = self.reserve(nano_id) {
+            self.recover_lanes(nano_id, &lanes, true).await?;
+            drop(worker);
+        } else {
+            // One lane may have failed while others go on...
+            for lane in lanes {
+                if let Some(worker) = self.reserve_lane(nano_id, lane) {
+                    self.recover_lanes(nano_id, &HashSet::from([lane]), false).await?;
+                    drop(worker);
+                }
+            }
+        }
+
+        self.wake(nano_id)?;
+        self.wake_subagents(nano_id).await
     }
 
     /// Nothing is at work in these lanes, so what's still `running` was cut off.
@@ -389,7 +396,7 @@ impl Runner {
 
         for run in cut_off {
             let retry = run.attempts < MAX_ATTEMPTS;
-            runs::recover(run, retry).await?;
+            runs::on_heap(|| runs::recover(run, retry)).await?;
         }
 
         Ok(())

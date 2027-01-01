@@ -7,7 +7,10 @@ import PageHeader from '@/components/PageHeader';
 import { Button } from '@/components/ui/button';
 import { buttonVariants } from '@/components/ui/button-variants';
 import { Input } from '@/components/ui/input';
+import { listNames } from '@/lib/teamwork';
 import type { SharedProps } from '@/lib/types';
+
+const MAX_NAME = 60;
 
 export default function Create() {
     const { crew } = usePage<SharedProps>().props;
@@ -17,11 +20,16 @@ export default function Create() {
     });
     // One may have been deleted or archived since they picked it...
     const picked = new Set(data.nanos);
-    const nanos = crew.flatMap(({ id }) => (picked.has(id) ? [id] : []));
+    const members = crew.filter(({ id }) => picked.has(id));
+    const nanos = members.map(({ id }) => id);
+    const named = [...listNames(members.map(({ name }) => name))]
+        .slice(0, MAX_NAME)
+        .join('')
+        .trimEnd();
 
     function create(event: FormEvent) {
         event.preventDefault();
-        transform(({ name }) => ({ name, nanos }));
+        transform(({ name }) => ({ name: name.trim() || named, nanos }));
         post('/groups');
     }
 
@@ -47,15 +55,18 @@ export default function Create() {
                         onSubmit={create}
                         className="mx-auto max-w-lg space-y-5"
                     >
-                        <Field label="Name" error={errors.name}>
+                        <Field
+                            label="Name (optional)"
+                            hint="Without one, it’s called after its nanos."
+                            error={errors.name}
+                        >
                             {(control) => (
                                 <Input
                                     {...control}
                                     size="lg"
                                     value={data.name}
-                                    maxLength={60}
-                                    required
-                                    placeholder="Launch"
+                                    maxLength={MAX_NAME}
+                                    placeholder={named || 'Launch'}
                                     onChange={(event) => setData('name', event.target.value)}
                                 />
                             )}

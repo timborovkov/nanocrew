@@ -373,6 +373,12 @@ pub async fn close(socket: &mut WebSocket, attended: laravel::Result<u16>, user:
         Err(error) => (REFUSED, places::told(error, user).await.to_string()),
     };
     let end = reason.floor_char_boundary(MAX_REASON_BYTES);
+
+    // All of it, such as a command to run. Nothing else that's sent as text says why...
+    if end < reason.len() && !reaches(socket, Message::Text(reason.as_str().into())).await {
+        return;
+    }
+
     let frame = CloseFrame {
         code,
         reason: reason[..end].into(),

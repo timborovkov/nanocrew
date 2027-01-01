@@ -1,12 +1,7 @@
 import { BrainIcon, ClockIcon, MonitorIcon, ShapesIcon, SlidersHorizontalIcon } from 'lucide-react';
 import type { LucideIcon } from 'lucide-react';
-import type { ComponentType } from 'react';
 
-import ArtifactsPanel from '@/panels/ArtifactsPanel';
-import ComputerPanel from '@/panels/ComputerPanel';
-import MemoryPanel from '@/panels/MemoryPanel';
-import ProfilePanel from '@/panels/ProfilePanel';
-import RoutinesPanel from '@/panels/RoutinesPanel';
+import { later } from '@/lib/later';
 import type { PANEL_IDS } from '@/lib/commands';
 import type { Nano } from '@/lib/types';
 
@@ -17,7 +12,7 @@ interface Panel {
     /** What's in it, for its command. */
     about: string;
     icon: LucideIcon;
-    Content: ComponentType<{ nano: Nano }>;
+    Content: ReturnType<typeof later<{ nano: Nano }>>;
 }
 
 /** What can open beside a chat. A slice adds its panel here and gets a button in the chat's bar. */
@@ -27,34 +22,34 @@ export const PANELS: Panel[] = [
         label: 'Computer',
         about: 'See its files, browser and screen',
         icon: MonitorIcon,
-        Content: ComputerPanel,
+        Content: later(() => import('@/panels/ComputerPanel')),
     },
     {
         id: 'artifacts',
         label: 'Artifacts',
         about: 'Open what it made for you',
         icon: ShapesIcon,
-        Content: ArtifactsPanel,
+        Content: later(() => import('@/panels/ArtifactsPanel')),
     },
     {
         id: 'memory',
         label: 'Memory',
         about: 'See and change what it remembers',
         icon: BrainIcon,
-        Content: MemoryPanel,
+        Content: later(() => import('@/panels/MemoryPanel')),
     },
     {
         id: 'routines',
         label: 'Routines',
         about: 'See and plan what it does by itself',
         icon: ClockIcon,
-        Content: RoutinesPanel,
+        Content: later(() => import('@/panels/RoutinesPanel')),
     },
     {
         id: 'profile',
         label: 'Profile',
         about: 'Change its name, instructions, approvals and model',
         icon: SlidersHorizontalIcon,
-        Content: ProfilePanel,
+        Content: later(() => import('@/panels/ProfilePanel')),
     },
 ];

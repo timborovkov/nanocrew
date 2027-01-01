@@ -5,6 +5,7 @@
 //! <https://developers.openai.com/siwc/token-sharing-open-source/preview-limitations>.
 
 use std::collections::VecDeque;
+use std::time::Duration;
 
 use futures_util::{StreamExt, stream};
 use laravel::ai::{
@@ -17,6 +18,7 @@ use laravel::time::ToSpan;
 use serde_json::{Value, json};
 
 use super::RunFailure;
+use super::caching::first_message;
 use super::chosen_model::plain_code;
 use crate::actions::chatgpt;
 use crate::services::chatgpt::API;
@@ -44,8 +46,14 @@ impl TextProvider for ChatGpt {
         let status = response.status().as_u16();
 
         if !response.successful() {
-            let body = response.into_response().await?.json().unwrap_or_default();
-            return Err(failure(&request.provider, Some(status), &body));
+            let response = response.into_response().await?;
+            let wait = response
+                .header("retry-after")
+                .and_then(|wait| wait.trim().parse().ok())
+                .map(Duration::from_secs);
+            let body = response.json().unwrap_or_default();
+
+            return Err(failure(&request.provider, Some(status), wait, &body));
         }
 
         let reply = Reply::new(request);
@@ -91,6 +99,7 @@ struct Reply {
     response: StepResponse,
     /// The piece of text being written.
     writing: Option<String>,
+    refused: bool,
     ready: VecDeque<laravel::Result<StepEvent>>,
     is_over: bool,
 }
@@ -100,6 +109,7 @@ impl Reply {
         Self {
             response: StepResponse::text("", &request.provider, &request.model),
             writing: None,
+            refused: false,
             ready: VecDeque::new(),
             is_over: false,
         }
@@ -109,8 +119,9 @@ impl Reply {
         let text = |field: &str| event[field].as_str().unwrap_or_default().to_owned();
 
         match event["type"].as_str().unwrap_or_default() {
-            "response.output_text.delta" => {
+            kind @ ("response.output_text.delta" | "response.refusal.delta") => {
                 let (id, delta) = (text("item_id"), text("delta"));
+                self.refused |= kind == "response.refusal.delta";
 
                 if self.writing.as_ref() != Some(&id) {
                     self.stop_writing();
@@ -121,10 +132,10 @@ impl Reply {
                 self.response.text.push_str(&delta);
                 self.push(StepEvent::TextDelta { id, delta });
             }
-            "response.output_text.done" => self.stop_writing(),
+            "response.output_text.done" | "response.refusal.done" => self.stop_writing(),
             "response.output_item.done" => self.take_item(&event["item"]),
             "response.completed" | "response.incomplete" => self.finish(&event["response"]),
-            "response.failed" => self.fail(failure(&self.response.provider, None, &event["response"])),
+            "response.failed" => self.fail(failure(&self.response.provider, None, None, &event["response"])),
             "error" => {
                 // Unlike the others, this one can have its code beside the type...
                 let error = if event["error"].is_object() {
@@ -132,7 +143,7 @@ impl Reply {
                 } else {
                     &json!({ "error": event })
                 };
-                self.fail(failure(&self.response.provider, None, error));
+                self.fail(failure(&self.response.provider, None, None, error));
             }
             _ => {}
         }
@@ -176,6 +187,7 @@ impl Reply {
             _ if !self.response.tool_calls.is_empty() => FinishReason::ToolCalls,
             (Some("max_output_tokens"), _) => FinishReason::Length,
             (Some("content_filter"), _) => FinishReason::ContentFilter,
+            (None, "completed") if self.refused => FinishReason::ContentFilter,
             (None, "completed") => FinishReason::Stop,
             _ => FinishReason::Unknown,
         };
@@ -213,17 +225,19 @@ impl Reply {
 }
 
 fn body(request: &StepRequest) -> Value {
+    let instructions = request.instructions.as_deref().filter(|text| !text.is_empty());
+    let messages = request
+        .messages
+        .iter()
+        .flat_map(|message| input(message, &request.provider));
     let mut body = json!({
         "model": request.model,
-        "input": request.messages.iter().flat_map(|message| input(message, &request.provider)).collect::<Vec<_>>(),
+        // Not in their own field, where newer models don't cache them...
+        "input": instructions.map(first_message).into_iter().chain(messages).collect::<Vec<_>>(),
         "store": false,
         "stream": true,
         "include": ["reasoning.encrypted_content"],
     });
-
-    if let Some(instructions) = request.instructions.as_deref().filter(|text| !text.is_empty()) {
-        body["instructions"] = json!(instructions);
-    }
 
     let tools: Vec<Value> = request.tools.iter().filter_map(tool).collect();
 
@@ -371,7 +385,9 @@ fn user_content(part: &ContentPart) -> Option<Value> {
 }
 
 /// Say what an error means where only a plan has it. The rest is read like any provider's.
-fn failure(provider: &str, status: Option<u16>, body: &Value) -> laravel::Error {
+///
+/// `wait` is how long OpenAI asked to be left alone.
+fn failure(provider: &str, status: Option<u16>, wait: Option<Duration>, body: &Value) -> laravel::Error {
     let error = &body["error"];
     let code = error["code"].as_str().unwrap_or_default();
     let message = error["message"].as_str().or_else(|| body["detail"].as_str());
@@ -399,8 +415,8 @@ fn failure(provider: &str, status: Option<u16>, body: &Value) -> laravel::Error 
             format!("the ChatGPT plan was refused with code {}", plain_code(code)),
         )
         .into(),
-        (Some(429), _) => RateLimited::new(provider, message, None).into(),
-        (Some(503), _) => Overloaded::new(provider, message, None).into(),
+        (Some(429), _) => RateLimited::new(provider, message, wait).into(),
+        (Some(503), _) => Overloaded::new(provider, message, wait).into(),
         _ => {
             let failed = ProviderError::new(provider, status, message, status.is_none_or(|status| status >= 500));
             failed.with_code(code).into()

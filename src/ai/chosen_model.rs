@@ -326,13 +326,20 @@ impl ChosenModel {
             purpose,
         );
         let prompt = prompt.middleware(meter.middleware(trace));
+        let destination = self.destination();
+        let prompt = match &destination {
+            Some(to) => to.tell(prompt),
+            None => prompt,
+        };
         let prompt = match purpose {
             Purpose::Work => match nano {
                 Some(nano) => {
                     let prompt = self.caching().ask(prompt);
 
-                    match self.destination() {
-                        Some(to) => to.name_conversation(prompt, &nano.conversation_id, self.person),
+                    match &destination {
+                        Some(to) => {
+                            to.instructions_first(to.name_conversation(prompt, &nano.conversation_id, self.person))
+                        }
                         None => prompt,
                     }
                 }
@@ -500,15 +507,16 @@ impl ChosenModel {
                 options,
                 address: to.access.base(),
                 model: to.model.clone(),
+                is_responses: matches!(to.access.provider, Provider::OpenAi | Provider::Xai),
             });
         }
 
         let config = laravel::config();
         let ai = config.section::<Ai>();
-        let (options, address) = match ai.provider(&ai.default)? {
-            ProviderConfig::OpenAi(config) => (OPENAI, &config.base_url),
-            ProviderConfig::Xai(config) => (OPENAI, &config.base_url),
-            ProviderConfig::OpenAiCompatible(config) => (ai.default.as_str(), &config.base_url),
+        let (options, address, is_responses) = match ai.provider(&ai.default)? {
+            ProviderConfig::OpenAi(config) => (OPENAI, &config.base_url, true),
+            ProviderConfig::Xai(config) => (OPENAI, &config.base_url, true),
+            ProviderConfig::OpenAiCompatible(config) => (ai.default.as_str(), &config.base_url, false),
             _ => return None,
         };
 
@@ -516,6 +524,7 @@ impl ChosenModel {
             options: options.to_owned(),
             address: address.clone(),
             model: server_model()?,
+            is_responses,
         })
     }
 
@@ -918,9 +927,18 @@ impl RunFailure {
     /// Recognise a provider's error. `provider` is empty for the server's own.
     fn read(error: &laravel::Error, provider: Option<Provider>) -> Option<Self> {
         if let Some(error) = error.downcast_ref::<RateLimited>() {
-            // OpenAI says 429 for an empty account too. Gemini uses the same words for a plain limit...
-            let is_out_of_credit =
-                provider != Some(Provider::Gemini) && error.message.contains("check your plan and billing");
+            // OpenAI says 429 for an empty account and for a limit on spending too. The framework drops its code.
+            // Gemini uses the same words for a plain limit...
+            let words = error.message.to_ascii_lowercase();
+            let is_out_of_credit = provider != Some(Provider::Gemini)
+                && [
+                    "check your plan and billing",
+                    "credit balance",
+                    "spend limit",
+                    "spending limit",
+                ]
+                .iter()
+                .any(|known| words.contains(known));
 
             return Some(if is_out_of_credit && !error.provider.contains("gemini") {
                 Self::out_of_credit()
@@ -1015,7 +1033,8 @@ impl RunFailure {
 
     fn out_of_credit() -> Self {
         Self::new(
-            "The account behind this key is out of credit. Top it up with the provider, then try again.",
+            "The account behind this key is out of credit, or reached a limit on what it may spend. Check it with the \
+             provider, then try again.",
             "out of credit",
         )
         .only_here()
@@ -1170,15 +1189,23 @@ mod tests {
 
     #[test]
     fn an_empty_openai_account_is_not_a_rate_limit() {
-        let quota = "You exceeded your current quota, please check your plan and billing details.";
-        let read = |provider| {
-            RunFailure::read(&RateLimited::new("connection-1", quota, None).into(), Some(provider))
+        let read = |provider, words| {
+            RunFailure::read(&RateLimited::new("connection-1", words, None).into(), Some(provider))
                 .expect("a failure")
                 .reason
         };
+        let quota = "You exceeded your current quota, please check your plan and billing details.";
 
-        assert!(read(Provider::OpenAi).contains("out of credit"));
-        assert!(read(Provider::Gemini).contains("limiting"));
+        for words in [
+            quota,
+            "Your credit balance is used up.",
+            "This project reached its spend limit.",
+        ] {
+            assert!(read(Provider::OpenAi, words).contains("out of credit"), "{words}");
+        }
+
+        assert!(read(Provider::OpenAi, "Rate limit reached for requests").contains("limiting"));
+        assert!(read(Provider::Gemini, quota).contains("limiting"));
     }
 
     #[test]

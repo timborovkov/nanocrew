@@ -49,6 +49,8 @@ export interface MessageForm {
     whole: string;
     /** Whether the nano keeps at it until it's done. */
     keepsAt: boolean;
+    /** Whether it's only for the people in a group. */
+    forPeople: boolean;
     /** What's being sent right now, in a few words. */
     sending?: string;
     /** Why files were left out, or why the last send failed. */
@@ -66,6 +68,7 @@ export interface MessageForm {
     /** Don't answer that one after all. */
     dropReply: (reply: number) => void;
     keepAt: (isOn: boolean) => void;
+    onlyForPeople: (isOn: boolean) => void;
     /** Say why it can't go, or nothing any more. */
     refuse: (problem: string | undefined) => void;
     /** A queued one waits until the work that's going on is done. */
@@ -198,6 +201,7 @@ export function useMessage(
         replies: draft.replies,
         whole: wholeText(draft),
         keepsAt: draft.keepsAt ?? false,
+        forPeople: draft.forPeople ?? false,
         sending:
             draft.sending && (wholeText(draft.sending) || fileCount(draft.sending.picks.length)),
         problem: draft.problem,
@@ -213,6 +217,8 @@ export function useMessage(
             changeDraft(chat, (draft) => ({ ...dropReply(draft, reply), problem: undefined })),
         keepAt: (isOn) =>
             changeDraft(chat, () => ({ keepsAt: isOn || undefined, problem: undefined })),
+        onlyForPeople: (isOn) =>
+            changeDraft(chat, () => ({ forPeople: isOn || undefined, problem: undefined })),
         refuse: (problem) => changeDraft(chat, () => ({ problem })),
         send,
     };
@@ -280,7 +286,7 @@ function whyTooMuch(draft: MessageDraft): string | undefined {
 /** Send the draft. It carries on if they open another page, and ends in exactly one way. */
 function post(chat: string, newest: string | undefined, queued: boolean): void {
     const sent = startSending(chat, queued ? undefined : { after: newest });
-    const { text, picks, replies, keepsAt } = sent;
+    const { text, picks, replies, keepsAt, forPeople } = sent;
     const picked = pickedIn(sent);
     const start = performance.now();
     let isOver = false;
@@ -316,6 +322,7 @@ function post(chat: string, newest: string | undefined, queued: boolean): void {
             }),
             ...(queued && { queued }),
             ...(keepsAt && { keep_at_it: true }),
+            ...(forPeople && { for_people: true }),
         },
         {
             async: true,

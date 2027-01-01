@@ -12,7 +12,7 @@ When a longer chat goes quiet, its nano [looks back at it](using.md#memory-and-s
 
 If you have your nanos [tidy their memory](using.md#memory-and-skills) at night, each one that remembered something new sends one request to its model, or two if some of it isn't checked yet. That's off until you turn it on in Settings, under Shared memory.
 
-**Costs are estimates.** Your provider's bill is what counts. Nanocrew gets the public price list from [models.dev](https://models.dev) at most once a day and keeps the price an answer got. A model that isn't on the list yet is tried again for two weeks. The same list says how much models can read and which can look at pictures. What a ChatGPT plan covers isn't in what you spend, and says "On plan".
+**Costs are estimates.** Your provider's bill is what counts. OpenRouter and xAI say what each answer cost, and that's what Nanocrew shows. For the others, it gets the public price list from [models.dev](https://models.dev) at most once a day and keeps the price an answer got. A model that isn't on the list yet is tried again for two weeks. The same list says how much models can read and which can look at pictures. What a ChatGPT plan covers isn't in what you spend, and says "On plan".
 
 OpenRouter tells Nanocrew what's left on a key, which you see in Settings, under Models. The other providers don't tell a normal API key, and OpenAI doesn't let other apps see what's left of a ChatGPT plan. For a plan you see there what your nanos used.
 
@@ -25,7 +25,7 @@ At the limit, your nanos stop, also in the middle of something. They tell you wh
 A limit goes by the same estimates, so set one at your provider too if you must not go over an amount. It also doesn't cover everything:
 
 - An answer that's under way when you reach the limit is still paid for, so you can end up a little over. If several nanos work at once, each may finish one.
-- A model without a known price never counts, such as one on your own server. A new price can take a minute or two to arrive after the server started. With `MODEL_LIST_URL=off` there are hardly any prices, so a limit can't stop your nanos.
+- A model without a known price never counts, such as one on your own server. A new price can take a minute or two to arrive after the server started. With `MODEL_LIST_URL=off`, only answers from OpenRouter and xAI have a price, so a limit counts nothing else.
 - A [picture](models.md#pictures) that failed may still be paid for, and the provider doesn't always say. Usage then has it without a price.
 - What a ChatGPT plan covers doesn't count, and nanos on it go on at the limit.
 - Computers, paid web searches and other services you connected aren't in it.

@@ -58,6 +58,10 @@ pub struct GroupMessage {
     /// The messages it answers, if a person wrote it.
     #[default]
     pub replies: Json<Vec<Reply>>,
+    /// Whether someone wrote it only to the other people. No nano was asked, and all of them read it with their
+    /// next turn.
+    #[default]
+    pub for_people: bool,
     /// What a nano may repeat in it from outside.
     #[serde(skip)]
     pub mark: Option<Json<Mark>>,

@@ -668,6 +668,7 @@ pub async fn stop(mut chains: Vec<String>) -> laravel::Result<Aftermath> {
     let runs = Run::unfinished().filter(Run::chain.is_in(chains.clone())).get().await?;
 
     let mut aftermath = end(runs).await?;
+    aftermath.add(awaited_commands::stopped_in(&chains).await?);
     aftermath.add(own_commands::stopped_in(&chains).await?);
 
     Ok(aftermath)
@@ -727,40 +728,30 @@ pub async fn end(runs: Vec<Run>) -> laravel::Result<Aftermath> {
 /// End everything a nano does or asked others for, for this person or for everyone, with all that
 /// belongs to it, wherever it got to. Call it in a transaction.
 pub async fn end_all(nano: &Nano, person: Option<Person>) -> laravel::Result<Aftermath> {
-    let is_theirs = |of: Person| person.is_none_or(|person| person == of);
-    let mut runs = runs::unfinished(vec![nano.id]).await?;
-    runs.retain(|run| is_theirs(run.into()));
-    let open = Exchange::query()
-        .filter(Exchange::asker_id.eq(nano.id) | Exchange::asked_id.eq(nano.id))
-        .filter(Exchange::status.eq(ExchangeStatus::Open))
-        .get()
-        .await?;
-    let asked = open.into_iter().filter(|exchange| is_theirs(exchange.into()));
-    let chains = runs
-        .iter()
-        .map(|run| run.chain.clone())
-        .chain(asked.map(|exchange| exchange.chain))
-        .collect();
-
-    // From before work had chains, some don't belong to one...
-    runs.retain(|run| run.chain.is_empty());
-
-    let mut aftermath = stop(chains).await?;
-    aftermath.add(end(runs).await?);
-    aftermath.add(coding_sessions::stopped_all(Some(nano), person).await?);
-    aftermath.add(own_commands::stopped_all(Some(nano), person).await?);
-
-    Ok(aftermath)
+    runs::on_heap(|| end_everything(Some(nano), person)).await
 }
 
 /// End everything any nano does or asked others for, for this person. Call it in a transaction.
 pub async fn end_all_for(person: Person) -> laravel::Result<Aftermath> {
-    let mut runs = Run::unfinished().filter(Run::user_id.eq(person.id())).get().await?;
-    let asked = Exchange::query()
-        .filter(Exchange::user_id.eq(person.id()))
-        .filter(Exchange::status.eq(ExchangeStatus::Open))
-        .get()
-        .await?;
+    runs::on_heap(|| end_everything(None, Some(person))).await
+}
+
+async fn end_everything(nano: Option<&Nano>, person: Option<Person>) -> laravel::Result<Aftermath> {
+    let mut runs = Run::unfinished();
+    let mut asked = Exchange::query().filter(Exchange::status.eq(ExchangeStatus::Open));
+
+    if let Some(nano) = nano {
+        runs = runs.filter(Run::nano_id.eq(nano.id));
+        asked = asked.filter(Exchange::asker_id.eq(nano.id) | Exchange::asked_id.eq(nano.id));
+    }
+
+    if let Some(person) = person {
+        runs = runs.filter(Run::user_id.eq(person.id()));
+        asked = asked.filter(Exchange::user_id.eq(person.id()));
+    }
+
+    let mut runs = runs.get().await?;
+    let asked = asked.get().await?;
     let chains = runs
         .iter()
         .map(|run| run.chain.clone())
@@ -770,10 +761,11 @@ pub async fn end_all_for(person: Person) -> laravel::Result<Aftermath> {
     // From before work had chains, some don't belong to one...
     runs.retain(|run| run.chain.is_empty());
 
-    let mut aftermath = stop(chains).await?;
+    let mut aftermath = runs::on_heap(|| stop(chains)).await?;
     aftermath.add(end(runs).await?);
-    aftermath.add(coding_sessions::stopped_all(None, Some(person)).await?);
-    aftermath.add(own_commands::stopped_all(None, Some(person)).await?);
+    aftermath.add(awaited_commands::stopped_all(nano, person).await?);
+    aftermath.add(coding_sessions::stopped_all(nano, person).await?);
+    aftermath.add(own_commands::stopped_all(nano, person).await?);
 
     Ok(aftermath)
 }
@@ -803,7 +795,9 @@ pub async fn leave(nano: &Nano, fate: &str) -> laravel::Result<Aftermath> {
     for exchange in asked_of {
         let reason = format!("{} was {fate} before it answered.", nano.name);
 
-        aftermath.add(close(&exchange, ExchangeStatus::Failed, &reason, &Mark::default()).await?);
+        let mark = Mark::default();
+
+        aftermath.add(runs::on_heap(|| close(&exchange, ExchangeStatus::Failed, &reason, &mark)).await?);
     }
 
     Ok(aftermath)
@@ -906,8 +900,13 @@ pub async fn beginning(run: &Run) -> laravel::Result<Run> {
 
 /// What a nano asked from one chat and still waits for.
 pub async fn open_from(nano: &Nano, group_id: Option<u64>) -> laravel::Result<Vec<Exchange>> {
+    open_among(vec![nano.id], group_id).await
+}
+
+/// The same for several nanos at once, in the order they asked.
+pub async fn open_among(nano_ids: Vec<u64>, group_id: Option<u64>) -> laravel::Result<Vec<Exchange>> {
     let open = Exchange::query()
-        .filter(Exchange::asker_id.eq(nano.id))
+        .filter(Exchange::asker_id.is_in(nano_ids))
         .filter(Exchange::status.eq(ExchangeStatus::Open))
         .filter(Exchange::awaits_answer.eq(true))
         .order_by(Exchange::id.asc())
@@ -1046,26 +1045,21 @@ struct Stuck {
 }
 
 impl Teamwork {
-    /// `mentioned` are the exchanges in the conversation. `nanos` are the ones who chat here. Only the
+    /// `mentioned` are the exchanges in the conversation. `nano_ids` are the ones who chat here. Only the
     /// person a nano needs an answer from is told that it does.
     pub async fn load(
-        nanos: &[&Nano],
+        nano_ids: &[u64],
         group_id: Option<u64>,
         mentioned: Vec<u64>,
         viewer: Person,
     ) -> laravel::Result<Self> {
-        let mut waiting = Vec::new();
-
-        for nano in nanos {
-            waiting.extend(open_from(nano, group_id).await?);
-        }
-
+        let waiting = open_among(nano_ids.to_vec(), group_id).await?;
         let chains: Vec<String> = waiting.iter().map(|exchange| exchange.chain.clone()).collect();
         let stuck = stuck_on(chains)
             .await?
             .into_iter()
             .filter(|run| Person::from(run) == viewer)
-            .find(|run| run.group_id != group_id || !nanos.iter().any(|nano| nano.id == run.nano_id));
+            .find(|run| run.group_id != group_id || !nano_ids.contains(&run.nano_id));
 
         let stuck = match stuck {
             Some(run) => Nano::find(run.nano_id).await?.map(|nano| Stuck {
@@ -1084,10 +1078,8 @@ impl Teamwork {
             }
         }
 
-        let ids: Vec<u64> = nanos.iter().map(|nano| nano.id).collect();
-
         let exchanges = Exchange::query()
-            .filter(Exchange::asker_id.is_in(ids.clone()) | Exchange::asked_id.is_in(ids))
+            .filter(Exchange::asker_id.is_in(nano_ids.to_vec()) | Exchange::asked_id.is_in(nano_ids.to_vec()))
             .filter(Exchange::id.is_in(mentioned))
             .order_by(Exchange::id.asc())
             .get()

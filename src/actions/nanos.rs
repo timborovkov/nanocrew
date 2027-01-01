@@ -283,7 +283,7 @@ pub async fn record_archive(nano: &Nano) -> laravel::Result<Aftermath> {
         routines::set_aside(nano).await?;
         steering::let_go(nano).await?;
         message_queue::pause(ChatId::Nano(nano.id), None, Pause::Stopped).await?;
-        delegation::leave(nano, "archived").await
+        runs::on_heap(|| delegation::leave(nano, "archived")).await
     })
     .await
 }
@@ -342,7 +342,7 @@ pub async fn retire(nano: Nano, sandbox: &Sandbox, keep_memory: bool) -> laravel
         })
         .await?;
 
-        let aftermath = delegation::leave(&nano, "deleted").await?;
+        let aftermath = runs::on_heap(|| delegation::leave(&nano, "deleted")).await?;
 
         groups::leave_all(&nano).await?;
         tasks::lose(&nano).await?;

@@ -1,4 +1,3 @@
-import { changes } from '@/lib/routines';
 import type { RoutineForm } from '@/lib/routines';
 
 /** What someone has typed about a routine and not saved yet. */
@@ -32,4 +31,34 @@ export function forgetRoutineDrafts(): void {
 
 export function dropRoutineDraft(nanoId: number): void {
     drafts.delete(nanoId);
+}
+
+/** Only what was changed, so saving never puts back an old copy of the rest. */
+export function changes(before: RoutineForm, after: RoutineForm): Partial<RoutineForm> {
+    const changed: Partial<RoutineForm> = {};
+
+    if (after.name !== before.name) {
+        changed.name = after.name;
+    }
+
+    if (after.instruction !== before.instruction) {
+        changed.instruction = after.instruction;
+    }
+
+    if (JSON.stringify(after.when) !== JSON.stringify(before.when)) {
+        changed.when = after.when;
+    }
+
+    // Someone who types leaves empty lines behind...
+    const words = after.only_when.filter((word) => word.trim() !== '');
+
+    if (JSON.stringify(words) !== JSON.stringify(before.only_when)) {
+        changed.only_when = words;
+    }
+
+    if (after.to_telegram !== before.to_telegram) {
+        changed.to_telegram = after.to_telegram;
+    }
+
+    return changed;
 }

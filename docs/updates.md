@@ -53,6 +53,15 @@ To move from your own build to releases, take `COMPOSE_FILE` and `COMPOSE_PATH_S
 
 ## From 0.3.3 to the next version
 
+### Sort mail in Gmail
+
+Nanos can now [sort mail in Gmail](connections.md#files-from-your-apps), which needs a permission that earlier sign-ins don't have. It lets the connection change mail and move it to the trash. Until you do this, the rest of Gmail works as before:
+
+1. If several people sign in with your Google app, whoever registered it adds the scope `https://www.googleapis.com/auth/gmail.modify` at Google, under [Data Access](https://console.cloud.google.com/auth/scopes). A _personal_ app doesn't need that.
+2. Everyone who connected Gmail signs in to it again in Settings, under Apps.
+
+### Buttons for questions in Slack
+
 [Questions with options](slack.md#when-a-nano-asks-you-something) can have buttons in Slack. If you set up Slack before, do this once. Until then they stay text, and you answer with a number.
 
 1. In the [app's settings](https://api.slack.com/apps), turn on **Interactivity** under Interactivity & Shortcuts, and save. It asks for no address, because the app uses Socket Mode. You don't have to install it again.

@@ -7,6 +7,7 @@ import Intro from '@/components/settings/Intro';
 import Setting from '@/components/settings/Setting';
 import Choice from '@/components/Choice';
 import Field from '@/components/Field';
+import ModeDetails from '@/components/ModeDetails';
 import ModelPicker from '@/components/models/ModelPicker';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -56,7 +57,7 @@ export default function Approvals({
                 about="Checks actions on Auto, so you aren’t asked about each. Unless you pick one, it’s the model the nano uses."
             >
                 <details className="mb-4 text-body-sm text-muted-foreground">
-                    <summary className="w-fit cursor-pointer rounded-sm outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring">
+                    <summary className="w-fit cursor-pointer rounded-sm outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring pointer-coarse:py-2.5">
                         What’s sent to it, also if you pick one from another provider
                     </summary>
                     <ul className="mt-2 list-disc space-y-1 pl-5">
@@ -150,24 +151,27 @@ function ModeChoice({ mode }: { mode: ApprovalMode }) {
         >
             <div role="radiogroup" aria-labelledby="mode" className="space-y-2">
                 {MODE_IDS.map((option) => (
-                    <label
+                    <div
                         key={option}
-                        className="flex cursor-pointer items-start gap-3 rounded-xl border p-4 text-body hover:bg-accent has-checked:border-ring has-focus-visible:ring-3 has-focus-visible:ring-ring/50"
+                        className="rounded-xl border has-[input:checked]:border-ring has-[input:focus-visible]:ring-3 has-[input:focus-visible]:ring-ring/50"
                     >
-                        <input
-                            type="radio"
-                            name="mode"
-                            className="mt-1 accent-primary"
-                            checked={(picked ?? mode) === option}
-                            onChange={() => choose(option)}
-                        />
-                        <span>
-                            <span className="block font-medium">{MODES[option].label}</span>
-                            <span className="block text-muted-foreground">
-                                {MODES[option].detail}
+                        <label className="flex cursor-pointer items-start gap-3 rounded-xl p-4 text-body hover:bg-accent">
+                            <input
+                                type="radio"
+                                name="mode"
+                                className="mt-1 accent-primary"
+                                checked={(picked ?? mode) === option}
+                                onChange={() => choose(option)}
+                            />
+                            <span>
+                                <span className="block font-medium">{MODES[option].label}</span>
+                                <span className="block text-muted-foreground">
+                                    {MODES[option].detail}
+                                </span>
                             </span>
-                        </span>
-                    </label>
+                        </label>
+                        <ModeDetails mode={option} className="pr-4 pb-4 pl-10" />
+                    </div>
                 ))}
             </div>
         </Setting>

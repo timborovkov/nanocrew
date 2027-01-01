@@ -1,5 +1,5 @@
 import { Combobox } from '@base-ui/react/combobox';
-import { router, usePage } from '@inertiajs/react';
+import { Link, router, usePage } from '@inertiajs/react';
 import { CheckIcon, ChevronDownIcon } from 'lucide-react';
 import { useState } from 'react';
 
@@ -126,6 +126,14 @@ export default function ModelPicker({
                                     <ModelSection key={section.value} section={section} />
                                 )}
                             </Combobox.List>
+                            {modelGroups?.length === 0 && (
+                                <Link
+                                    href="/settings/models#providers"
+                                    className="rounded-sm px-3 pb-3 text-body-sm text-link outline-none pointer-coarse:py-2.5 hover:underline focus-visible:ring-2 focus-visible:ring-ring"
+                                >
+                                    Connect a provider for more models
+                                </Link>
+                            )}
                             {modelGroups === undefined && (
                                 <p className="flex items-center gap-2 px-3 pb-3 text-body-sm text-muted-foreground">
                                     <Spinner /> Loading models

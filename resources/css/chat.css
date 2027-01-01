@@ -221,7 +221,8 @@
 
         @apply max-w-full text-body-lg wrap-anywhere;
 
-        + .passage:has(> :is(h1, h2, h3, h4, h5, h6):first-child) {
+        /* Not with `:has()`, which is looked at again with every word that's written... */
+        + .with-heading {
             @apply mt-3;
         }
     }

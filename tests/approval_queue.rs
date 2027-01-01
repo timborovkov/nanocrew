@@ -1,12 +1,15 @@
 //! The page with everything that waits for someone's OK.
 
+use std::sync::{Arc, Mutex};
+
 use app::actions::nanos::open_conversation;
-use app::actions::{groups, members, runs};
+use app::actions::{approval_queue, groups, history, members, runs, waiting};
 use app::ai::NanoAgent;
-use app::models::{Nano, SpaceMember, Trigger, User};
+use app::models::{ChatId, Nano, Run, SpaceMember, Trigger, User};
 use app::services::sandbox::Sandbox;
 use app::testing::{join, settle, space_of};
 use laravel::ai::{Agent, Reply};
+use laravel::db;
 use laravel::model::update;
 use laravel::testing::prelude::*;
 use serde_json::Value;
@@ -146,6 +149,83 @@ async fn everyone_only_finds_what_is_theirs_to_answer(app: Application) -> larav
     members::remove(&member, &ann).await?;
     let (bens, count) = waiting(&app, &ben).await;
     assert_eq!((commands(&bens), count), (vec!["cat home"], json!(1)));
+
+    Ok(())
+}
+
+/// What SQLite does for a query.
+#[derive(Debug, db::FromRow)]
+struct Step {
+    detail: String,
+}
+
+/// A partial index only counts for a query with its conditions, word for word. Without it nothing fails, but each
+/// page and each step reads all that a nano ever did.
+#[laravel::test]
+async fn what_is_asked_all_the_time_has_an_index(_app: Application) -> laravel::Result<()> {
+    let user = User::factory().create().await?;
+    let nano = nano(&user, "Robin").await?;
+    let _model = NanoAgent::fake().reply("Hi.").reply("Hi again.");
+    say(&nano, &user, "Hello").await?;
+    // Only a nano that also works by itself counts what was said...
+    runs::enqueue(&nano, &user, Trigger::Routine, "Look around").await?;
+    settle(&nano).await?;
+    let run = Run::query().order_by(Run::id.desc()).first_or_fail().await?;
+
+    let asked = Arc::new(Mutex::new(Vec::new()));
+    let heard = asked.clone();
+    db::listen(move |query| heard.lock().expect("no panic").push(query.sql.clone()));
+
+    runs::latest(&nano, ChatId::Nano(nano.id)).await?;
+    approval_queue::count(&user).await?;
+    waiting::has_takeover(&nano).await?;
+    history::before(&nano, &run).await?;
+
+    let asked = asked.lock().expect("no panic").clone();
+    let the_one_with = |part: &str| asked.iter().find(|sql| sql.contains(part)).expect(part).clone();
+    let latest = the_one_with("order by `runs`.`updated_at` desc");
+
+    for (sql, index) in [
+        (latest.clone(), "latest_runs"),
+        (the_one_with("waits_in IS NOT NULL AND user_id"), "waiting_runs"),
+        (
+            the_one_with("`runs`.`waits_in` is not null"),
+            "runs_nano_id_status_id_index",
+        ),
+        (
+            the_one_with("`runs`.`summary_until` is not null"),
+            "runs_with_summaries",
+        ),
+        (
+            the_one_with("SELECT COUNT(*) FROM agent_conversation_messages"),
+            "agent_messages_said",
+        ),
+    ] {
+        // No plan depends on what's asked for...
+        let plan = format!("EXPLAIN QUERY PLAN {}", sql.replace('?', "1"));
+        let steps: Vec<Step> = db::default_connection()?
+            .query(db::AssertSqlSafe(plan))
+            .select_as()
+            .await?;
+
+        assert!(
+            steps.iter().any(|step| step.detail.contains(index)),
+            "{index}: {steps:#?}"
+        );
+    }
+
+    // What a nano does by itself is spelled out there, so a new kind has to get into the index too...
+    let (_, left_out) = latest.split_once("trigger NOT IN (").expect("what it leaves out");
+    let (left_out, _) = left_out.split_once(')').expect("its end");
+    let mut left_out: Vec<_> = left_out.split(", ").map(str::to_owned).collect();
+    let mut looks_back: Vec<_> = Trigger::LOOKS_BACK
+        .iter()
+        .map(|trigger| json!(trigger).to_string().replace('"', "'"))
+        .collect();
+    left_out.sort();
+    looks_back.sort();
+
+    assert_eq!(left_out, looks_back);
 
     Ok(())
 }

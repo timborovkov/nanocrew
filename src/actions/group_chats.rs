@@ -48,6 +48,8 @@ struct Line {
     author: Option<String>,
     /// Who a person's message went to, or who a nano gave a turn by naming it.
     recipients: Vec<u64>,
+    /// Whether a person's message was only for the other people.
+    for_people: bool,
     #[serde(flatten)]
     entry: Entry,
 }
@@ -99,25 +101,40 @@ pub async fn load(group: &Group, viewer: impl Into<Person>) -> laravel::Result<G
     let mut timeline: Vec<(Timestamp, u8, Line)> = Vec::new();
     let mut skills = Vec::new();
     let mut seated = Vec::new();
-    let mut nanos = Vec::new();
-    let (mut exchange_ids, mut calls, mut runs) = (Vec::new(), SubagentCalls::default(), HashMap::new());
+    let mut here = Vec::new();
+    let mut run_ids = Vec::new();
+    let (mut exchange_ids, mut calls) = (Vec::new(), SubagentCalls::default());
 
     for (seat, nano) in groups::members(group).await? {
-        let here = Nano {
+        let nano = Nano {
             conversation_id: seat.conversation_id,
-            ..nano.clone()
+            ..nano
         };
-        let transcript = Transcript::load(&here).await?;
+        let transcript = Transcript::load(&nano).await?;
+        let latest = runs::latest(&nano, ChatId::Group(group.id)).await?;
+        run_ids.extend(transcript.every_run());
+        run_ids.extend(latest.as_ref().map(|run| run.id));
+        here.push((nano, transcript, latest));
+    }
+
+    let nano_ids: Vec<u64> = here.iter().map(|(nano, ..)| nano.id).collect();
+    let writers = people::writers(&run_ids).await?;
+    let shown = Run::query()
+        .filter(Run::group_id.eq(group.id))
+        .filter(Run::id.is_in(run_ids))
+        .get()
+        .await?;
+    let may_pass = shown.iter().filter(|run| run.may_pass).map(|run| run.id).collect();
+    let runs: HashMap<_, _> = shown.into_iter().map(|run| (run.id, Work::from(run))).collect();
+
+    for (nano, transcript, latest) in here {
         let mine: Vec<Run> = unfinished
             .iter()
             .filter(|run| run.nano_id == nano.id && run.is_nanos_own())
             .cloned()
             .collect();
         let working = mine.iter().any(|run| run.status != RunStatus::Waiting);
-        let latest = runs::latest(&nano, ChatId::Group(group.id)).await?.filter(|_| !working);
-        let mut here_ids = transcript.every_run();
-        here_ids.extend(latest.as_ref().map(|run| run.id));
-        let writers = people::writers(&here_ids).await?;
+        let latest = latest.filter(|_| !working);
         let other = latest
             .as_ref()
             .and_then(|run| writers.get(&run.id))
@@ -125,14 +142,6 @@ pub async fn load(group: &Group, viewer: impl Into<Person>) -> laravel::Result<G
             .map(|writer| writer.name.clone());
         let (error, note) = chats::how_it_went(latest, other);
 
-        let shown = Run::query()
-            .filter(Run::group_id.eq(group.id))
-            .filter(Run::id.is_in(here_ids))
-            .get()
-            .await?;
-        let may_pass = shown.iter().filter(|run| run.may_pass).map(|run| run.id).collect();
-
-        runs.extend(shown.into_iter().map(|run| (run.id, Work::from(run))));
         exchange_ids.extend(transcript.exchange_ids());
         calls.add(transcript.subagent_calls());
         skills.extend(transcript.picked_skills());
@@ -146,6 +155,7 @@ pub async fn load(group: &Group, viewer: impl Into<Person>) -> laravel::Result<G
                         nano_id: Some(nano.id),
                         author: Some(nano.name.clone()),
                         recipients: Vec::new(),
+                        for_people: false,
                         entry,
                     };
 
@@ -158,12 +168,11 @@ pub async fn load(group: &Group, viewer: impl Into<Person>) -> laravel::Result<G
             working,
             starting_computer: sandbox.starting(&nano.sandbox).is_some(),
             draft: runner.draft(nano.id, ChatId::Group(group.id)).seen_by(viewer),
-            cards: chats::cards(&here, &mine, viewer).await?,
+            cards: chats::cards(&nano, &mine, viewer).await?,
             error,
             note,
-            face: Face::from(nano.clone()),
+            face: Face::from(nano),
         });
-        nanos.push(nano);
     }
 
     let mut skills = by_message(skills).await?;
@@ -188,8 +197,6 @@ pub async fn load(group: &Group, viewer: impl Into<Person>) -> laravel::Result<G
     questions::fill(timeline.iter_mut().map(|(_, _, line)| &mut line.entry), viewer).await?;
     timeline.sort_by_key(|(at, order, _)| (*at, *order));
 
-    let nano_ids = nanos.iter().map(|nano| nano.id).collect();
-
     let pulls = pull_requests::shown(viewer, runs.keys().copied().collect()).await?;
 
     Ok(GroupChat {
@@ -197,7 +204,7 @@ pub async fn load(group: &Group, viewer: impl Into<Person>) -> laravel::Result<G
         pulls,
         lines: timeline.into_iter().map(|(_, _, line)| line).collect(),
         members: seated,
-        teamwork: Teamwork::load(&nanos.iter().collect::<Vec<_>>(), Some(group.id), exchange_ids, viewer).await?,
+        teamwork: Teamwork::load(&nano_ids, Some(group.id), exchange_ids, viewer).await?,
         subagents: subagents::shown(calls, nano_ids, Some(group.id), viewer).await?,
         asking: groups::asking(group, viewer).await?.and_then(|asked| asked.nano_id()),
         quiet,
@@ -223,6 +230,7 @@ fn said(
         nano_id: message.nano_id,
         author: message.author,
         recipients: message.recipients.0,
+        for_people: message.for_people,
         entry: Entry::Said {
             key: replies::key_of_group_message(message.id),
             by: if by_nano { Role::Assistant } else { Role::User },

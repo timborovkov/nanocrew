@@ -5,6 +5,7 @@ import { Button } from '@/components/ui/button';
 import { count, toDoText } from '@/lib/imports';
 import type { Made, Outcome } from '@/lib/imports';
 import { reveal } from '@/lib/reveal';
+import { takeFocus } from '@/lib/focus';
 
 interface Props {
     outcome: Outcome;
@@ -25,7 +26,7 @@ export default function ImportResult({ outcome, onRetry, onStartOver }: Props) {
                 <div className="space-y-1">
                     <h2
                         tabIndex={-1}
-                        ref={focus}
+                        ref={takeFocus}
                         className="text-heading3 font-medium outline-none"
                     >
                         {made === 0
@@ -65,10 +66,6 @@ export default function ImportResult({ outcome, onRetry, onStartOver }: Props) {
             </div>
         </div>
     );
-}
-
-function focus(heading: HTMLHeadingElement | null) {
-    heading?.focus();
 }
 
 function Entry({ made: { id, name, problem, to_do: toDo }, at }: { made: Made; at: string }) {

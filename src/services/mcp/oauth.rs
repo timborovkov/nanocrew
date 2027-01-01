@@ -354,12 +354,12 @@ impl Found {
         ];
         let answer = self.ask_for_token(server, &client, form).await?;
 
-        if answer.status != 200 {
-            return Err(if answer.refuses_client() {
-                client.is_refused()
-            } else {
-                Problem::other("The server didn't accept the sign-in. Try again.")
-            });
+        if answer.refuses_client() {
+            return Err(client.is_refused());
+        }
+
+        if answer.status != 200 || answer.error().is_some() {
+            return Err(Problem::other("The server didn't accept the sign-in. Try again."));
         }
 
         read_grant(&answer.json()?, self, client, None)
@@ -477,11 +477,12 @@ impl Grant {
             .map_err(|_| NotRenewed::Later(Failure::Unreachable))?;
 
         match answer.status {
+            200 | 400 | 401 | 403 if answer.refuses_client() => Err(NotRenewed::RefusedClient),
+            200 if answer.ends_sign_in() => Err(NotRenewed::Ended),
             200 => answer
                 .json()
                 .and_then(|body| read_grant(&body, self.found, self.client, Some(refresh_token)))
                 .map_err(|_| NotRenewed::Later(Failure::NotMcp)),
-            400 | 401 | 403 if answer.refuses_client() => Err(NotRenewed::RefusedClient),
             400 | 401 | 403 => Err(NotRenewed::Ended),
             status => Err(NotRenewed::Later(Failure::Status(status))),
         }
@@ -732,9 +733,33 @@ impl Answer {
             .map_err(|_| Problem::other("This server's sign-in sent back something unexpected."))
     }
 
+    /// What it says went wrong. Slack says so in words of its own, and with a 200.
+    fn error(&self) -> Option<String> {
+        self.json().ok()?["error"].as_str().map(str::to_owned)
+    }
+
     pub fn refuses_client(&self) -> bool {
-        self.json()
-            .is_ok_and(|body| body["error"] == "invalid_client" || body["error"] == "unauthorized_client")
+        self.error().is_some_and(|error| {
+            matches!(
+                error.as_str(),
+                "invalid_client" | "unauthorized_client" | "invalid_client_id" | "bad_client_secret"
+            )
+        })
+    }
+
+    /// Whether only a new sign-in helps. Anything else may pass, such as Slack being busy.
+    fn ends_sign_in(&self) -> bool {
+        self.error().is_some_and(|error| {
+            matches!(
+                error.as_str(),
+                "invalid_grant"
+                    | "invalid_refresh_token"
+                    | "token_expired"
+                    | "expired_token"
+                    | "token_revoked"
+                    | "account_inactive"
+            )
+        })
     }
 }
 

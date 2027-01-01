@@ -11,6 +11,7 @@ import type { KeyboardEvent } from 'react';
 
 import Field from '@/components/Field';
 import LookPicker from '@/components/LookPicker';
+import ModeDetails from '@/components/ModeDetails';
 import NanoModel from '@/components/models/NanoModel';
 import SwitchField from '@/components/SwitchField';
 import NanoMail from '@/components/NanoMail';
@@ -172,30 +173,33 @@ function Approvals({ nano }: { nano: Nano }) {
     };
 
     return (
-        <Field label="Approvals" hint={MODES[mode].detail}>
-            {(control) => (
-                <Select
-                    items={choices}
-                    value={nano.approval_mode ?? ACCOUNT}
-                    onValueChange={(next) =>
-                        saveChoice(nano, {
-                            approval_mode: next === ACCOUNT ? null : (next as ApprovalMode),
-                        })
-                    }
-                >
-                    <SelectTrigger {...control} className="w-full">
-                        <SelectValue />
-                    </SelectTrigger>
-                    <SelectContent>
-                        {Object.entries(choices).map(([id, label]) => (
-                            <SelectItem key={id} value={id}>
-                                {label}
-                            </SelectItem>
-                        ))}
-                    </SelectContent>
-                </Select>
-            )}
-        </Field>
+        <div className="space-y-1.5">
+            <Field label="Approvals" hint={MODES[mode].detail}>
+                {(control) => (
+                    <Select
+                        items={choices}
+                        value={nano.approval_mode ?? ACCOUNT}
+                        onValueChange={(next) =>
+                            saveChoice(nano, {
+                                approval_mode: next === ACCOUNT ? null : (next as ApprovalMode),
+                            })
+                        }
+                    >
+                        <SelectTrigger {...control} className="w-full">
+                            <SelectValue />
+                        </SelectTrigger>
+                        <SelectContent>
+                            {Object.entries(choices).map(([id, label]) => (
+                                <SelectItem key={id} value={id}>
+                                    {label}
+                                </SelectItem>
+                            ))}
+                        </SelectContent>
+                    </Select>
+                )}
+            </Field>
+            <ModeDetails mode={mode} />
+        </div>
     );
 }
 

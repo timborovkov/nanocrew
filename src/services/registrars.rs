@@ -115,7 +115,7 @@ mod tests {
         let registrars = Registrars::known();
         let google = registrars.named("google").expect("Google");
 
-        for part in ["calendar.events", "gmail.compose", "drive.file"] {
+        for part in ["calendar.events", "gmail.compose", "gmail.modify", "drive.file"] {
             assert!(google.scopes.iter().any(|scope| scope.ends_with(part)), "{part}");
         }
     }

@@ -88,9 +88,23 @@ pub struct Session<S = Upgraded> {
     goes_on: bool,
 }
 
+/// Where to reach a model. OpenRouter can also send OpenAI's to Azure, which takes no sound from a phone and turns
+/// down the whole setup, because it can't write down the other side.
+fn address(model: &str) -> Option<Url> {
+    let mut address = Url::parse_with_params(ADDRESS, [("model", model)]).ok()?;
+
+    if model.starts_with("openai/") {
+        address
+            .query_pairs_mut()
+            .append_pair("provider", &json!({ "only": ["openai"] }).to_string());
+    }
+
+    Some(address)
+}
+
 /// Open a session with a key from OpenRouter.
 pub async fn open(key: &str, setup: &Setup<'_>) -> Option<Session> {
-    let address = Url::parse_with_params(ADDRESS, [("model", setup.model)]).ok()?;
+    let address = address(setup.model)?;
     let stream = chat_line::connect_with(&address, Some(key)).await?;
 
     Session::over(stream, setup).await
@@ -307,6 +321,24 @@ mod tests {
     use tokio_tungstenite::tungstenite::protocol::Role;
 
     use super::*;
+
+    #[test]
+    fn only_openai_runs_its_own_models() {
+        let provider = |model| {
+            let address = address(model).expect("an address");
+            let mut pairs = address.query_pairs();
+
+            pairs
+                .find(|(name, _)| name == "provider")
+                .map(|(_, value)| value.into_owned())
+        };
+
+        assert_eq!(
+            provider("openai/gpt-realtime-2.1").as_deref(),
+            Some(r#"{"only":["openai"]}"#)
+        );
+        assert_eq!(provider("x-ai/grok-voice"), None);
+    }
 
     #[tokio::test]
     async fn a_session_is_set_up_and_read() {

@@ -11,6 +11,8 @@ interface Written extends Words {
     picks: Picked[];
     /** Whether the nano keeps at it until it's done. */
     keepsAt?: boolean;
+    /** Whether it's only for the people in a group, so no nano answers. It stays on for the next one. */
+    forPeople?: boolean;
 }
 
 /** A message that's shown in the chat from the moment it's sent. */
@@ -148,8 +150,8 @@ export function shrinkAll(files: File[]): Promise<File[]> {
 
 /** Move the draft out of the way of the next one while it's being sent. */
 export function startSending(chat: string, shown?: Pick<Outgoing, 'after'>): Written {
-    const { text, picks, mentions, replies, keepsAt } = readDraft(chat);
-    const sending = { text, picks, mentions, replies, keepsAt };
+    const { text, picks, mentions, replies, keepsAt, forPeople } = readDraft(chat);
+    const sending = { text, picks, mentions, replies, keepsAt, forPeople };
 
     changeDraft(chat, () => ({
         sending,
@@ -206,12 +208,15 @@ function withSending({
     mentions,
     replies,
     keepsAt,
+    forPeople,
 }: MessageDraft): Omit<Written, 'picks'> {
     const { text: first, mentions: picked, replies: earlier } = sending ?? EMPTY;
 
     return {
         ...inOne({ text: first, mentions: picked, replies: earlier }, { text, mentions, replies }),
         keepsAt: keepsAt ?? sending?.keepsAt,
+        // What was only for people never goes to a nano because it came back...
+        forPeople: forPeople || sending?.forPeople,
     };
 }
 
@@ -226,7 +231,7 @@ function remember(chat: string, draft: MessageDraft): void {
     const kept = { ...withSending(draft), ...(files > 0 && { files }) };
 
     try {
-        if (kept.text || kept.replies.length > 0 || files > 0) {
+        if (kept.text || kept.replies.length > 0 || kept.forPeople || files > 0) {
             sessionStorage.setItem(nameOf(chat), JSON.stringify(kept));
         } else {
             sessionStorage.removeItem(nameOf(chat));
@@ -252,6 +257,7 @@ function restored(chat: string): MessageDraft {
             mentions: kept.mentions ?? [],
             replies: kept.replies ?? (kept.answers ? [kept.answers] : []),
             keepsAt: kept.keepsAt,
+            forPeople: kept.forPeople,
             ...(kept.files && { problem: FILES_GONE }),
         };
     } catch {

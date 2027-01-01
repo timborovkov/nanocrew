@@ -12,14 +12,10 @@ import { whatItOffers } from '@/lib/apis';
 import type { ApiPreview, Source } from '@/lib/apis';
 import { SIGN_IN_OPTIONS } from '@/lib/connections';
 import type { Access } from '@/lib/connections';
+import { takeFocus } from '@/lib/focus';
 import { reveal } from '@/lib/reveal';
 
 const WAYS_IN = SIGN_IN_OPTIONS.filter(({ value }) => value !== 'oauth');
-
-/** The page changed under whoever pressed the button, so this is where they go on. */
-function focus(form: HTMLFormElement | null) {
-    form?.focus();
-}
 
 interface Props {
     source: Source;
@@ -56,7 +52,7 @@ export default function ApiForm({ source, preview, access, onBack }: Props) {
 
     return (
         <form
-            ref={focus}
+            ref={takeFocus}
             tabIndex={-1}
             aria-label="What the description says"
             onSubmit={submit}

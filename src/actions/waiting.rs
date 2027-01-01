@@ -227,15 +227,18 @@ async fn insert(nano: &Nano, like: &Row, status: &str, content: &str, payload: &
 }
 
 /// The runs with a step their owner hasn't answered, or whose answer hasn't been acted on, in any of
-/// the nano's chats.
+/// the nano's chats, oldest first. Every step asks for them. With the order in SQL, it would read all that the nano
+/// ever did in that order, instead of looking up the few that wait.
 async fn open(nano: &Nano) -> laravel::Result<Vec<Run>> {
-    Run::query()
+    let mut runs = Run::query()
         .filter(Run::nano_id.eq(nano.id))
         .filter(Run::waits_in.is_not_null())
         .filter(Run::status.is_in([RunStatus::Waiting, RunStatus::Queued]))
-        .order_by(Run::id.asc())
         .get()
-        .await
+        .await?;
+    runs.sort_by_key(|run| run.id);
+
+    Ok(runs)
 }
 
 /// Those in the conversation the nano is loaded for.

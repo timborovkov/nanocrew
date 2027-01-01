@@ -557,20 +557,9 @@ pub async fn record_answer(
     record_filled(nano, person, message_id, calls, answer, &[], None).await
 }
 
-/// The same, for a yes to what the owner made of the calls on the card. It counts for exactly these texts.
-pub async fn record_edited(
-    nano: &Nano,
-    person: Person,
-    message_id: u64,
-    calls: &[String],
-    answer: Answer,
-    edits: &[Edit],
-) -> laravel::Result<bool> {
-    record_filled(nano, person, message_id, calls, answer, edits, None).await
-}
-
-/// The same, with what they filled in where a server wants to know something first, by the call. None if they
-/// didn't see that, which isn't the same as leaving it all empty.
+/// The same, with what the owner made of the calls on the card, and a yes counts for exactly these texts. Also with
+/// what they filled in where a server wants to know something first, by the call. None if they didn't see that, which
+/// isn't the same as leaving it all empty.
 pub async fn record_filled(
     nano: &Nano,
     person: Person,
@@ -720,13 +709,14 @@ pub async fn unfinished(nano_ids: Vec<u64>) -> laravel::Result<Vec<Run>> {
 }
 
 /// The nano's latest run in one conversation, leaving out messages that joined an earlier one, and when it only
-/// looked back.
+/// looked back. The conditions in SQL are those of the index `latest_runs`, word for word, or it isn't used.
 pub async fn latest(nano: &Nano, chat: ChatId) -> laravel::Result<Option<Run>> {
     let runs = Run::query()
         .filter(Run::nano_id.eq(nano.id))
         .filter(Run::in_conversation(chat))
-        .filter(Run::status.ne(RunStatus::Steered))
-        .filter(Run::trigger.is_not_in(Trigger::LOOKS_BACK))
+        .filter(db::raw!(
+            "status <> 'steered' AND trigger NOT IN ('learning', 'work_report')"
+        ))
         // One that waited for an answer may have ended after newer ones...
         .order_by(Run::updated_at.desc())
         .order_by(Run::id.desc());
@@ -861,15 +851,18 @@ pub fn asks_for_owner(run: &Run) -> bool {
 /// Messages whose run ended before the nano read them, oldest first. Without a model, for example,
 /// a run fails before it gets that far.
 pub async fn held(nano: &Nano) -> laravel::Result<Vec<Run>> {
-    Run::query()
+    let mut held = Run::query()
         .filter(Run::nano_id.eq(nano.id))
         .filter(Run::status.is_in([RunStatus::Stopped, RunStatus::Failed]))
         .filter(Run::trigger.is_in(Trigger::WRITTEN))
         .filter(Run::nanos_own())
         .filter(Run::prompt_saved.eq(false))
-        .order_by(Run::id.asc())
         .get()
-        .await
+        .await?;
+    // Not in SQL, for the same reason as in `unfinished`...
+    held.sort_unstable_by_key(|run| run.id);
+
+    Ok(held)
 }
 
 /// The ones this person wrote. Only their own work may take them in.
@@ -1174,6 +1167,7 @@ pub async fn execute(mut run: Run, nano: Nano, progress: &Progress) -> laravel::
 
             // Stopped a moment ago, so there's nothing left to ask...
             if waiting == 0 {
+                progress.end_commands().await;
                 on_heap(|| finish(&run, &nano, RunStatus::Stopped, Ending::default())).await?;
             }
         }
@@ -1214,15 +1208,35 @@ async fn converse(run: &mut Run, nano: Nano, progress: &Progress) -> laravel::Re
         .await?
         .ok_or_else(|| laravel::abort_with(410, "the nano isn't in this chat any more"))?;
 
-    if run.guest_id.is_some() {
-        return on_heap(|| converse_with_guest(run, nano, progress)).await;
-    }
+    let ready = if run.guest_id.is_some() {
+        on_heap(|| get_ready_for_guest(run, nano)).await?
+    } else {
+        on_heap(|| get_ready(run, nano)).await?
+    };
 
+    match ready {
+        // All it took to get here is off the stack by now, which the work itself needs...
+        Some(ready) => on_heap(|| work_through(run, ready, progress)).await,
+        None => Ok(Outcome::Finished(String::new())),
+    }
+}
+
+/// What a run works with, before its model is asked for the first time.
+struct Ready {
+    kit: Kit,
+    with: With,
+    tries: Tries,
+    answer: Answered,
+    transcript: Transcript,
+}
+
+/// Nothing if there's nothing to do.
+async fn get_ready(run: &mut Run, nano: Nano) -> laravel::Result<Option<Ready>> {
     if run.subagent_id.is_some() {
         subagents::begins(run).await?;
     } else if !on_heap(|| subagents::take(run)).await? {
         // Something else may have read them first, and then there's nothing to say...
-        return Ok(Outcome::Finished(String::new()));
+        return Ok(None);
     }
 
     // Chosen once, so changing a model or key never disturbs a run that already started. Only when it doesn't
@@ -1262,11 +1276,17 @@ async fn converse(run: &mut Run, nano: Nano, progress: &Progress) -> laravel::Re
         .await?
         .keeping_at(goal);
 
-    work_through(run, kit, with, tries, answer, transcript, progress).await
+    Ok(Some(Ready {
+        kit,
+        with,
+        tries,
+        answer,
+        transcript,
+    }))
 }
 
-/// `converse`, for a guest. The nano has nothing but the artifact there, so nothing else is even looked up.
-async fn converse_with_guest(run: &mut Run, nano: Nano, progress: &Progress) -> laravel::Result<Outcome> {
+/// The same for a guest. The nano has nothing but the artifact there, so nothing else is even looked up.
+async fn get_ready_for_guest(run: &mut Run, nano: Nano) -> laravel::Result<Option<Ready>> {
     let mut tries = Tries::default();
     let model = tries.first_model(&nano, run).await?;
     let sum_up_at = User::find_or_fail(run.user_id).await?.summarize_at.into();
@@ -1279,19 +1299,24 @@ async fn converse_with_guest(run: &mut Run, nano: Nano, progress: &Progress) -> 
     let with = With::new(model, false).await?;
     let kit = Kit::for_guest(run, nano, gate, summarizer).await?;
 
-    work_through(run, kit, with, tries, answer, transcript, progress).await
+    Ok(Some(Ready {
+        kit,
+        with,
+        tries,
+        answer,
+        transcript,
+    }))
 }
 
 /// Ask the model, and go on until there's nothing left to do or someone has to answer.
-async fn work_through(
-    run: &Run,
-    kit: Kit,
-    mut with: With,
-    mut tries: Tries,
-    answer: Answered,
-    transcript: Transcript,
-    progress: &Progress,
-) -> laravel::Result<Outcome> {
+async fn work_through(run: &Run, ready: Ready, progress: &Progress) -> laravel::Result<Outcome> {
+    let Ready {
+        kit,
+        mut with,
+        mut tries,
+        answer,
+        transcript,
+    } = ready;
     let mut prompt = on_heap(|| first_prompt(run, &kit, &with, answer, transcript, progress)).await?;
     let mut so_far = SoFar::new(&kit);
 

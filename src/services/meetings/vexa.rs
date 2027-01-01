@@ -61,7 +61,7 @@ fn problem(answer: &Value, has_failed: bool) -> Option<&'static str> {
         "awaiting_admission_rejected" => Some("Someone in the meeting turned it away."),
         "startup_alone" => Some("Nobody else was there."),
         "auth_session_missing" => Some("The meeting only lets in people who are signed in."),
-        "validation_error" => Some("Vexa couldn’t find a meeting at that link."),
+        "meeting_not_found" | "validation_error" => Some("Vexa couldn’t find a meeting at that link."),
         "join_failure" => Some("It couldn’t get into the meeting."),
         _ if has_failed && answer["failure_stage"].as_str() != Some("active") => {
             Some("It couldn’t get into the meeting.")

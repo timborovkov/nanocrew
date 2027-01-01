@@ -127,7 +127,7 @@ pub async fn count(person: impl Into<Person>) -> laravel::Result<usize> {
     Ok(ids_of(person.into()).await?.len())
 }
 
-/// The runs that wait for this person, in spaces they're still in.
+/// The runs that wait for this person, in spaces they're still in. The index `waiting_runs` has the same conditions.
 async fn ids_of(person: Person) -> laravel::Result<Vec<u64>> {
     #[derive(db::FromRow)]
     struct Row {

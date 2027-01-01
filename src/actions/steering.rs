@@ -63,6 +63,7 @@ pub async fn join(step: PendingStep, nano: &Nano, steering: &Steering) -> larave
         let still_running = Run::query()
             .filter(Run::id.eq(steering.run_id))
             .filter(Run::status.eq(RunStatus::Running))
+            .filter(Run::stopping.eq(false))
             .exists()
             .await?;
 

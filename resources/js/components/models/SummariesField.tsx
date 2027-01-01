@@ -10,7 +10,7 @@ import { orToast } from '@/lib/toasts';
 /** How long chats get before their older part is summed up. */
 export default function SummariesField({ summaries }: { summaries: Summaries }) {
     return (
-        <Field label="Summarize long chats at" hint={summaryHint(summaries)}>
+        <Field label="Summarise long chats at" hint={summaryHint(summaries)}>
             {(control) => (
                 <Choice
                     {...control}

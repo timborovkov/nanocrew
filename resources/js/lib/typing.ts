@@ -35,3 +35,19 @@ export function whenQuiet(run: () => void, pause: number, longest = Infinity): (
 
     return () => clearTimeout(timer);
 }
+
+/** A page that's always at something, such as a reply, still gets on with it after this long. */
+const LONGEST_WAIT = 200;
+
+/** Not every browser says when it has nothing to do. */
+export function whenIdle(run: () => void): () => void {
+    if (typeof requestIdleCallback === 'undefined') {
+        const timer = setTimeout(run);
+
+        return () => clearTimeout(timer);
+    }
+
+    const request = requestIdleCallback(run, { timeout: LONGEST_WAIT });
+
+    return () => cancelIdleCallback(request);
+}
