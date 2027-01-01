@@ -1,9 +1,8 @@
 import '../css/app.css';
 import { createInertiaApp, router } from '@inertiajs/react';
+import type { ComponentType } from 'react';
 
-import AppLayout from '@/layouts/AppLayout';
-import PageLayout from '@/layouts/PageLayout';
-import SettingsLayout from '@/layouts/SettingsLayout';
+import type { Layout } from '@/layouts';
 import { watchWork } from '@/lib/busy';
 import { shareEntries } from '@/lib/entries';
 import { guardGoingBack } from '@/lib/goingBack';
@@ -20,6 +19,14 @@ import { watchVersion } from '@/lib/updates';
 import { guardTyping } from '@/lib/use-stay';
 import { visitOptions } from '@/lib/visiting';
 import { isForMembers, startWorker } from '@/lib/worker';
+
+const pages = import.meta.glob<{ default: ComponentType }>('./pages/**/*.tsx');
+let layoutOf: ((page: string) => Layout | Layout[]) | undefined;
+
+/** Whether a page has nothing round it. `app.html` asks the same. */
+function standsAlone(page: string): boolean {
+    return ['Error', 'Invite', 'Pages/Shared'].includes(page) || page.startsWith('Auth/');
+}
 
 readRefusals();
 watchPointing();
@@ -44,19 +51,24 @@ if (guardGoingBack()) {
         title: (title, page) => tabTitle(title, page.url),
         progress: { color: 'var(--foreground)' },
         defaults: { visitOptions },
-        layout: (name) => {
-            const alone = ['Error', 'Invite', 'Pages/Shared'];
+        resolve: async (name) => {
+            const page = pages[`./pages/${name}.tsx`];
 
-            if (alone.includes(name) || name.startsWith('Auth/')) {
-                return undefined;
+            if (!page) {
+                throw new Error(`There's no page ${name}`);
             }
 
-            if (name === 'Pages/Show' || name === 'Welcome') {
-                return PageLayout;
-            }
+            // Whoever isn't signed in never needs the sidebar and what it's made of...
+            const [{ default: shown }, layouts] = await Promise.all([
+                page(),
+                standsAlone(name) ? undefined : import('@/layouts'),
+            ]);
 
-            return name.startsWith('Settings/') ? [AppLayout, SettingsLayout] : AppLayout;
+            layoutOf ??= layouts?.layoutOf;
+
+            return shown;
         },
+        layout: (name) => (standsAlone(name) ? undefined : layoutOf?.(name)),
     });
 }
 
