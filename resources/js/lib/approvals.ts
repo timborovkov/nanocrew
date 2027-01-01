@@ -16,6 +16,8 @@ import type {
 interface Choice {
     label: string;
     detail: string;
+    /** The rest of it, for whoever wants to know exactly. */
+    more?: { title: string; points: string[] };
 }
 
 export const MODE_IDS: ApprovalMode[] = ['ask', 'auto', 'never'];
@@ -23,7 +25,15 @@ export const MODE_IDS: ApprovalMode[] = ['ask', 'auto', 'never'];
 export const MODES: Record<ApprovalMode, Choice> = {
     ask: {
         label: 'Ask',
-        detail: 'You say yes before a nano runs a command, changes a file, or uses the web or a connected tool. Plain searches go ahead without asking. Once it has read something from outside, or has a connected tool you haven’t looked at, you also say yes to changes in lists, its routines and its skills, and before it deletes a memory. What it saves to memory then is only marked for you to look at. You say yes before it makes or changes another nano too.',
+        detail: 'You say yes before a nano runs a command, changes a file, or uses the web or a connected tool.',
+        more: {
+            title: 'What else asks, and what doesn’t',
+            points: [
+                'Plain searches go ahead without asking.',
+                'You say yes before it makes or changes another nano.',
+                'Once it has read something from outside, or has a connected tool you haven’t looked at, you also say yes to changes in lists, its routines and its skills, and before it deletes a memory. What it saves to memory then is only marked for you to look at.',
+            ],
+        },
     },
     auto: {
         label: 'Auto',
@@ -31,7 +41,16 @@ export const MODES: Record<ApprovalMode, Choice> = {
     },
     never: {
         label: 'Never ask',
-        detail: 'Nanos act without asking. The routines and skills they set up aren’t checked either, even after reading a web page, and shared ones carry it to all your nanos. Only making or changing another nano still asks then. Blocks still count. A connected tool still asks if you set it to, if it’s new or changed, or if it’s for a nano that can’t use it itself. So does a login in your keychain or a workplace of a coding agent, unless you turned that off for it.',
+        detail: 'Nanos act without asking. The routines and skills they set up aren’t checked either, even after reading a web page, and shared ones carry it to all your nanos.',
+        more: {
+            title: 'What still asks',
+            points: [
+                'Making or changing another nano.',
+                'A connected tool if you set it to, if it’s new or changed, or if it’s for a nano that can’t use it itself.',
+                'A login in your keychain or a workplace of a coding agent, unless you turned that off for it.',
+                'What you blocked stays blocked.',
+            ],
+        },
     },
 };
 
