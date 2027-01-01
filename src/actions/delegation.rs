@@ -728,12 +728,12 @@ pub async fn end(runs: Vec<Run>) -> laravel::Result<Aftermath> {
 /// End everything a nano does or asked others for, for this person or for everyone, with all that
 /// belongs to it, wherever it got to. Call it in a transaction.
 pub async fn end_all(nano: &Nano, person: Option<Person>) -> laravel::Result<Aftermath> {
-    end_everything(Some(nano), person).await
+    runs::on_heap(|| end_everything(Some(nano), person)).await
 }
 
 /// End everything any nano does or asked others for, for this person. Call it in a transaction.
 pub async fn end_all_for(person: Person) -> laravel::Result<Aftermath> {
-    end_everything(None, Some(person)).await
+    runs::on_heap(|| end_everything(None, Some(person))).await
 }
 
 async fn end_everything(nano: Option<&Nano>, person: Option<Person>) -> laravel::Result<Aftermath> {
@@ -761,7 +761,7 @@ async fn end_everything(nano: Option<&Nano>, person: Option<Person>) -> laravel:
     // From before work had chains, some don't belong to one...
     runs.retain(|run| run.chain.is_empty());
 
-    let mut aftermath = stop(chains).await?;
+    let mut aftermath = runs::on_heap(|| stop(chains)).await?;
     aftermath.add(end(runs).await?);
     aftermath.add(awaited_commands::stopped_all(nano, person).await?);
     aftermath.add(coding_sessions::stopped_all(nano, person).await?);
@@ -795,7 +795,9 @@ pub async fn leave(nano: &Nano, fate: &str) -> laravel::Result<Aftermath> {
     for exchange in asked_of {
         let reason = format!("{} was {fate} before it answered.", nano.name);
 
-        aftermath.add(close(&exchange, ExchangeStatus::Failed, &reason, &Mark::default()).await?);
+        let mark = Mark::default();
+
+        aftermath.add(runs::on_heap(|| close(&exchange, ExchangeStatus::Failed, &reason, &mark)).await?);
     }
 
     Ok(aftermath)

@@ -257,7 +257,7 @@ impl Api {
     fn kept_at(&self) -> String {
         let Keys { place, app, secret } = &self.keys;
 
-        format!("lark-token:{}", hash(&format!("{}:{app}:{secret}", place.domain())))
+        format!("lark-token:{}", hash(format!("{}:{app}:{secret}", place.domain())))
     }
 
     /// Where the line can be opened, once, and how often it wants to hear from us.

@@ -198,7 +198,7 @@ impl Api {
     fn kept_at(&self) -> String {
         let Keys { app, tenant, secret } = &self.keys;
 
-        format!("teams-token:{}", hash(&format!("{tenant}:{app}:{secret}")))
+        format!("teams-token:{}", hash(format!("{tenant}:{app}:{secret}")))
     }
 }
 
