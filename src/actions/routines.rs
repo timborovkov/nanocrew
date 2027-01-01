@@ -6,8 +6,8 @@ use laravel::time::{SignedDuration, Timestamp};
 use crate::actions::devices::Login;
 use crate::actions::{backup_schedules, github_deliveries, routine_runs, skipped_events, webhooks};
 use crate::models::{
-    BadSchedule, GithubEvent, GithubEvents, MAX_TIMERS, MIN_MINUTES, Nano, OnBehalf, Person, Routine, Schedule, Timer,
-    Timers, User, Whens, Words,
+    BadSchedule, GithubEvent, GithubEvents, Kind, MAX_TIMERS, MIN_MINUTES, Nano, OnBehalf, Person, Routine, Schedule,
+    Timer, Timers, User, When, Whens, Words,
 };
 use crate::services::feed::Feed;
 
@@ -91,6 +91,10 @@ pub struct Starts {
     pub webhook: bool,
     /// What has to happen on GitHub.
     pub github: Vec<GithubEvent>,
+    /// A command that says whether there's anything to do. See `routine_checks`.
+    pub check: Option<String>,
+    /// Until when it waits for something that happens once, as its person's local time.
+    pub wait_until: Option<String>,
 }
 
 /// How something outside Nanocrew gets to start a routine.
@@ -122,6 +126,10 @@ pub struct Change {
     pub webhook: Option<bool>,
     /// Everything on GitHub that starts it. Nothing turns that off.
     pub github: Option<Vec<GithubEvent>>,
+    /// An empty one takes it away.
+    pub check: Option<String>,
+    /// An empty one makes it go on for good.
+    pub wait_until: Option<String>,
     pub active: Option<bool>,
     pub to_telegram: Option<bool>,
 }
@@ -137,6 +145,8 @@ impl Change {
                 only_when: None,
                 webhook: None,
                 github: None,
+                check: None,
+                wait_until: None,
                 active: Some(false),
                 to_telegram: None,
             }
@@ -213,6 +223,16 @@ pub async fn add(
             Ok(words) => words,
             Err(message) => return Ok(Saved::Refused(Refused::field("only_when", message))),
         };
+        let wait_until = match read_wait(starts.wait_until.as_deref().unwrap_or_default(), &zone, now, &by) {
+            Ok(until) => until,
+            Err(refused) => return Ok(Saved::Refused(refused)),
+        };
+
+        if wait_until.is_some() && timers.iter().next().is_none() && !starts.webhook && starts.github.is_empty() {
+            return Ok(Saved::Refused(never_looks()));
+        }
+
+        let check = command(starts.check.as_deref().unwrap_or_default());
         let archived = Nano::find_or_fail(nano.id).await?.archived_at.is_some();
         let active = by != Author::Import;
 
@@ -238,6 +258,9 @@ pub async fn add(
             github_id: (!starts.github.is_empty()).then(webhooks::address),
             github_events: GithubEvents::from(&*starts.github),
             events_after_outside: by.is_marked() && !starts.github.is_empty(),
+            check_after_outside: by.is_marked() && check.is_some(),
+            check_command: check,
+            wait_until: wait_until,
             next_run_at: timers.first().filter(|_| active && !archived),
             planned_by_run: by.in_routine(),
             on_behalf: by.keeps(None, true),
@@ -305,15 +328,52 @@ async fn apply(routine_id: u64, person: Person, change: &Change, by: Author) -> 
         );
         let github_id = address(!github_events.0.is_empty(), &routine.github_id);
         let takes_events = webhook_id.is_some() || github_id.is_some();
+        let wait_until = match change.wait_until.as_deref() {
+            // A form sends what was there before along with the rest...
+            Some(text) if text.trim() != written_wait(&routine, &zone).unwrap_or_default() => {
+                match read_wait(text, &zone, now, &by) {
+                    Ok(until) => until,
+                    Err(refused) => return Ok(Saved::Refused(refused)),
+                }
+            }
+            _ => routine.wait_until,
+        };
+        let waits_anew = wait_until.is_some() && wait_until != routine.wait_until;
+        let stopped_waiting = wait_until.is_none() && routine.wait_until.is_some();
+        let check = match &change.check {
+            Some(check) => command(check),
+            None => routine.check_command.clone(),
+        };
+        let rechecked = check != routine.check_command;
 
         // A new time is all it takes to set a reminder again, or something else that can start it. One
         // that was paused stays that way...
         let is_over = routine.timers.are_over(now);
-        let again = is_over && (rescheduled || takes_events && !routine.takes_events());
+        let again =
+            is_over && (rescheduled || takes_events && !routine.takes_events()) || routine.wait_over && waits_anew;
         let active = change.active.unwrap_or(routine.active || again);
         let resumed = active && !routine.active;
         let paused = !active && routine.active;
-        let planned = active && (resumed || rescheduled);
+        // One that waits stops looking once it has failed too often...
+        let looks_again = (waits_anew || rechecked) && routine.next_run_at.is_none();
+        let planned = active && (resumed || rescheduled || looks_again);
+        let wait_over = routine.wait_over && !waits_anew && !stopped_waiting && !resumed;
+        let waits = wait_until.is_some() && !wait_over;
+        let stays_on = takes_events || waits;
+
+        if resumed && waits && wait_until.is_some_and(|until| until <= now) {
+            return Ok(Saved::Refused(Refused::field(
+                "wait_until",
+                "That time has passed. Choose a new one.",
+            )));
+        }
+
+        let has_way = |takes_events: bool, timers: &Timers| takes_events || timers.iter().next().is_some();
+
+        if waits && !has_way(takes_events, &timers) && (waits_anew || has_way(routine.takes_events(), &routine.timers))
+        {
+            return Ok(Saved::Refused(never_looks()));
+        }
 
         if resumed && !takes_events && timers.are_over(now) {
             let passed = BadSchedule {
@@ -343,7 +403,7 @@ async fn apply(routine_id: u64, person: Person, change: &Change, by: Author) -> 
             routine.next_run_at
         };
         // Without events, nothing can start a reminder whose time has passed. One that's due still runs...
-        let is_done = routine.takes_events() && !takes_events && next.is_none() && timers.are_over(now);
+        let is_done = routine.stays_on() && !stays_on && next.is_none() && timers.are_over(now);
         let name = change.name.as_deref().unwrap_or(&routine.name).trim().to_owned();
         let instruction = change
             .instruction
@@ -379,6 +439,11 @@ async fn apply(routine_id: u64, person: Person, change: &Change, by: Author) -> 
         } else {
             by.marks(routine.events_after_outside)
         };
+        let check_after_outside = if rechecked {
+            check.is_some() && by.marks(routine.check_after_outside)
+        } else {
+            routine.check_after_outside
+        };
         let by_run = if planned {
             by.in_routine()
         } else {
@@ -387,7 +452,11 @@ async fn apply(routine_id: u64, person: Person, change: &Change, by: Author) -> 
         let on_behalf = by
             .clone()
             .keeps(routine.on_behalf.clone(), instruction != routine.instruction);
-        let failures = if resumed { 0 } else { routine.failures };
+        let failures = if resumed || rechecked || waits_anew {
+            0
+        } else {
+            routine.failures
+        };
         let to_telegram = change.to_telegram.unwrap_or(routine.to_telegram);
         // Its key goes with the address...
         let webhook_key = routine.encrypted_webhook_key.clone().filter(|_| webhook_id.is_some());
@@ -413,6 +482,10 @@ async fn apply(routine_id: u64, person: Person, change: &Change, by: Author) -> 
             github_id: github_id,
             github_events: github_events,
             events_after_outside: events_after_outside,
+            check_command: check,
+            check_after_outside: check_after_outside,
+            wait_until: wait_until,
+            wait_over: wait_over,
             on_behalf: on_behalf,
             failures: failures,
             to_telegram: to_telegram,
@@ -428,6 +501,10 @@ async fn apply(routine_id: u64, person: Person, change: &Change, by: Author) -> 
 
             if let Some(due) = moved {
                 routine_runs::forget_due(routine.id, due).await?;
+            }
+
+            if waits_anew || stopped_waiting {
+                routine_runs::forget_late(routine.id).await?;
             }
 
             routine_runs::revise(&routine).await?;
@@ -490,7 +567,7 @@ async fn hand_over(routine: &mut Routine, person: Person, now: Timestamp) -> lar
         }
         None => None,
     };
-    let active = routine.active && (next.is_some() || !timers.are_over(now));
+    let active = routine.active && (next.is_some() || routine.waits() || !timers.are_over(now));
 
     update!(routine {
         user_id: person.id(),
@@ -506,6 +583,7 @@ async fn hand_over(routine: &mut Routine, person: Person, now: Timestamp) -> lar
         github_version: routine.github_version + 1,
         github_events: GithubEvents::default(),
         events_after_outside: false,
+        check_after_outside: routine.check_command.is_some(),
         timers: timers,
         next_run_at: next,
         active: active,
@@ -524,6 +602,7 @@ pub async fn vouch(
     instruction: &str,
     only_when: &[String],
     github_events: &[GithubEvent],
+    check: Option<&str>,
 ) -> laravel::Result<bool> {
     let vouched = db::transaction(async |_tx| {
         let mut routine = Routine::find_or_fail(routine.id).await?;
@@ -533,9 +612,10 @@ pub async fn vouch(
             routine.instruction.as_str(),
             &*routine.only_when.0,
             &*routine.github_events.0,
+            routine.check_command.as_deref(),
         );
 
-        if says != (name, instruction, only_when, github_events) {
+        if says != (name, instruction, only_when, github_events, check) {
             return Ok(false);
         }
 
@@ -544,6 +624,7 @@ pub async fn vouch(
             named_after_outside: false,
             words_after_outside: false,
             events_after_outside: false,
+            check_after_outside: false,
             on_behalf: None::<Json<OnBehalf>>,
         })
         .await?;
@@ -556,6 +637,53 @@ pub async fn vouch(
     announce(routine.nano_id).await?;
 
     Ok(vouched)
+}
+
+fn command(text: &str) -> Option<String> {
+    Some(text.trim()).filter(|text| !text.is_empty()).map(str::to_owned)
+}
+
+/// Until when a routine waits, as its person's local time.
+pub fn written_wait(routine: &Routine, zone: &TimeZone) -> Option<String> {
+    Schedule::Once {
+        at: routine.wait_until?,
+    }
+    .written(zone)
+    .at
+}
+
+/// Nothing if it's empty, and otherwise a time that hasn't passed.
+fn read_wait(text: &str, zone: &TimeZone, now: Timestamp, by: &Author) -> Result<Option<Timestamp>, Refused> {
+    if text.trim().is_empty() {
+        return Ok(None);
+    }
+
+    let when = When {
+        kind: Kind::Once,
+        at: Some(text.to_owned()),
+        ..When::default()
+    };
+    let at = match when.read(zone, now) {
+        Ok(Schedule::Once { at }) => at,
+        Ok(_) => return Ok(None),
+        Err(bad) => return Err(Refused::field("wait_until", bad.message)),
+    };
+
+    if by.in_routine() && at < now + GAP {
+        return Err(Refused::field(
+            "wait_until",
+            "While a routine runs, choose a time at least 5 minutes from now.",
+        ));
+    }
+
+    Ok(Some(at))
+}
+
+fn never_looks() -> Refused {
+    Refused::field(
+        "wait_until",
+        "Add a schedule or an event too, or nothing looks whether it has happened.",
+    )
 }
 
 /// The schedules as they're written down. One that was there before stays as it is, so a change to
@@ -696,7 +824,7 @@ pub async fn make_key(
                     ..Change::default()
                 },
                 Door::Github if !has_github => Change {
-                    github: Some(GithubEvent::ALL.to_vec()),
+                    github: Some(GithubEvent::USUAL.to_vec()),
                     ..Change::default()
                 },
                 Door::Github => Change::default(),
@@ -817,7 +945,7 @@ async fn plan(mut routine: Routine, zone: &TimeZone, now: Timestamp) -> laravel:
 
     let mut timers = routine.timers.clone();
     let next = timers.plan(zone, now);
-    let active = routine.takes_events() || !timers.are_over(now);
+    let active = routine.stays_on() || !timers.are_over(now);
 
     update!(routine {
         timers: timers,

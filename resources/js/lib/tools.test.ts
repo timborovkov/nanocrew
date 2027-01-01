@@ -549,6 +549,23 @@ describe('describeTool', () => {
                 use('change_routine', { current_name: 'Call', webhook: false, github: [] }),
             ).title,
         ).toContain('Remove its webhook, so its address and key stop working\nRemove GitHub');
+        expect(
+            describeTool(
+                use('change_routine', {
+                    current_name: 'Call',
+                    check: 'ls\u202E',
+                    wait_until: '2030-01-31T09:00',
+                }),
+            ).title,
+        ).toBe(
+            'Change the routine “Call”\nWait for it until 2030-01-31 09:00\nEach time, this command looks first whether there’s anything to do: ls⟨U+202E⟩',
+        );
+        expect(
+            describeTool(use('change_routine', { current_name: 'Call', check: '', wait_until: '' }))
+                .title,
+        ).toBe(
+            'Change the routine “Call”\nGo on for good, instead of waiting for one thing\nTake its check away',
+        );
         expect(describeTool(use('delete_routine', { id: 4, name: 'Call' })).title).toBe(
             'Delete the routine “Call”',
         );

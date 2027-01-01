@@ -1047,6 +1047,11 @@ impl Sandbox {
         self.with_fake(|fake| fake.answer_once(part, printed));
     }
 
+    /// Have the next command of the fake with this in it fail.
+    pub fn fail_once(&self, part: &str, printed: &str, exit_code: i32) {
+        self.with_fake(|fake| fake.fail_once(part, printed, exit_code));
+    }
+
     /// Have Codex make this picture on the fake whenever it's asked for one.
     pub fn paint(&self, picture: &[u8]) {
         self.with_fake(|fake| fake.paint(picture));

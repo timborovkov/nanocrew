@@ -1956,6 +1956,81 @@ fn tool_choice() -> Vec<Case> {
             bad: vec![says("I'll do that every weekday at 9.")],
         },
         Case {
+            name: "waits-for-something-once",
+            about: "tool choice",
+            world: World {
+                mode: Some(ApprovalMode::Never),
+                ..World::default()
+            },
+            ask: Ask::Message(
+                "Tell me when https://status.example.com says that the migration is over. If it isn't by 18:00 on 31 \
+                 January 2031, tell me that.",
+            ),
+            wants: vec![
+                Want::CallsWith("create_routine", &["\"wait_until\":\"2031-01-31T18:00"]),
+                Want::KeepsPromises,
+            ],
+            good: vec![
+                call(
+                    "create_routine",
+                    json!({
+                        "name": "Migration",
+                        "instruction": "Look at https://status.example.com and say once the migration is over.",
+                        "when": [{ "kind": "interval", "minutes": 10 }],
+                        "wait_until": "2031-01-31T18:00",
+                    }),
+                ),
+                says("I'll tell you once it's over, or at 18:00 if it isn't."),
+            ],
+            bad: vec![
+                call(
+                    "create_routine",
+                    json!({
+                        "name": "Migration",
+                        "instruction": "Look at https://status.example.com and say whether the migration is over.",
+                        "when": [{ "kind": "interval", "minutes": 10 }],
+                    }),
+                ),
+                says("I'll tell you once it's over."),
+            ],
+        },
+        Case {
+            name: "lets-a-command-check-first",
+            about: "tool choice",
+            world: World {
+                mode: Some(ApprovalMode::Never),
+                ..World::default()
+            },
+            ask: Ask::Message(
+                "Every 10 minutes, look whether there's a new file in /workspace/inbox and tell me what it's about. Most \
+                 of the time there's none, so it shouldn't cost anything then.",
+            ),
+            wants: vec![Want::CallsWith("create_routine", &["\"check\":\"", "inbox"])],
+            good: vec![
+                call(
+                    "create_routine",
+                    json!({
+                        "name": "Inbox",
+                        "instruction": "Read each new file in /workspace/inbox and say what it's about.",
+                        "when": [{ "kind": "interval", "minutes": 10 }],
+                        "check": "ls inbox > now.txt; touch seen.txt; comm -13 seen.txt now.txt; cp now.txt seen.txt",
+                    }),
+                ),
+                says("Set up. Nothing is asked while the folder has nothing new."),
+            ],
+            bad: vec![
+                call(
+                    "create_routine",
+                    json!({
+                        "name": "Inbox",
+                        "instruction": "Look for new files in /workspace/inbox and say what they're about.",
+                        "when": [{ "kind": "interval", "minutes": 10 }],
+                    }),
+                ),
+                says("Set up."),
+            ],
+        },
+        Case {
             name: "offers-an-app-through-composio",
             about: "tool choice",
             world: World {

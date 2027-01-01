@@ -38,7 +38,7 @@ pub struct Fake {
     /// What every command prints.
     printed: Mutex<Option<String>>,
     /// What the next commands with this in them print, whatever the others do.
-    printed_for: Mutex<Vec<(String, String)>>,
+    printed_for: Mutex<Vec<(String, String, i32)>>,
     /// What Codex makes when it's asked for a picture.
     painted: Mutex<Option<Vec<u8>>>,
     pub browser: bool,
@@ -110,9 +110,9 @@ impl Fake {
         lock(&self.commands).push(command.to_owned());
         lock(&self.github_tokens).push(github.map(str::to_owned));
 
-        if let Some(output) = self.take_answer(command) {
+        if let Some((output, exit_code)) = self.take_answer(command) {
             return Ok(CommandOutput {
-                exit_code: Some(0),
+                exit_code: Some(exit_code),
                 output,
                 truncated: false,
                 running: None,
@@ -155,15 +155,20 @@ impl Fake {
         })
     }
 
-    fn take_answer(&self, command: &str) -> Option<String> {
+    fn take_answer(&self, command: &str) -> Option<(String, i32)> {
         let mut answers = lock(&self.printed_for);
-        let index = answers.iter().position(|(part, _)| command.contains(part.as_str()))?;
+        let index = answers.iter().position(|(part, ..)| command.contains(part.as_str()))?;
+        let (_, printed, exit_code) = answers.remove(index);
 
-        Some(answers.remove(index).1)
+        Some((printed, exit_code))
     }
 
     pub fn answer_once(&self, part: &str, printed: &str) {
-        lock(&self.printed_for).push((part.to_owned(), printed.to_owned()));
+        self.fail_once(part, printed, 0);
+    }
+
+    pub fn fail_once(&self, part: &str, printed: &str, exit_code: i32) {
+        lock(&self.printed_for).push((part.to_owned(), printed.to_owned(), exit_code));
     }
 
     /// Have commands go on in the background from now on, or be over.

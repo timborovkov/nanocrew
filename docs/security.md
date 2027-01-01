@@ -21,6 +21,8 @@ New accounts start on Auto. You choose the mode in Settings, under Approvals, or
 
 What's read once can come back later. So once a nano has read something from outside, such as a web page or a file, the routines and skills it writes are checked first, and so is anything it deletes from its memory.
 
+A routine can have a [command that checks first](routines.md#check-first). It runs each time without asking, so you're asked when a nano sets it up, as you'd be for running that command now.
+
 What it saves to memory isn't, in any mode, so a page could plant something there, and shared memory reaches all your nanos. Such memories are marked on the Memory page until you keep, edit or delete them. Every chat that sees a marked one counts as having read something from outside, so nanos ask more often there. To be asked before each save, add a rule for **Save to memory** and **Correct its memory** in Settings, under Approvals.
 
 If you have memory [tidied at night](using.md#memory-and-skills), nothing asks before that, whatever your rules say. Marked memories are tidied apart from the others and stay marked. What a memory said before is kept for seven days so it can come back, also if you delete the new one meanwhile.

@@ -55,7 +55,7 @@ struct Group {
 const GROUPS: [Group; 8] = [
     Group {
         name: "routines",
-        about: "do something later, again and again, or when something happens",
+        about: "do something later, again and again, or when something happens, or wait for something once",
         tools: &["create_routine", "list_routines", "change_routine", "delete_routine"],
     },
     Group {

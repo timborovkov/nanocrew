@@ -15,14 +15,14 @@ interface Props {
 
 /** What may be a stranger's idea, someone else's or another nano's, for its owner to read and vouch for. */
 export default function UncheckedRoutine({ routine, mode }: Props) {
-    const { id, name, instruction, only_when, github_events: github } = routine;
+    const { id, name, instruction, only_when, github_events: github, check } = routine;
     const { transform, post, processing, errors, setError } = useForm({ instruction: '' });
 
     function vouch(event: MouseEvent<HTMLButtonElement>) {
         const editor = event.currentTarget.closest<HTMLElement>('[data-routine-editor]');
 
         // The saved words shown here, and not what's being typed below...
-        transform(() => ({ name, instruction, only_when, github }));
+        transform(() => ({ name, instruction, only_when, github, check }));
         post(`/routines/${id}/vouch`, {
             ...inBackground,
             ...ifOffline((reason) => setError('instruction', reason)),
@@ -49,6 +49,12 @@ export default function UncheckedRoutine({ routine, mode }: Props) {
             <div className="space-y-1 wrap-anywhere">
                 <p className="font-medium">{reveal(name)}</p>
                 <p className="whitespace-pre-wrap">{reveal(instruction)}</p>
+                {check && (
+                    <p className="whitespace-pre-wrap">
+                        This command looks first whether there’s anything to do:{' '}
+                        <code className="font-mono">{reveal(check)}</code>
+                    </p>
+                )}
                 {github.length > 0 && <p>On GitHub, these start it: {listEvents(github)}</p>}
                 {only_when.length > 0 && (
                     <p className="whitespace-pre-wrap">

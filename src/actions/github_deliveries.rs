@@ -52,6 +52,8 @@ pub enum Answer {
     Unreadable,
     Paused,
     Skipped(Reason),
+    /// It's about something that no routine starts for, such as a workflow that only begins.
+    Passed,
 }
 
 /// One that waits.
@@ -113,6 +115,12 @@ pub async fn receive(github_id: &str, delivery: Delivery<'_>) -> laravel::Result
     let Some(said) = read(&delivery) else {
         return Ok(Answer::Unreadable);
     };
+
+    // Each workflow would be listed as skipped twice before it's done, and that says nothing about the routine...
+    if event.only().is_some_and(|only| said["action"] != only) {
+        return Ok(Answer::Passed);
+    }
+
     let text = github_payload::shorten(said).to_string();
 
     if !routine.only_when.fit(text.as_bytes()) {

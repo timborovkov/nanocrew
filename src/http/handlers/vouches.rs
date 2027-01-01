@@ -18,12 +18,21 @@ pub struct Vouch {
     pub only_when: Vec<String>,
     #[serde(default)]
     pub github: Vec<GithubEvent>,
+    pub check: Option<String>,
 }
 
 pub async fn store(routine: Routine, session: Session, Valid(seen): Valid<Vouch>) -> laravel::Result<Redirect> {
     let vouched = Login::of(&session)
         .transaction(async || {
-            routines::vouch(&routine, &seen.name, &seen.instruction, &seen.only_when, &seen.github).await
+            routines::vouch(
+                &routine,
+                &seen.name,
+                &seen.instruction,
+                &seen.only_when,
+                &seen.github,
+                seen.check.as_deref(),
+            )
+            .await
         })
         .await?;
 

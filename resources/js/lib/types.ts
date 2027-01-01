@@ -1203,6 +1203,10 @@ export interface RoutineRun {
     reached_limit: boolean;
     /** It had nothing to report. */
     quiet: boolean;
+    /** Its check found nothing, so no model was asked. */
+    skipped: boolean;
+    /** What its check said, if that didn't work. */
+    check_said: string | null;
     started_at: string;
     webhook: boolean;
     /** What happened on GitHub, if that started it. */
@@ -1210,7 +1214,14 @@ export interface RoutineRun {
 }
 
 /** What can happen on GitHub to start a routine. */
-export type GithubEvent = 'push' | 'issues' | 'pull_request';
+export type GithubEvent =
+    | 'push'
+    | 'issues'
+    | 'pull_request'
+    | 'pull_request_review'
+    | 'pull_request_review_comment'
+    | 'issue_comment'
+    | 'workflow_run';
 
 /** An event that came in and didn't start a routine. */
 export interface SkippedEvent {
@@ -1245,13 +1256,17 @@ export interface Routine {
     when: When[];
     /** What an event has to hold one of to start it. */
     only_when: string[];
+    /** A command that looks first whether there's anything to do. */
+    check: string | null;
+    /** Until when it waits for something that happens once, in the time of whoever it's for. */
+    wait_until: string | null;
     active: boolean;
     /** Whether what it comes to also goes to Telegram. */
     to_telegram: boolean;
     next_run_at: string | null;
-    /** It was paused because it kept failing. */
+    /** It was paused because it kept failing. One that waits only stopped looking. */
     gave_up: boolean;
-    /** Its only time has passed. */
+    /** Its only time has passed, or it has nothing to wait for any more. */
     over: boolean;
     has_webhook: boolean;
     has_github: boolean;

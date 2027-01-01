@@ -4,7 +4,7 @@ use std::net::{Ipv4Addr, Ipv6Addr};
 use laravel::ai::{ToolOutput, ToolResult};
 use laravel::http::client::reqwest::Url;
 use serde::Serialize;
-use serde_json::Value;
+use serde_json::{Value, json};
 
 use crate::actions::keychain::read_site;
 use crate::actions::page_links;
@@ -687,12 +687,43 @@ pub enum Verdict {
     Refuse(String),
 }
 
+impl Verdict {
+    fn stricter(self, other: Self) -> Self {
+        let rank = |verdict: &Self| match verdict {
+            Self::Allow => 0,
+            Self::Review => 1,
+            Self::Ask => 2,
+            Self::Refuse(_) => 3,
+        };
+
+        if rank(&other) > rank(&self) { other } else { self }
+    }
+}
+
+/// Whether a call gives a routine a command that runs before it. An empty one takes that away.
+pub fn sets_check(tool: &str, arguments: &Value) -> bool {
+    matches!(tool, "create_routine" | "change_routine")
+        && arguments["check"]
+            .as_str()
+            .is_some_and(|check| !check.trim().is_empty())
+}
+
 impl Standing {
     /// The one place that says whether a nano may do something. A block goes first, in every mode.
     pub fn decide(&self, tool: &str, arguments: &Value) -> Verdict {
         match self.by_the_rules(tool, arguments) {
             // The site may have kept the card, and then one more click can buy something...
             Verdict::Allow | Verdict::Review if self.may_buy(tool, arguments) => Verdict::Ask,
+            verdict if sets_check(tool, arguments) => verdict.stricter(self.decide_check(arguments)),
+            verdict => verdict,
+        }
+    }
+
+    /// A routine's check is a command that runs later without asking, so it's held to what a command is now.
+    fn decide_check(&self, arguments: &Value) -> Verdict {
+        match self.by_the_rules("run_command", &json!({})) {
+            // That nano may have to ask about its commands where this one doesn't...
+            Verdict::Allow | Verdict::Review if !arguments["for_nano"].is_null() => Verdict::Ask,
             verdict => verdict,
         }
     }
@@ -1020,6 +1051,9 @@ fn lasting(outside: bool, mode: ApprovalMode) -> Verdict {
     }
 }
 
+/// Why its owner is asked about a routine with a check, if nothing else says why.
+pub const CHECKS_ALONE: &str = "Its check is a command that runs each time without asking you again.";
+
 /// The chat's `whyNotRun` in `resources/js/lib/tools.ts` goes by how these start.
 pub const GONE: &str = "You may not use this tool any more.";
 pub const CHANGED: &str = "This tool works differently now, so it wasn't used. Tell your owner. You get its new description \
@@ -1052,7 +1086,6 @@ fn blocked(site: &Site) -> String {
 
 #[cfg(test)]
 mod tests {
-    use serde_json::json;
 
     use super::*;
 
@@ -1109,6 +1142,25 @@ mod tests {
         };
 
         standing.decide(SEARCH, &json!({}))
+    }
+
+    #[test]
+    fn a_check_is_held_to_what_a_command_is() {
+        use ApprovalMode::{Ask, Auto, Never};
+
+        let decide = |mode, rules, arguments| standing(mode, false, rules).decide("create_routine", &arguments);
+        let ours = || json!({ "check": "ls" });
+        let rule = |effect| vec![rule(RuleKind::Tool, "run_command", effect)];
+
+        assert_eq!(decide(Ask, Vec::new(), json!({ "check": " " })), Verdict::Allow);
+        assert_eq!(decide(Ask, Vec::new(), ours()), Verdict::Ask);
+        assert_eq!(decide(Auto, Vec::new(), ours()), Verdict::Review);
+        assert_eq!(decide(Never, Vec::new(), ours()), Verdict::Allow);
+        assert_eq!(decide(Ask, rule(Effect::Allow), ours()), Verdict::Allow);
+        assert!(matches!(decide(Never, rule(Effect::Block), ours()), Verdict::Refuse(_)));
+        // The other nano may have to ask...
+        let others = json!({ "check": "ls", "for_nano": { "id": 7, "name": "Otto" } });
+        assert_eq!(decide(Never, Vec::new(), others), Verdict::Ask);
     }
 
     #[test]

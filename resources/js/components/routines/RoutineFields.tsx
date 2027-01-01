@@ -99,6 +99,40 @@ export default function RoutineFields({ nano, routine, draft, canSave, onSaved }
                     )}
                 </Field>
             )}
+            {(routine?.wait_until || form.wait_until) && (
+                <Field
+                    label="Wait until"
+                    hint={`${nano.name} tells you if it hasn’t happened by then. Empty this to let the routine go on for good.`}
+                    error={errors.wait_until}
+                >
+                    {(control) => (
+                        <Input
+                            {...control}
+                            type="datetime-local"
+                            value={form.wait_until}
+                            onChange={({ target }) => update({ wait_until: target.value })}
+                        />
+                    )}
+                </Field>
+            )}
+            <Field
+                label="Check first"
+                hint={`Optional. A command on ${nano.name}’s computer that prints what’s new. If it prints nothing, the run is skipped and costs nothing.`}
+                error={errors.check}
+            >
+                {(control) => (
+                    <Textarea
+                        {...control}
+                        rows={2}
+                        maxLength={10_000}
+                        spellCheck={false}
+                        autoCapitalize="off"
+                        className="font-mono"
+                        value={form.check}
+                        onChange={({ target }) => update({ check: target.value })}
+                    />
+                )}
+            </Field>
             <SwitchField
                 label="Send what it says to Telegram"
                 hint="All of it, to the account you linked in Settings, under Messaging."

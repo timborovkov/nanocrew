@@ -26,13 +26,13 @@ use crate::ai::memory::Shown;
 use crate::ai::reviewer::{self, Action, Checked, OwnerWords};
 use crate::ai::{ChosenModel, Remedy, RunFailure};
 use crate::models::{
-    ApprovalMode, ApprovalRule, AskedComputer, AskedWorkplace, ChatId, Effect, Entry, Finding, ListChange, McpTool,
-    Memory, Nano, NanoChange, Person, Review, Reviewed, RuleKind, Run, SavedLogin, SkillBefore, ToolRule, Trigger,
-    User, YesToList,
+    ApprovalMode, ApprovalRule, AskedComputer, AskedWorkplace, ChatId, CheckResult, Effect, Entry, Finding, ListChange,
+    McpTool, Memory, Nano, NanoChange, Person, Review, Reviewed, RuleKind, Run, SavedLogin, SkillBefore, ToolRule,
+    Trigger, User, YesToList,
 };
 use crate::services::approvals::{
-    Connected, Declared, Lasting, Reach, Rule, Site, Standing, UNDER, UsableLogin, Verdict, Versions, is_connected,
-    records_changed,
+    CHECKS_ALONE, Connected, Declared, Lasting, Reach, Rule, Site, Standing, UNDER, UsableLogin, Verdict, Versions,
+    is_connected, records_changed, sets_check,
 };
 use crate::services::mcp::forms::{Form, Inquiry, Reply};
 use crate::services::own_sites;
@@ -1062,6 +1062,11 @@ fn why_now(standing: &Standing, call: &PendingApproval) -> Option<String> {
         return Some(payments::PAID_HERE.to_owned());
     }
 
+    // With content from outside in sight, the card says that, which matters more...
+    if sets_check(&call.tool, &call.arguments) && !standing.outside {
+        return Some(CHECKS_ALONE.to_owned());
+    }
+
     let is_many = standing.changes_many(&call.tool, &call.arguments);
 
     (is_many && !standing.outside).then(|| match standing.changed {
@@ -1213,6 +1218,10 @@ async fn owner_words(run: &Run) -> laravel::Result<OwnerWords> {
             .filter(is_vouched_for)
             .map(|run| run.prompt.clone()),
         webhook: sources.iter().find_map(|run| run.webhook_body.clone()),
+        check: sources
+            .iter()
+            .filter(|run| run.checked == Some(CheckResult::Found))
+            .find_map(|run| run.check_said.clone()),
         requested: delegation::vouched_request(run).await?,
         ..OwnerWords::default()
     };

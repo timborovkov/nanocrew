@@ -9,6 +9,8 @@ const before = {
     instruction: 'Read it.',
     when: [NEW_WHEN],
     only_when: [],
+    check: '',
+    wait_until: '',
     to_telegram: false,
 };
 const draft = { open: 7, before, form: { ...before, name: 'Morning news' } };

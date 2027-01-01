@@ -466,6 +466,37 @@ async fn what_others_wrote_and_what_nobody_checked_stays_here(app: Application) 
 }
 
 #[laravel::test]
+async fn a_command_that_checks_first_stays_here(app: Application) -> laravel::Result<()> {
+    let ann = User::factory().create().await?;
+    let nano = nano_of(&ann).await?;
+    let hourly = || serde_json::from_value(json!([{ "kind": "hourly", "minute": 0 }])).expect("a schedule");
+
+    for (name, check, wait_until) in [
+        ("Checks", Some("cat /workspace/private-notes"), None),
+        ("Waits", None, Some("2035-01-31T09:00")),
+    ] {
+        let starts = routines::Starts {
+            when: hourly(),
+            check: check.map(str::to_owned),
+            wait_until: wait_until.map(str::to_owned),
+            ..routines::Starts::default()
+        };
+        routine_of(&nano, &ann, name, starts).await?;
+    }
+
+    let draft = draft(&app, &ann, &nano).await;
+    assert_eq!(parts(&draft), ["r0"]);
+    assert!(!draft.to_string().contains("private-notes"));
+    let stays = draft["left_out"].to_string();
+    assert!(
+        stays.contains("1 command that checked first") && stays.contains("1 routine that had something to wait for"),
+        "{stays}"
+    );
+
+    Ok(())
+}
+
+#[laravel::test]
 async fn only_its_maker_and_the_owners_may_give_it_away(app: Application) -> laravel::Result<()> {
     let (ann, ben, eve) = (
         User::factory().create().await?,

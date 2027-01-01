@@ -25,6 +25,8 @@ const run = (status: RoutineRun['status']): RoutineRun => ({
     expired: false,
     reached_limit: false,
     quiet: false,
+    skipped: false,
+    check_said: null,
     started_at: '2027-01-08T08:00:00Z',
     webhook: false,
     github_event: null,
@@ -40,6 +42,8 @@ const routine: Routine = {
     on_behalf: null,
     when: [],
     only_when: [],
+    check: null,
+    wait_until: null,
     active: true,
     to_telegram: false,
     next_run_at: null,
@@ -85,7 +89,18 @@ test('the summary says what starts it', () => {
             when: [switchTo('hourly', NEW_WHEN), switchTo('interval', NEW_WHEN)],
         }),
     ).toBe('Every hour; Every hour');
-    expect(summarise({ ...routine, gave_up: true })).toStartWith('Paused');
+    expect(summarise({ ...routine, gave_up: true, active: false })).toStartWith('Paused');
+});
+
+test('the summary of one that waits says until when', () => {
+    const waits = { ...routine, wait_until: '2030-01-31T09:00' };
+
+    expect(summarise({ ...waits, has_github: true })).toMatch(
+        /^Waits until .*2030.*\. Started by GitHub$/,
+    );
+    expect(summarise({ ...waits, over: true })).toBe('Only when you start it');
+    // Its time still comes, so it isn't paused.
+    expect(summarise({ ...waits, gave_up: true })).toStartWith('Stopped looking');
 });
 
 test('what comes next is the run it is on, before anything else', () => {
@@ -116,7 +131,9 @@ test('what happened on GitHub is said in words', () => {
     expect(onGithub('pull_request')).toBe('GitHub pull request');
     expect(onGithub('issues')).toBe('GitHub issue');
     expect(onGithub('push')).toBe('GitHub push');
+    expect(onGithub('workflow_run')).toBe('GitHub workflow run');
     expect(listEvents(['pull_request', 'push'])).toBe('pushes, pull requests');
+    expect(listEvents(['workflow_run', 'pull_request_review'])).toBe('reviews, finished workflows');
 });
 
 test('a webhook says when calls are refused', () => {
@@ -131,6 +148,8 @@ test('only what changed is saved', () => {
         instruction: 'Go.',
         when: [NEW_WHEN],
         only_when: [],
+        check: '',
+        wait_until: '',
         to_telegram: false,
     };
 
@@ -139,6 +158,11 @@ test('only what changed is saved', () => {
     expect(changes(before, { ...before, only_when: ['', ' '] })).toEqual({});
     expect(changes(before, { ...before, only_when: ['urgent', ''] })).toEqual({
         only_when: ['urgent'],
+    });
+    expect(changes(before, { ...before, check: '  ' })).toEqual({});
+    expect(changes(before, { ...before, check: 'ls' })).toEqual({ check: 'ls' });
+    expect(changes({ ...before, wait_until: '2030-01-31T09:00' }, before)).toEqual({
+        wait_until: '',
     });
     expect(changes(before, { ...before, to_telegram: true })).toEqual({ to_telegram: true });
     expect(changes(before, { ...before, when: [{ ...NEW_WHEN, time: '10:00' }] })).toEqual({

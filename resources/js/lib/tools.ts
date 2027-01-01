@@ -679,6 +679,7 @@ export function describeTool(
                     `Set up a routine${forNano(use.arguments, 'for')}: ${text('name')}`,
                     reveal(describeSchedules(use.arguments.when)),
                     ...eventChanges(use.arguments),
+                    ...checkChanges(use.arguments),
                 ].join('\n'),
                 input: text('instruction'),
                 output: nextRun(result) || plain,
@@ -1448,7 +1449,7 @@ function routineChanges(change: Record<string, unknown>): string[] {
         changes.push(reveal(describeSchedules(when)));
     }
 
-    changes.push(...eventChanges(change));
+    changes.push(...eventChanges(change), ...checkChanges(change));
 
     if (typeof active === 'boolean') {
         changes.push(active ? 'Start it again' : 'Pause it');
@@ -1481,6 +1482,29 @@ function eventChanges({ only_when: words, webhook, github }: Record<string, unkn
         changes.push('Every event starts it, whatever it says');
     } else if (words !== undefined && words !== null) {
         changes.push(`Events only start it with ${listed(words, ' or ')}`);
+    }
+
+    return changes;
+}
+
+/** What a nano says about looking first, and about how long a routine waits. */
+function checkChanges({ check, wait_until: until }: Record<string, unknown>): string[] {
+    const changes = [];
+
+    if (typeof until === 'string') {
+        changes.push(
+            until.trim() === ''
+                ? 'Go on for good, instead of waiting for one thing'
+                : `Wait for it until ${reveal(until.replace('T', ' '))}`,
+        );
+    }
+
+    if (typeof check === 'string') {
+        changes.push(
+            check.trim() === ''
+                ? 'Take its check away'
+                : `Each time, this command looks first whether there’s anything to do: ${reveal(check)}`,
+        );
     }
 
     return changes;

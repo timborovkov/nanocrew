@@ -1,5 +1,5 @@
 import { stricter } from '@/lib/approvals';
-import { describeSchedules } from '@/lib/schedules';
+import { describeSchedules, moment } from '@/lib/schedules';
 import { dateAndTime } from '@/lib/time';
 import type {
     ApprovalMode,
@@ -17,6 +17,8 @@ export interface RoutineForm {
     when: When[];
     /** One per line, as they're typed. */
     only_when: string[];
+    check: string;
+    wait_until: string;
     to_telegram: boolean;
 }
 
@@ -33,9 +35,19 @@ export function takesEvents(routine?: Routine): boolean {
 /** The line under a routine's name. */
 export function summarise(routine: Routine): string {
     if (routine.gave_up) {
-        return 'Paused after 5 failed runs in a row';
+        return routine.active
+            ? 'Stopped looking after 5 failed runs in a row'
+            : 'Paused after 5 failed runs in a row';
     }
 
+    const starts = whatStarts(routine);
+
+    return routine.wait_until && !routine.over
+        ? `Waits until ${moment(routine.wait_until)}. ${starts}`
+        : starts;
+}
+
+function whatStarts(routine: Routine): string {
     const doors = [routine.has_webhook && 'webhook', routine.has_github && 'GitHub']
         .filter(Boolean)
         .join(' or ');
@@ -155,6 +167,14 @@ export function changes(before: RoutineForm, after: RoutineForm): Partial<Routin
         changed.only_when = words;
     }
 
+    if (after.check.trim() !== before.check) {
+        changed.check = after.check;
+    }
+
+    if (after.wait_until !== before.wait_until) {
+        changed.wait_until = after.wait_until;
+    }
+
     if (after.to_telegram !== before.to_telegram) {
         changed.to_telegram = after.to_telegram;
     }
@@ -176,9 +196,14 @@ export function howItWent({
     status,
     reached_limit: atLimit,
     quiet,
-}: Pick<RoutineRun, 'status' | 'reached_limit' | 'quiet'>): string {
+    skipped,
+}: Pick<RoutineRun, 'status' | 'reached_limit' | 'quiet' | 'skipped'>): string {
     if (atLimit && status === 'completed') {
         return 'Got stuck';
+    }
+
+    if (skipped && status === 'completed') {
+        return 'Skipped, its check found nothing';
     }
 
     return quiet ? 'Nothing to report' : RUN_STATES[status];
@@ -196,6 +221,10 @@ export const GITHUB_EVENTS: { event: GithubEvent; label: string }[] = [
     { event: 'push', label: 'Pushes' },
     { event: 'issues', label: 'Issues' },
     { event: 'pull_request', label: 'Pull requests' },
+    { event: 'pull_request_review', label: 'Reviews' },
+    { event: 'pull_request_review_comment', label: 'Comments on code' },
+    { event: 'issue_comment', label: 'Comments on issues and pull requests' },
+    { event: 'workflow_run', label: 'Finished workflows' },
 ];
 
 /** GitHub's name for something that happened there, as words. */

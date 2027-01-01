@@ -10,13 +10,13 @@ Save a nano as a file, send the file however you like, and whoever gets it can i
 
 Read all of it before you give it away. Nanocrew can't tell whether a text names someone or says something private.
 
-| In the file                                                                                | Never in the file                                                                              |
-| ------------------------------------------------------------------------------------------ | ---------------------------------------------------------------------------------------------- |
-| Its name, role, instructions, how other nanos see it, colour, and its pattern or character | A picture you uploaded, because it may show someone                                            |
-| Skills of yours that you tick                                                              | The files of a skill, only their names, and where a skill came from                            |
-| Routines of yours that you tick, with their schedules and what else starts them            | Addresses and keys of webhooks and GitHub                                                      |
-| Memories that you tick                                                                     | What it remembers for others in the space, or shares with other nanos                          |
-|                                                                                            | Keys, connections, saved logins, rules, when it asks, models, chats, files, and who wrote what |
+| In the file                                                                                | Never in the file                                                                                       |
+| ------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------- |
+| Its name, role, instructions, how other nanos see it, colour, and its pattern or character | A picture you uploaded, because it may show someone                                                     |
+| Skills of yours that you tick                                                              | The files of a skill, only their names, and where a skill came from                                     |
+| Routines of yours that you tick, with their schedules and what else starts them            | Addresses and keys of webhooks and GitHub, commands that check first, and what waits for something once |
+| Memories that you tick                                                                     | What it remembers for others in the space, or shares with other nanos                                   |
+|                                                                                            | Keys, connections, saved logins, rules, when it asks, models, chats, files, and who wrote what          |
 
 You can only give away what's yours, which for a memory means that you wrote it or were the last to change it. Skills, routines and memories that nobody has checked yet stay here as well. Say that they look right first, and they can go in. The page says what stays here.
 
@@ -67,7 +67,7 @@ A file is JSON, so you can open it in any text editor. Its name ends in `.nano.j
 - `introduction` is how other nanos see it.
 - `look` has a `color` like `#3366cc`, a number for the `pattern`, and maybe a `character`, which is the name of one that comes with Nanocrew. It gets another look if Nanocrew doesn't know this one.
 - A routine's `schedules` each have a `kind`: `hourly` with a `minute`, `daily` or `weekdays` with a `time`, `weekly` with a `weekday` from 1 for Monday and a `time`, `monthly` with a `day` and a `time`, `interval` with `minutes`, `cron` with a `cron` expression, or `once` with `at`, like `2030-01-31T09:00`. The times are in its `timezone`.
-- A routine can also have `"webhook": true`, a list of events in `github` (`push`, `issues`, `pull_request`), and `only_when`, a list of words of which an event has to contain one.
+- A routine can also have `"webhook": true`, a list of events in `github` (`push`, `issues`, `pull_request`, `pull_request_review`, `pull_request_review_comment`, `issue_comment`, `workflow_run`), and `only_when`, a list of words of which an event has to contain one.
 - If Nanocrew doesn't know any of the events in `github`, it doesn't pick another one for you.
 - Anything Nanocrew doesn't know is left out, and you're told its name. A schedule with something in it that Nanocrew doesn't know isn't used at all, and you're told what it said.
 
