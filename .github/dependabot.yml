@@ -18,10 +18,11 @@ updates:
       groups:
           cargo-minor:
               update-types: [minor, patch]
-      # Cargo.toml keeps these at the version that laravel-rust and rmcp use.
+      # Cargo.toml keeps these at the version that laravel-rust, rmcp and axum use.
       ignore:
           - dependency-name: infer
           - dependency-name: sse-stream
+          - dependency-name: tokio-tungstenite
     # The program for people's own computers. Cargo.toml says which ones go with the server's.
     - package-ecosystem: cargo
       directory: /link
