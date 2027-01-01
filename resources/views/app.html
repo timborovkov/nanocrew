@@ -62,7 +62,7 @@
                         {{ page.props.appName }}
                     </div>
                     <div
-                        class="truncate px-5 pt-[calc(0.875rem+var(--safe-top))] text-[2rem]/10 font-bold md:hidden"
+                        class="truncate pr-23 pl-5 pt-[calc(0.875rem+var(--safe-top))] text-title font-bold md:hidden"
                     >
                         {{ page.props.space.name }}
                     </div>
@@ -77,7 +77,7 @@
                     }
                 </script>
                 <div
-                    class="flex min-w-0 flex-1 flex-col justify-end bg-background md:my-2 md:mr-2 md:rounded-2xl md:border"
+                    class="flex min-w-0 flex-1 flex-col justify-end bg-background md:my-2 md:mr-2 md:rounded-2xl md:border {{ 'max-md:hidden' if page.component == 'Nanos/Index' }}"
                 >
                     {% if page.component in ["Nanos/Show", "Groups/Show"] %}
                     <div class="chat-column pb-[calc(0.75rem+var(--safe-bottom))] md:pb-4">
