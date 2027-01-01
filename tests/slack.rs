@@ -1105,7 +1105,8 @@ async fn an_option_is_pressed_like_in_the_app_and_counts_once(app: Application) 
         ]
     );
     let sent = slack.calls("chat.postMessage").pop().expect("a question");
-    assert_eq!(sent["text"], "Which &lt;colour&gt;?\n1. Red\n2. Blue");
+    // Notifications and screen readers only get this...
+    assert_eq!(sent["text"], "Ada: Which &lt;colour&gt;?\n1. Red\n2. Blue");
     assert_eq!(sent.get("markdown_text"), None);
     let buttons = slack.buttons();
     let labels: Vec<_> = buttons.iter().map(|button| button["text"]["text"].clone()).collect();
@@ -1141,6 +1142,10 @@ async fn an_option_is_pressed_like_in_the_app_and_counts_once(app: Application) 
     assert_eq!(
         (&changed["channel"], &changed["ts"], &changed["blocks"][0]),
         (&json!("DUADA"), &json!("1766600000.000900"), &sent["blocks"][0])
+    );
+    assert_eq!(
+        changed["text"],
+        "Ada: Which &lt;colour&gt;?\n1. Red\n2. Blue\n\nYou picked: Blue"
     );
     let question = asked().await?;
     assert_eq!((question.status, question.picked), (QuestionStatus::Answered, Some(1)));

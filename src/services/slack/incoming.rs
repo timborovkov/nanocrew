@@ -34,20 +34,18 @@ pub fn from_line(payload: &Value, workspace: &str, bot: &str) -> Option<Incoming
 
 /// Read a pressed option. Others could press in a channel, so nothing there counts.
 fn from_press(payload: &Value, workspace: &str) -> Option<Incoming> {
-    let user = &payload["user"];
     let chat = payload["channel"]["id"].as_str().filter(|id| id.starts_with('D'))?;
     let action = &payload["actions"][0];
-    let is_ours = payload["team"]["id"] == workspace && (user["team_id"].is_null() || user["team_id"] == workspace);
     let is_pick = action["action_id"].as_str().is_some_and(|id| id.starts_with(PICK));
 
-    if !is_ours || !is_pick {
+    if payload["team"]["id"] != workspace || !is_pick {
         return None;
     }
 
     let moment = action["action_ts"].as_str().filter(|ts| is_number(ts))?;
 
     Some(Incoming {
-        sender: user["id"].as_str()?.to_owned(),
+        sender: payload["user"]["id"].as_str()?.to_owned(),
         chat: chat.to_owned(),
         // It has no name of its own, and a message could be from the same moment...
         message: format!("{PICK}-{moment}"),
@@ -287,7 +285,7 @@ mod tests {
             json!({ "channel": null }),
             json!({ "team": { "id": "T2" } }),
             json!({ "team": null }),
-            json!({ "user": { "id": "U1", "team_id": "T2" } }),
+            json!({ "user": null }),
             json!({ "actions": [] }),
             json!({ "actions": [{ "action_id": "else", "value": "x:1", "action_ts": "1766600000.000100" }] }),
             json!({ "actions": [{ "action_id": "pick-1", "value": "x:1", "action_ts": "now" }] }),

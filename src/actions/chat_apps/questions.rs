@@ -9,6 +9,7 @@ use crate::actions::messaging::{buttons, chat_address};
 use crate::actions::questions::written;
 use crate::models::{ChatAccount, ChatKind, ChatOutgoing, Nano, Question, QuestionMessage, QuestionStatus};
 use crate::services::chat_apps::{Api, Refusal};
+use crate::services::hidden::reveal;
 
 /// Whether a question gets buttons there.
 pub async fn has_buttons(account: &ChatAccount, question: &Question) -> laravel::Result<bool> {
@@ -84,15 +85,19 @@ pub async fn send(api: &Api, chat: &str, shown_id: u64) -> laravel::Result<Resul
     let shown = QuestionMessage::find_or_fail(shown_id).await?;
     let question = Question::find_or_fail(shown.question_id).await?;
     let text = shown.text.as_deref().unwrap_or_default();
-    let notice = written(&question);
+    // Everyone's nanos write as one bot, so this says which one asks...
+    let plain = match Nano::find(question.nano_id).await? {
+        Some(nano) => format!("{}: {}", reveal(&nano.name), written(&question)),
+        None => written(&question),
+    };
 
     Ok(match &shown.sent_as {
         Some(message) => api
-            .close(chat, message, text, &notice, &buttons::how_it_went(&question))
+            .close(chat, message, text, &plain, &buttons::how_it_went(&question))
             .await
             .map(|()| None),
         None => {
-            api.offer(chat, text, &notice, &buttons::of(&question, &shown.token))
+            api.offer(chat, text, &plain, &buttons::of(&question, &shown.token))
                 .await
         }
     })

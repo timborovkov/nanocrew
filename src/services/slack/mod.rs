@@ -30,8 +30,8 @@ pub const MOST_CHARS: usize = 12_000;
 /// How much fits on a button.
 const MOST_ON_A_BUTTON: usize = 75;
 
-/// How much a notification gets of a message with blocks. With its signs written out, a changed one holds 4,000.
-const MOST_IN_A_NOTICE: usize = 700;
+/// How much fits beside blocks, which is all that notifications and screen readers get of a message.
+const MOST_BESIDE_BLOCKS: usize = 4_000;
 
 /// How the name of an option's button starts.
 pub const PICK: &str = "pick";
@@ -123,13 +123,13 @@ impl Api {
         self.post("chat.postMessage", &body).await.map(drop)
     }
 
-    /// Ask something in a private chat, with a button for each of these: what it says, and what it sends. `notice` is
-    /// what notifications show. Returns what the message is called there.
+    /// Ask something in a private chat, with a button for each of these: what it says, and what it sends. `plain` is all
+    /// of it in plain words. Returns what the message is called there.
     pub async fn offer(
         &self,
         chat: &str,
         markdown: &str,
-        notice: &str,
+        plain: &str,
         buttons: &[(String, String)],
     ) -> Result<Option<String>, Refusal> {
         let elements: Vec<_> = buttons
@@ -147,7 +147,7 @@ impl Api {
         let mut body = with_blocks(
             chat,
             markdown,
-            notice,
+            plain,
             &json!({ "type": "actions", "elements": elements }),
         );
         body["unfurl_links"] = false.into();
@@ -163,11 +163,11 @@ impl Api {
         chat: &str,
         message: &str,
         markdown: &str,
-        notice: &str,
+        plain: &str,
         note: &str,
     ) -> Result<(), Refusal> {
-        let note = json!({ "type": "section", "text": { "type": "plain_text", "text": note, "emoji": false } });
-        let mut body = with_blocks(chat, markdown, notice, &note);
+        let below = json!({ "type": "section", "text": { "type": "plain_text", "text": note, "emoji": false } });
+        let mut body = with_blocks(chat, markdown, &format!("{plain}\n\n{note}"), &below);
         body["ts"] = message.into();
 
         self.post("chat.update", &body).await.map(drop)
@@ -322,20 +322,40 @@ impl Caller for Api {
     }
 }
 
-/// A message with this below its text. Slack doesn't take blocks beside `markdown_text`, and shows `text` in
-/// notifications.
-fn with_blocks(chat: &str, markdown: &str, notice: &str, below: &Value) -> Value {
-    // Or a name between those signs would call people...
-    let notice = cut(notice, MOST_IN_A_NOTICE)
-        .replace('&', "&amp;")
-        .replace('<', "&lt;")
-        .replace('>', "&gt;");
-
+/// A message with this below its text. Slack doesn't take blocks beside `markdown_text`. Notifications and screen
+/// readers only get `text`, so all of it has to be in there.
+fn with_blocks(chat: &str, markdown: &str, plain: &str, below: &Value) -> Value {
     json!({
         "channel": chat,
-        "text": notice,
+        "text": spelled_out(plain),
         "blocks": [{ "type": "markdown", "text": markdown }, below],
     })
+}
+
+/// Plain words for `text`, where a name between those signs would call people.
+fn spelled_out(plain: &str) -> String {
+    let mut text = String::new();
+    let mut left = MOST_BESIDE_BLOCKS - 1;
+
+    for char in plain.chars() {
+        let mut buffer = [0; 4];
+        let sign = match char {
+            '&' => "&amp;",
+            '<' => "&lt;",
+            '>' => "&gt;",
+            _ => char.encode_utf8(&mut buffer),
+        };
+
+        let Some(rest) = left.checked_sub(sign.chars().count()) else {
+            text.push('…');
+            break;
+        };
+
+        left = rest;
+        text.push_str(sign);
+    }
+
+    text
 }
 
 fn cut(text: &str, most: usize) -> String {
@@ -382,6 +402,20 @@ fn read(response: Result<Response, client::Error>) -> Result<Value, Refusal> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn words_beside_blocks_call_nobody_and_fit() {
+        assert_eq!(spelled_out("<!channel> & co"), "&lt;!channel&gt; &amp; co");
+
+        let cyrillic = "ж".repeat(3_000);
+        assert_eq!(spelled_out(&cyrillic), cyrillic);
+
+        let long = spelled_out(&"<".repeat(3_000));
+        assert!(
+            long.chars().count() <= MOST_BESIDE_BLOCKS && long.ends_with("&lt;…"),
+            "{long}"
+        );
+    }
 
     #[test]
     fn only_tokens_pass_for_some() {
