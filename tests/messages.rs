@@ -1201,6 +1201,8 @@ async fn a_stopped_run_does_not_ask_for_approval(app: Application) -> laravel::R
     assert_eq!(chat(&nano).await?["cards"], json!([]));
     assert!(Transcript::load(&nano).await?.pending_approvals().is_empty());
     assert!(sandbox.commands().is_empty());
+    // What it left going in the background has to end too...
+    assert!(sandbox.was_interrupted());
 
     Ok(())
 }

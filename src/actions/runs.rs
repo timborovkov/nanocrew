@@ -1154,6 +1154,7 @@ pub async fn execute(mut run: Run, nano: Nano, progress: &Progress) -> laravel::
                     .update()
                     .status(RunStatus::Waiting)
                     .await?;
+                progress.end_commands().await;
 
                 if waiting > 0 {
                     notices::asked(run.id, &nano).await?;
