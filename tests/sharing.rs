@@ -4,6 +4,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use app::actions::deliveries::Delivery;
+use app::actions::message_queue::Words;
 use app::actions::nanos::open_conversation;
 use app::actions::shared_files::Form;
 use app::actions::{approvals, chats, delegation, group_chats, groups, nano_choices, runs, shared_files};
@@ -609,6 +610,44 @@ async fn nobody_buries_what_others_gave_a_group(app: Application) -> laravel::Re
     let path = place_of(&told, "map.csv");
     assert_eq!(sandbox.view_file(&scout.sandbox, &path, 100).await?, b"rex");
     assert!(told.contains("0-0.txt") && told.contains("2-9.txt"), "{told}");
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn people_who_talk_to_each_other_bury_nothing_a_nano_gave(app: Application) -> laravel::Result<()> {
+    let _disk = storage::fake("local")?;
+    let sandbox = app.swap(Sandbox::fake());
+    let (user, pip, scout) = pair().await?;
+    let group = group_of(&user, &[&pip, &scout]).await?;
+    sandbox.write_file(&pip.sandbox, "report.csv", b"1,2").await?;
+    let (member, run) = at_work_in(&group, &pip).await?;
+    give(&member, &run, &["report.csv"]).await?;
+    groups::reply(&run, &pip, "That's the report.", false)
+        .await?
+        .carry_out()
+        .await?;
+
+    for number in 1..=31 {
+        let text = format!("Chatter {number}.");
+        let words = Words {
+            text: &text,
+            ..Words::default()
+        };
+        groups::post_to_people(&group, &user, &words).await?.expect("sent");
+    }
+
+    let fake = NanoAgent::fake().reply("Thanks.").prevent_stray_prompts();
+    say_in(&group, &user, "@Scout sum up the report").await?;
+
+    let told = fake.recorded()[0].text.clone();
+    let path = place_of(&told, "report.csv");
+    assert_eq!(sandbox.view_file(&scout.sandbox, &path, 100).await?, b"1,2");
+    // What people said has a limit too, and all of it stays in order...
+    assert!(told.contains("older messages that you missed"), "{told}");
+    assert!(!told.contains("Chatter 1."), "{told}");
+    let places = ["That's the report.", "Chatter 2.", "Chatter 31."].map(|text| told.find(text).expect(text));
+    assert!(places.is_sorted(), "{told}");
 
     Ok(())
 }

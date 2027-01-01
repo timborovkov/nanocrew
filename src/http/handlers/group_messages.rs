@@ -24,6 +24,8 @@ pub struct NewGroupMessage {
     pub mentions: Vec<u64>,
     /// It waits until the work that's going on is done.
     pub queued: Option<bool>,
+    /// It's only for the other people, so no nano gets a turn and there's nothing to wait for.
+    pub for_people: Option<bool>,
 }
 
 pub async fn store(
@@ -49,7 +51,9 @@ pub async fn store(
         replies: &written.replies,
         ..Words::default()
     };
-    let taken = if input.queued == Some(true) {
+    let taken = if input.for_people == Some(true) {
+        groups::post_to_people(&group, &user, &words).await?
+    } else if input.queued == Some(true) {
         message_queue::add(ChatId::Group(group.id), &user, &Login::of(&session), &words).await?
     } else {
         groups::post_words(&group, &user, &words).await?

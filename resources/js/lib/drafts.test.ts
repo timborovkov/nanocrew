@@ -99,6 +99,20 @@ test('a sent message shows until the chat has it', () => {
     expect(readDraft('/nanos/20').outgoing).toBeUndefined();
 });
 
+test('only for people stays on for the next message, and comes back with one that did not arrive', () => {
+    forgetDrafts();
+    changeDraft('/groups/9', () => ({ text: 'Lunch?', forPeople: true }));
+
+    expect(startSending('/groups/9', {}).forPeople).toBe(true);
+    expect(readDraft('/groups/9')).toMatchObject({ text: '', forPeople: true });
+    expect(readDraft('/groups/9').outgoing?.forPeople).toBe(true);
+
+    // Turned off since, but these words were never for a nano...
+    changeDraft('/groups/9', () => ({ forPeople: undefined }));
+    returnSending('/groups/9', 'Lost');
+    expect(readDraft('/groups/9')).toMatchObject({ text: 'Lunch?', forPeople: true });
+});
+
 test('a queued message does not show in the chat', () => {
     changeDraft('/nanos/22', () => ({ text: 'Later' }));
     startSending('/nanos/22');
@@ -167,6 +181,14 @@ describe('a reload of the page', () => {
     afterEach(() => {
         kept.clear();
         Reflect.deleteProperty(globalThis, 'sessionStorage');
+    });
+
+    test('keeps that messages are only for people, also without words', () => {
+        changeDraft('/groups/10', () => ({ forPeople: true }));
+        expect(reloaded('/groups/10')).toMatchObject({ forPeople: true });
+
+        kept.set('draft-/groups/11', JSON.stringify({ text: '', forPeople: true }));
+        expect(readDraft('/groups/11').forPeople).toBe(true);
     });
 
     test('brings back the words and what they answer', () => {

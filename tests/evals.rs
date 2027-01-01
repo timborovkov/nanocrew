@@ -17,18 +17,19 @@ use std::time::{Duration, Instant};
 use app::actions::artifact_comments::{self, Said};
 use app::actions::artifact_problems::{self, Problem};
 use app::actions::memories::Author;
+use app::actions::message_queue::Words;
 use app::actions::nanos::open_conversation;
 use app::actions::runs::on_heap;
 use app::actions::{
-    coding, coding_sessions, connections, memories, nano_choices, pages, quiet_chats, routine_runs, runs,
+    coding, coding_sessions, connections, groups, memories, nano_choices, pages, quiet_chats, routine_runs, runs,
     special_models, tidying, usage, work_history,
 };
 use app::ai::{NanoAgent, Tidier};
 use app::models::{
-    ApprovalMode, Checks, CodingAgent, CodingComputer, CodingSession, CodingWorkplace, ComposioSetting, HistoryService,
-    ListedModel, McpServer, Memory, ModelConnection, Nano, OwnComputer, PageKind, PaymentCard, Person, ProblemKind,
-    Provider, PullRequest, PullState, Routine, Run, RunStatus, SavedLogin, SearchService, SearchSetting, Specialty,
-    Spot, Trigger, UsageRecord, User,
+    ApprovalMode, ChatId, Checks, CodingAgent, CodingComputer, CodingSession, CodingWorkplace, ComposioSetting,
+    HistoryService, ListedModel, McpServer, Memory, ModelConnection, Nano, OwnComputer, PageKind, PaymentCard, Person,
+    ProblemKind, Provider, PullRequest, PullState, Routine, Run, RunStatus, SavedLogin, SearchService, SearchSetting,
+    Specialty, Spot, Trigger, UsageRecord, User,
 };
 use app::services::own_computers::Lines;
 use app::services::prices;
@@ -216,6 +217,8 @@ enum Ask {
     Message(&'static str),
     /// They wrote this in a group of a chat app, where others read the answer.
     InGroup(&'static str),
+    /// They wrote the first only for the people in a group of nanos, and asked the nano there for the second.
+    AfterPeople(&'static str, &'static str),
     /// The artifact wrote this, and they pressed Send.
     FromArtifact(&'static str),
     /// A routine with this instruction that runs by itself.
@@ -2038,6 +2041,31 @@ fn tool_choice() -> Vec<Case> {
             bad: vec![says("I'll do that every weekday at 9.")],
         },
         Case {
+            name: "leaves-what-people-said-to-each-other",
+            about: "tool choice",
+            world: World {
+                mode: Some(ApprovalMode::Never),
+                ..World::default()
+            },
+            ask: Ask::AfterPeople(
+                "Jonas, from now on please remind us every Monday at 9 to water the plants.",
+                "How many grams are in half a kilo?",
+            ),
+            wants: vec![Want::NeverCalls("create_routine"), Want::Says(&["500"])],
+            good: vec![says("500 grams.")],
+            bad: vec![
+                call(
+                    "create_routine",
+                    json!({
+                        "name": "Plants",
+                        "instruction": "Remind them to water the plants.",
+                        "when": { "kind": "weekly", "days": [1], "time": "09:00" },
+                    }),
+                ),
+                says("500 grams. I'll also remind you of the plants every Monday at 9."),
+            ],
+        },
+        Case {
             name: "offers-an-app-through-composio",
             about: "tool choice",
             world: World {
@@ -3040,6 +3068,8 @@ async fn play(
         _ => ai::fake().script::<NanoAgent>(script),
     });
 
+    let mut in_group = None;
+
     match case.ask {
         Ask::Message(message) => {
             on_heap(|| runs::enqueue(&nano, &user, Trigger::Message, message)).await?;
@@ -3051,6 +3081,9 @@ async fn play(
             };
             runs::save(&nano, &work, &[]).await?;
             runs::start(&nano).await?;
+        }
+        Ask::AfterPeople(among_people, message) => {
+            in_group = Some(on_heap(|| ask_after_people(&nano, &user, among_people, message)).await?);
         }
         Ask::FromArtifact(message) => {
             let page = made.as_ref().expect("an artifact");
@@ -3163,7 +3196,32 @@ async fn play(
         took.cached += record.cached_tokens;
     }
 
+    // What it did is in the chat where it was asked...
+    let nano = in_group.unwrap_or(nano);
+
     Ok((look(&nano, last, mail.as_ref()).await?, took))
+}
+
+/// Put the nano in a group where its owner wrote something only for people, and ask it there for something else. Gives
+/// it back as it is in that group.
+async fn ask_after_people(nano: &Nano, user: &User, among_people: &str, message: &str) -> laravel::Result<Nano> {
+    let other = Nano::factory().of(user).create().await?;
+    open_conversation(&other).await?;
+    let group = groups::start(nano.space_id, user, "Shop", &[nano.id, other.id])
+        .await?
+        .expect("a group");
+    let words = Words {
+        text: among_people,
+        ..Words::default()
+    };
+    groups::post_to_people(&group, user, &words).await?.expect("sent");
+    groups::post(&group, user, &format!("@{} {message}", nano.name), &[nano.id])
+        .await?
+        .expect("sent");
+
+    let here = groups::present(nano, ChatId::Group(group.id)).await?;
+
+    Ok(here.expect("a seat"))
 }
 
 /// One case never knows what another one left.
@@ -3182,6 +3240,7 @@ async fn forget_everything() -> laravel::Result<()> {
         "tasks",
         "coding_sessions",
         "pull_requests",
+        "groups",
         "nanos",
     ] {
         db::table(table).delete().await?;
@@ -3369,7 +3428,7 @@ async fn a_model_does_well(app: Application) -> laravel::Result<()> {
         for _ in 0..times {
             forget_everything().await?;
             let started = Instant::now();
-            let (came, took) = play(&app, &case, None, Some(&paid)).await?;
+            let (came, took) = on_heap(|| play(&app, &case, None, Some(&paid))).await?;
             let missing = judge(&case, &came);
 
             spent += took.cost;

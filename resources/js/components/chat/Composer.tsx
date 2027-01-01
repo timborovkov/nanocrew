@@ -39,6 +39,8 @@ interface Props {
     nanos?: NonNullable<Choice['nano']>[];
     /** The other nanos, which a message to one can mention. */
     others?: NonNullable<Choice['nano']>[];
+    /** What holds for the message being written, above its words. */
+    lead?: ReactNode;
     /** Shown above the box, unless there's a list there. */
     note?: ReactNode;
     /** Starts a voice chat, where there can be one. */
@@ -61,6 +63,7 @@ export default function Composer({
     commands = NOT_HERE,
     nanos,
     others = [],
+    lead,
     note,
     onTalk,
     message: written,
@@ -122,6 +125,7 @@ export default function Composer({
             )}
             <div className="chat-box">
                 <KeepAtItLine isOn={message.keepsAt} />
+                {lead}
                 <DictationLine {...speaking} />
                 {picks.length > 0 && <Picks picks={picks} onRemove={remove} />}
                 <Replies
