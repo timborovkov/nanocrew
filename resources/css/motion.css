@@ -185,9 +185,7 @@
         .app-body[data-moves] {
             > .app-page,
             > .app-under {
-                transition:
-                    translate var(--push),
-                    display var(--push) allow-discrete;
+                transition: translate var(--push);
             }
 
             > .app-page::before {
