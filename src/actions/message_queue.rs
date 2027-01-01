@@ -399,7 +399,10 @@ pub async fn recover() -> laravel::Result<()> {
     let chats: HashSet<ChatId> = waiting.iter().filter_map(QueuedMessage::chat).collect();
 
     for chat in chats {
-        advance(chat).await?;
+        // One that fails is no reason to hold up the others...
+        if let Err(error) = advance(chat).await {
+            laravel::report(error);
+        }
     }
 
     Ok(())

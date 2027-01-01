@@ -341,7 +341,10 @@ pub async fn expire_approvals() -> laravel::Result<()> {
             continue;
         }
 
-        expire(&run).await?;
+        // One that fails is no reason to hold up the others...
+        if let Err(error) = expire(&run).await {
+            laravel::report(error);
+        }
     }
 
     Ok(())
