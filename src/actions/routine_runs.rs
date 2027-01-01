@@ -136,6 +136,11 @@ async fn start_if_due(routine_id: u64) -> laravel::Result<()> {
     }
 }
 
+/// Whether an event may start it. One that waits and keeps failing only looks again at its deadline.
+pub fn hears(routine: &Routine) -> bool {
+    routine.active && !(routine.waits() && routine.failures >= MAX_FAILURES)
+}
+
 fn is_late(routine: &Routine, now: Timestamp) -> bool {
     routine.waits() && routine.wait_until.is_some_and(|until| until <= now)
 }
@@ -471,10 +476,12 @@ pub async fn has_nothing(run: &Run, nano: &Nano) -> laravel::Result<bool> {
 /// Leave a run out of the chat if it had nothing to report. Call it in the transaction that ends the run,
 /// once that's saved. While others still work for it, nobody can say yet.
 pub async fn settle_down(run: &Run, nano: &Nano) -> laravel::Result<()> {
-    let is_done = run.trigger == Trigger::Routine
-        && run.may_pass
-        && !run.reached_limit
-        && !delegation::goes_on(&run.chain).await?;
+    let may_pass = if run.trigger == Trigger::Routine {
+        run.may_pass
+    } else {
+        run.wait.is_some()
+    };
+    let is_done = may_pass && !run.reached_limit && !delegation::goes_on(&run.chain).await?;
 
     if !is_done || !has_nothing(run, nano).await? {
         return Ok(());
@@ -503,7 +510,11 @@ pub async fn hush(run: &Run, nano: &Nano) -> laravel::Result<()> {
 pub async fn ended(run: &Run, status: RunStatus) -> laravel::Result<()> {
     forget_webhook(run).await?;
 
-    let Some(routine_id) = run.routine_id else {
+    let routine_id = match run.routine_id {
+        None if run.wait.is_some() => waits_behind(run.nano_id, &run.chain).await?,
+        id => id,
+    };
+    let Some(routine_id) = routine_id else {
         return Ok(());
     };
     let Some(mut routine) = Routine::find(routine_id).await? else {
@@ -512,6 +523,11 @@ pub async fn ended(run: &Run, status: RunStatus) -> laravel::Result<()> {
 
     if status == RunStatus::Completed && has_come(run, &routine).await? {
         return stop_waiting(&mut routine).await;
+    }
+
+    // Only the routine's own runs count...
+    if run.routine_id.is_none() {
+        return Ok(());
     }
 
     let failures = match status {
@@ -526,15 +542,22 @@ pub async fn ended(run: &Run, status: RunStatus) -> laravel::Result<()> {
     if status == RunStatus::Failed {
         github_deliveries::allow_again(run).await?;
     }
-    let next = routine.next_run_at.filter(|_| !keeps_failing);
+    let mut timers = routine.timers.clone();
+    // One that had stopped looking works again...
+    let next = if failures == 0 && active && routine.failures >= MAX_FAILURES && routine.next_run_at.is_none() {
+        timers.plan(&zone(&routine).await?, laravel::now().timestamp())
+    } else {
+        routine.next_run_at.filter(|_| !keeps_failing)
+    };
 
-    if !active {
+    if !active || keeps_failing {
         github_deliveries::forget(routine.id).await?;
     }
 
     update!(routine {
         failures: failures,
         active: active,
+        timers: timers,
         next_run_at: next,
     })
     .await
@@ -543,13 +566,46 @@ pub async fn ended(run: &Run, status: RunStatus) -> laravel::Result<()> {
 /// Whether a run says that what its routine waits for has happened. While others still work for it, nobody can
 /// say yet.
 async fn has_come(run: &Run, routine: &Routine) -> laravel::Result<bool> {
-    if run.wait != Some(Wait::Open) || !run.may_pass || run.reached_limit || !routine.waits() {
+    let is_asked = run.trigger == Trigger::Routine && !run.may_pass;
+
+    if run.wait != Some(Wait::Open) || is_asked || run.reached_limit || !routine.waits() {
         return Ok(false);
     }
 
     let nano = Nano::find_or_fail(run.nano_id).await?;
+    // It may have made or asked something while it still waits...
+    let says_so = answers::last_words(&nano, run.id)
+        .await?
+        .is_some_and(|said| !said.trim().is_empty() && !groups::is_pass(&said));
 
-    Ok(!has_nothing(run, &nano).await? && !delegation::goes_on(&run.chain).await?)
+    Ok(says_so && !delegation::goes_on(&run.chain).await?)
+}
+
+/// The routine that still waits for something and whose run a nano goes on with in this chain, such as with what another
+/// nano answered.
+pub async fn waits_behind(nano_id: u64, chain: &str) -> laravel::Result<Option<u64>> {
+    let first = Run::query()
+        .filter(Run::chain.eq(chain))
+        .filter(Run::nano_id.eq(nano_id))
+        .filter(Run::trigger.eq(Trigger::Routine))
+        .filter(Run::wait.eq(Wait::Open))
+        .filter(Run::may_pass.eq(true))
+        .first()
+        .await?;
+
+    let Some(routine_id) = first.and_then(|run| run.routine_id) else {
+        return Ok(None);
+    };
+    let routine = Routine::find(routine_id).await?;
+
+    Ok(routine.filter(Routine::waits).map(|routine| routine.id))
+}
+
+/// What a nano that goes on with such a run has to answer.
+pub fn still_waits(run: &Run) -> Option<String> {
+    run.wait
+        .filter(|_| run.trigger != Trigger::Routine)
+        .map(|wait| format!("This is still part of your routine.{}", about_wait(wait, true)))
 }
 
 /// Drop what a webhook sent and a check found once their run is over, so it isn't sent again with every later message.

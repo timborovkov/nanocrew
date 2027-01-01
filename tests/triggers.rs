@@ -632,6 +632,64 @@ async fn finished_workflows_reviews_and_comments_start_it(app: Application) -> l
 }
 
 #[laravel::test]
+async fn a_comment_gets_through_below_a_long_issue(app: Application) -> laravel::Result<()> {
+    let (user, nano) = nano(&app).await?;
+    let heard = Arc::new(Mutex::new(String::new()));
+    let hears = heard.clone();
+    let _fake = NanoAgent::fake().reply_with(move |prompt| {
+        hears.lock().expect("a lock").push_str(&format!("{prompt:?}"));
+
+        "Seen.".to_owned()
+    });
+    let routine = plan(&app, &user, &nano, json!([])).await?;
+    let github = Github::open(&app, &user, &routine).await?;
+    change(&app, &user, &routine, json!({ "github": ["issue_comment"] })).await?;
+    let body = json!({
+        "action": "created",
+        "issue": { "title": "Bump it", "body": "word ".repeat(6_000) },
+        "comment": { "body": "Please rebase" },
+        "repository": { "full_name": "ann/shop" },
+        "sender": { "login": "octocat" },
+    });
+
+    github
+        .send(&app, "issue_comment", "1", &body.to_string())
+        .await
+        .assert_status(202);
+    settle(&nano).await?;
+
+    assert!(heard.lock().expect("a lock").contains("Please rebase"));
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_wait_that_stopped_looking_ignores_github(app: Application) -> laravel::Result<()> {
+    let (user, nano) = nano(&app).await?;
+    let _fake = NanoAgent::fake().prevent_stray_prompts();
+    let mut routine = plan(&app, &user, &nano, json!([])).await?;
+    let github = Github::open(&app, &user, &routine).await?;
+    change(
+        &app,
+        &user,
+        &routine,
+        json!({ "github": ["issues"], "wait_until": "2030-01-31T09:00" }),
+    )
+    .await?;
+    routine = fresh(&routine).await?;
+    assert!(routine.waits());
+    laravel::model::update!(routine { failures: 5 }).await?;
+
+    github
+        .send(&app, "issues", "1", &issue(1, "It broke"))
+        .await
+        .assert_status(409);
+    assert!(all_runs(&nano).await?.is_empty());
+
+    Ok(())
+}
+
+#[laravel::test]
 async fn github_needs_the_right_signature(app: Application) -> laravel::Result<()> {
     let (user, nano) = nano(&app).await?;
     let _fake = NanoAgent::fake().prevent_stray_prompts();

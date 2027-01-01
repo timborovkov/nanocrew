@@ -39,7 +39,7 @@ use crate::ai::summary::Summarizer;
 use crate::ai::thinking::Thinking;
 use crate::ai::{ChosenModel, Connections, NanoAgent, RunFailure};
 use crate::models::{
-    ChatId, Group, Nano, Page, Pause, Person, Purpose, Reply, Reviewed, Run, RunStatus, Trigger, User,
+    ChatId, Group, Nano, Page, Pause, Person, Purpose, Reply, Reviewed, Run, RunStatus, Trigger, User, Wait,
 };
 use crate::services::approvals::{Declared, Versions};
 use crate::services::feed::Feed;
@@ -488,9 +488,13 @@ pub async fn add(
             .exists()
             .await?;
 
+    // What it goes on with after a routine's run may be what that waits for...
+    let waits = is_own && routine_runs::waits_behind(nano.id, &chain).await?.is_some();
+
     create!(Run {
         nano: nano,
         user_id: person.id(),
+        wait: waits.then_some(Wait::Open),
         among_others: among_others,
         trigger: trigger,
         status: RunStatus::Queued,

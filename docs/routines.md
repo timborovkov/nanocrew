@@ -30,6 +30,7 @@ gh run list --repo you/shop --status failure --limit 1 --json url --jq '.[].url'
 ```
 
 - The run history lists each skipped run, and for a broken check what the command said. After five failures in a row the routine pauses.
+- Errors without anything else count as broken, because in a pipe like `gh … | jq …` only the last command's exit code counts. So a command in a pipe has to say when it fails: write `curl -sSf`, not `curl -s`.
 - The command runs in the nano's computer, with what that has: its files, its network, and your GitHub token if you [let commands use it](connections.md). Each check turns the computer on.
 - What it prints counts as from outside, because it can hold a stranger's words. The nano gets the first 16 KB, and it isn't kept after the run.
 - When a nano sets one up, it's asked about like any command: on Ask you see it first, and on Auto a model checks it. After that it runs each time without asking. If you block **Run commands** later, the check stops too.
@@ -39,7 +40,7 @@ gh run list --repo you/shop --status failure --limit 1 --json url --jq '.[].url'
 
 Ask a nano “tell me when the deploy is done, at the latest by six”. It makes a routine that looks now and then, or that starts with an event, and that has a deadline. As long as nothing happened, you hear nothing. Once it has, the nano tells you, and the routine is over. If it hasn't by the deadline, the nano looks one last time and tells you that it didn't happen.
 
-You find it under the nano's routines, where you can change the deadline under **Wait until**. Empty that, and it becomes a routine that goes on for good. After five failures in a row it stops looking, but you still hear from it at the deadline. If you pause it, you hear nothing.
+You find it under the nano's routines, where you can change the deadline under **Wait until**. Empty that, and it becomes a routine that goes on for good. After five failures in a row it stops looking, also when an event comes, until you run it and that works. You still hear from it at the deadline. If you pause it, you hear nothing.
 
 It looks every five minutes at most. With [GitHub](#github) it can start the moment something happens there.
 

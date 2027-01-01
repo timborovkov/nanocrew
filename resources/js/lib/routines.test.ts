@@ -139,6 +139,7 @@ test('what happened on GitHub is said in words', () => {
 test('a webhook says when calls are refused', () => {
     expect(whyRefused(routine, false)).toBeUndefined();
     expect(whyRefused({ ...routine, active: false }, false)).toContain('paused');
+    expect(whyRefused({ ...routine, gave_up: true }, false)).toContain('failed');
     expect(whyRefused(routine, true)).toContain('archived');
 });
 

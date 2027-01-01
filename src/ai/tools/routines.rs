@@ -34,8 +34,9 @@ pub async fn create_routine(
     /// What has to happen on GitHub to start it, if anything.
     github: Option<Vec<GithubEvent>>,
     /// A command on your computer that looks first, so a run with nothing to do costs nothing. Use one whenever it can
-    /// tell. It prints what's new, and remembers in a file what it has seen. If nothing is new, it prints nothing and
-    /// ends with 0 or 1. Anything else, or over a minute, counts as broken. Try it with run_command first.
+    /// tell. It prints what's new, and remembers in a file what it has seen. If nothing is new, it prints nothing, no
+    /// errors either, and ends with 0 or 1. Anything else, or over a minute, counts as broken. Try it with run_command
+    /// first.
     #[validate(max_length = 10_000)]
     check: Option<String>,
     /// Only to wait for something that happens once: until when, like 2030-01-31T09:00. It also needs `when` or

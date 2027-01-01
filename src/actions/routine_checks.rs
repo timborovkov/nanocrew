@@ -19,6 +19,9 @@ const LONGEST: Duration = Duration::from_secs(60);
 /// How much of what a broken one said its owner gets to see.
 const KEPT_CHARS: usize = 1_000;
 
+/// How a check ends that found nothing and had something to say about errors.
+const ONLY_ERRORS: i32 = 120;
+
 /// Whether a run goes on to its model.
 #[derive(Debug, PartialEq, Eq)]
 pub enum Next {
@@ -49,8 +52,8 @@ impl Look {
 
 /// Look whether a routine's run has anything to do, if its routine has a check.
 pub async fn look(run: &mut Run, nano: &Nano) -> laravel::Result<Next> {
-    // One that was interrupted has begun already...
-    if run.trigger != Trigger::Routine || run.prompt_saved {
+    // One that was interrupted has begun already, and a check that remembers what it has seen wouldn't find it again...
+    if run.trigger != Trigger::Routine || run.prompt_saved || run.checked == Some(CheckResult::Found) {
         return Ok(Next::Work);
     }
 
@@ -139,11 +142,13 @@ async fn try_out(run: &Run, nano: &Nano, routine: &Routine, check: &str) -> lara
     }))
 }
 
-/// What goes wrong on the way is only said if the check fails in the end. Otherwise a warning would count as news.
+/// A warning beside news isn't news itself, so that's left out. But errors and nothing else mean that it's broken: a
+/// shell only tells how the last command of a pipe ended.
 fn wrapped(check: &str) -> String {
     format!(
-        "errors=$(mktemp); sh -c {} 2>\"$errors\"; code=$?; [ $code -eq 0 ] || cat \"$errors\"; rm -f \"$errors\"; \
-         exit $code",
+        "said=$(mktemp); errors=$(mktemp); sh -c {} >\"$said\" 2>\"$errors\"; code=$?; \
+         [ $code -ne 0 ] || [ ! -s \"$errors\" ] || grep -q '[^[:space:]]' \"$said\" || code={ONLY_ERRORS}; \
+         cat \"$said\"; [ $code -eq 0 ] || cat \"$errors\"; rm -f \"$said\" \"$errors\"; exit $code",
         quote(check)
     )
 }
@@ -170,6 +175,7 @@ fn judge(done: CommandOutput) -> Look {
             said: String::new(),
             trouble: None,
         },
+        Some(ONLY_ERRORS) => Look::broken("Its check found nothing, but something in it went wrong.", done.output),
         Some(code) => Look::broken(
             format!("Its check didn’t work. It ended with exit code {code}."),
             done.output,
@@ -197,6 +203,7 @@ mod tests {
             (done(Some(1), ""), CheckResult::Nothing),
             (done(Some(1), "no such file"), CheckResult::Broken),
             (done(Some(127), ""), CheckResult::Broken),
+            (done(Some(ONLY_ERRORS), "no such file"), CheckResult::Broken),
             (done(None, ""), CheckResult::Broken),
         ] {
             let look = judge(done);
@@ -207,7 +214,7 @@ mod tests {
     }
 
     #[test]
-    fn warnings_are_no_news() {
+    fn warnings_are_no_news_and_errors_alone_are_trouble() {
         let run = |check: &str| {
             let done = std::process::Command::new("sh")
                 .args(["-c", &wrapped(check)])
@@ -217,7 +224,11 @@ mod tests {
             (done.status.code(), String::from_utf8_lossy(&done.stdout).into_owned())
         };
 
-        assert_eq!(run("echo careful >&2"), (Some(0), String::new()));
+        assert_eq!(run("true"), (Some(0), String::new()));
+        assert_eq!(
+            run("{ echo expired >&2; exit 1; } | cat"),
+            (Some(ONLY_ERRORS), "expired\n".to_owned())
+        );
         assert_eq!(
             run("echo 'it'\"'\"'s new'; echo careful >&2"),
             (Some(0), "it's new\n".to_owned())

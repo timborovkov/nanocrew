@@ -134,9 +134,13 @@ export function newKey(door: Door, made: NewKey | null): string | undefined {
 }
 
 /** Why its webhook turns every call down, if it does. */
-export function whyRefused({ active }: Routine, archived: boolean): string | undefined {
+export function whyRefused({ active, gave_up }: Routine, archived: boolean): string | undefined {
     if (archived) {
         return 'This nano is archived, so calls are refused until you restore it.';
+    }
+
+    if (active && gave_up) {
+        return 'It stopped after 5 failed runs in a row, so calls are refused until a run works again.';
     }
 
     return active

@@ -4,14 +4,14 @@ use std::sync::{Arc, Mutex};
 
 use app::actions::nanos::open_conversation;
 use app::actions::routines::{Author, Change};
-use app::actions::{chats, nano_choices, routine_cards, routines, runs};
+use app::actions::{chats, nano_choices, routine_cards, routine_runs, routines, runs};
 use app::ai::NanoAgent;
 use app::models::{
     ApprovalMode, ApprovalRule, CheckResult, Effect, McpServer, Nano, PushMessage, Routine, RuleKind, Run, RunStatus,
     SignIn, Trigger, User, Wait,
 };
 use app::services::sandbox::Sandbox;
-use app::testing::{owner, settle};
+use app::testing::{owner, settle, settle_all};
 use laravel::ai::{Agent, AgentFake, Reply};
 use laravel::model::create;
 use laravel::testing::prelude::*;
@@ -550,6 +550,155 @@ async fn an_archived_nano_says_it_once_it_is_back(app: Application) -> laravel::
     app.tick("start-due-routines").await?;
     settle(&nano).await?;
     assert_eq!(asked.lock().expect("a lock").len(), 1);
+
+    Ok(())
+}
+
+/// Let it fail until it stops looking, five minutes apart.
+async fn wear_out(app: &Application, sandbox: &Sandbox, nano: &Nano) -> laravel::Result<()> {
+    for _ in 0..5 {
+        sandbox.fail_once(CHECK, "", 2);
+        app.travel(5.minutes());
+        app.tick("start-due-routines").await?;
+        settle(nano).await?;
+    }
+
+    Ok(())
+}
+
+fn often() -> Value {
+    json!({ "when": { "kind": "interval", "minutes": 5 } })
+}
+
+#[laravel::test]
+async fn a_wait_that_stopped_looking_starts_again_once_it_works(app: Application) -> laravel::Result<()> {
+    let sandbox = app.swap(Sandbox::fake());
+    let (user, nano) = nano(&app).await?;
+    let routine = waiting(&app, &user, &nano).await?;
+    change(&app, &user, &routine, often()).await;
+    let key = app
+        .post(format!("/routines/{}/webhook", routine.id))
+        .acting_as(&user)
+        .await
+        .json()["key"]
+        .as_str()
+        .expect("a key")
+        .to_owned();
+    let (_fake, _) = model("Not yet.");
+    wear_out(&app, &sandbox, &nano).await?;
+    let stuck = fresh(&routine).await?;
+    assert!(stuck.active && stuck.next_run_at.is_none());
+
+    // No event gets through meanwhile...
+    let call = || {
+        app.post(format!("/api/webhooks/{}", stuck.webhook_id.as_deref().expect("one")))
+            .header("authorization", format!("Bearer {key}"))
+            .body("{}")
+    };
+    call().await.assert_status(409);
+    assert_eq!(all_runs(&nano).await?.len(), 5);
+
+    sandbox.answer_once(CHECK, "");
+    run_now(&app, &user, &nano, &routine).await?;
+    let works = fresh(&routine).await?;
+    assert!(works.waits() && works.failures == 0 && works.next_run_at.is_some());
+    sandbox.answer_once(CHECK, "");
+    call().await.assert_status(202);
+    settle(&nano).await?;
+
+    // Without a deadline it goes on as well...
+    wear_out(&app, &sandbox, &nano).await?;
+    assert!(fresh(&routine).await?.next_run_at.is_none());
+    change(&app, &user, &routine, json!({ "wait_until": "" })).await;
+    let plain = fresh(&routine).await?;
+    assert!(plain.active && plain.failures == 0 && plain.next_run_at.is_some());
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_restart_does_not_lose_what_a_check_found(app: Application) -> laravel::Result<()> {
+    let sandbox = app.swap(Sandbox::fake());
+    let (user, nano) = nano(&app).await?;
+    let routine = checking(&app, &user, &nano).await?;
+    let (_fake, asked) = model("The tests failed.");
+
+    routine_runs::queue(&routine, &nano, routine_runs::Cause::Schedule).await?;
+    let mut run = all_runs(&nano).await?.pop().expect("a run");
+    laravel::model::update!(run {
+        checked: Some(CheckResult::Found),
+        check_said: Some("Run 7 failed".to_owned()),
+        outside: true,
+    })
+    .await?;
+    runs::start(&nano).await?;
+    settle(&nano).await?;
+
+    assert!(sandbox.commands().is_empty());
+    assert!(asked.lock().expect("a lock").concat().contains("Run 7 failed"));
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_wait_goes_on_when_it_only_made_something(app: Application) -> laravel::Result<()> {
+    let sandbox = app.swap(Sandbox::fake());
+    let (user, nano) = nano(&app).await?;
+    let routine = waiting(&app, &user, &nano).await?;
+    sandbox.answer_once(CHECK, "Still going");
+    let page = json!({ "title": "Deploy", "blocks": [{ "kind": "text", "text": "Going" }] });
+    let _fake = NanoAgent::fake()
+        .script([Reply::call("make_page", page), Reply::text(NOTHING)])
+        .prevent_stray_prompts();
+
+    an_hour_later(&app, &nano).await?;
+
+    assert_eq!(all_runs(&nano).await?[0].status, RunStatus::Completed);
+    assert!(fresh(&routine).await?.waits());
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn what_another_nano_finds_out_ends_a_wait(app: Application) -> laravel::Result<()> {
+    let sandbox = app.swap(Sandbox::fake());
+    let (user, nano) = nano(&app).await?;
+    let scout = Nano::factory().of(&user).trusted().create().await?;
+    open_conversation(&scout).await?;
+    let routine = waiting(&app, &user, &nano).await?;
+    let asks = || {
+        [
+            Reply::call("ask_nano", json!({ "id": scout.id, "request": "Is the deploy done?" })),
+            Reply::text("Someone looks."),
+        ]
+    };
+    let _fake = NanoAgent::fake()
+        .script(asks())
+        .reply("It still runs.")
+        .reply(NOTHING)
+        .script(asks())
+        .reply("It's done.")
+        .reply("The deploy is done.")
+        .prevent_stray_prompts();
+
+    // Not yet, which nobody has to read...
+    sandbox.answer_once(CHECK, "Going");
+    an_hour_later(&app, &nano).await?;
+    settle_all().await?;
+    assert!(fresh(&routine).await?.waits());
+    let shown = serde_json::to_value(chats::load(&nano, &user).await?)?["entries"].to_string();
+    assert!(!shown.contains(NOTHING), "{shown}");
+    let answer = Run::query()
+        .filter(Run::trigger.eq(Trigger::Answer))
+        .first_or_fail()
+        .await?;
+    assert!(answer.quiet && answer.wait == Some(Wait::Open));
+
+    sandbox.answer_once(CHECK, "Done");
+    an_hour_later(&app, &nano).await?;
+    settle_all().await?;
+    assert!(fresh(&routine).await?.wait_over);
+    assert!(chat(&nano).await?.contains("The deploy is done."));
 
     Ok(())
 }

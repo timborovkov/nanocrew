@@ -355,7 +355,7 @@ async fn apply(routine_id: u64, person: Person, change: &Change, by: Author) -> 
         let resumed = active && !routine.active;
         let paused = !active && routine.active;
         // One that waits stops looking once it has failed too often...
-        let looks_again = (waits_anew || rechecked) && routine.next_run_at.is_none();
+        let looks_again = (waits_anew || rechecked || stopped_waiting) && routine.next_run_at.is_none();
         let planned = active && (resumed || rescheduled || looks_again);
         let wait_over = routine.wait_over && !waits_anew && !stopped_waiting && !resumed;
         let waits = wait_until.is_some() && !wait_over;
@@ -452,7 +452,7 @@ async fn apply(routine_id: u64, person: Person, change: &Change, by: Author) -> 
         let on_behalf = by
             .clone()
             .keeps(routine.on_behalf.clone(), instruction != routine.instruction);
-        let failures = if resumed || rechecked || waits_anew {
+        let failures = if resumed || rechecked || waits_anew || stopped_waiting {
             0
         } else {
             routine.failures

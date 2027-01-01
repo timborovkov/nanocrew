@@ -131,7 +131,7 @@ pub async fn receive(webhook_id: &str, proof: Option<Proof<'_>>, body: &[u8]) ->
     let Some(nano) = Nano::find(routine.nano_id).await? else {
         return Ok(Answer::Refused);
     };
-    let is_on = routine.active && nano.archived_at.is_none();
+    let is_on = routine_runs::hears(routine) && nano.archived_at.is_none();
 
     // Before the limit, so events that don't matter can't hold up one that does...
     if is_on && !routine.only_when.fit(body) {
@@ -159,7 +159,7 @@ pub async fn receive(webhook_id: &str, proof: Option<Proof<'_>>, body: &[u8]) ->
             return Ok(Answer::Repeated);
         }
 
-        if !routine.active {
+        if !routine_runs::hears(&routine) {
             return Ok(Answer::Paused);
         }
 

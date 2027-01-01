@@ -16,6 +16,19 @@ const NOISE: [&str; 9] = [
     "tree_id",
 ];
 
+/// What someone just wrote. GitHub sends what it's about first, and that can be longer than what a model gets.
+const NEWS: [&str; 3] = ["action", "comment", "review"];
+
+/// The same event with the news at the start, where nothing is cut.
+pub fn news_first(value: Value) -> Value {
+    let Value::Object(fields) = value else {
+        return value;
+    };
+    let (news, rest): (Vec<_>, Vec<_>) = fields.into_iter().partition(|(name, _)| NEWS.contains(&name.as_str()));
+
+    Value::Object(news.into_iter().chain(rest).collect())
+}
+
 /// The same event with only what tells someone what happened: a person by their login, a repository by
 /// its name, and one address for each thing.
 pub fn shorten(value: Value) -> Value {
@@ -61,6 +74,16 @@ mod tests {
     use serde_json::json;
 
     use super::*;
+
+    #[test]
+    fn a_comment_comes_before_what_it_is_about() {
+        let sent = json!({ "action": "created", "issue": { "body": "Long" }, "comment": { "body": "Hi" } });
+
+        assert_eq!(
+            news_first(sent).to_string(),
+            r#"{"action":"created","comment":{"body":"Hi"},"issue":{"body":"Long"}}"#
+        );
+    }
 
     #[test]
     fn what_happened_stays_and_the_rest_goes() {
