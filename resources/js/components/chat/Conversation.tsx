@@ -92,7 +92,9 @@ export default function Conversation(props: Props) {
     if (entries.length === 0 && chat.queued.length === 0 && !outgoing && !error) {
         return (
             <ChatStart face={<Face nano={nano} className="size-20" />} ideas={ideas}>
-                Say hello, or give {nano.name} something to do.
+                {nano.archived_at
+                    ? 'There are no messages here.'
+                    : `Say hello, or give ${nano.name} something to do.`}
             </ChatStart>
         );
     }
