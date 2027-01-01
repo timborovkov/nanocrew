@@ -18,7 +18,7 @@ paths:
 - Whatever fails or isn't clear goes to the owner.
 - Files for a group in a chat app wait for the owner, in every mode, once anything from outside is in sight (`Standing::may_hand_out`). People there can't use the nano, and one of them may have asked for the file.
 - An approval counts once, for the exact calls the owner saw. It's cleared before the command runs.
-- Someone can change a text on their card before they say yes, but only what `Declared::editable` names for that tool, never what decides where it goes. `runs::record_edited` checks that and keeps the change with the card, for that one answer (`actions::edited_calls`). It never comes with a rule or a yes to more.
+- Someone can change a text on their card before they say yes, but only what `Declared::editable` names for that tool, never what decides where it goes. `runs::record_filled` checks that and keeps the change with the card, for that one answer (`actions::edited_calls`). It never comes with a rule or a yes to more.
 - A changed call runs through `Decision::edit`. The nano's own call stays as it was saved, or providers would refuse it. So the tool asks `Gate::was_edited`, and its result says what it ran with and that the owner changed it. `transcripts::edited` writes that down with the step before it runs, because a step's results are only saved once all of its calls are done.
 - A step's calls are answered together: a no covers all of them, and calls with an empty or repeated ID never run. Calls that need no check have already run by then.
 - One yes to a page covers its whole site, not only that address, until the next card or the end of the run.
