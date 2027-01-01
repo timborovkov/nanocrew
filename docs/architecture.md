@@ -92,10 +92,14 @@ Each step sends the whole chat again, and a provider charges less for a beginnin
 `ai::caching` does what each provider needs for that:
 
 - **Anthropic** only keeps what a request marks, also through OpenRouter.
-- **OpenAI** gets a `prompt_cache_key`. Models before GPT-5.6 keep the beginning on single machines, and the key helps requests find the same one. Newer ones find it by themselves. For those, the key only keeps apart what people and chats have cached. So subagents of one nano don't share their instructions there.
+- **OpenAI** gets a `prompt_cache_key`. Models before GPT-5.6 keep the beginning on single machines, and the key helps requests find the same one. Newer ones find it by themselves. For those, the key only keeps apart what people and chats have cached. So subagents of one nano don't share their instructions there. The instructions go first in the chat, as a `developer` message, also on a ChatGPT plan. From GPT-6.2 on, OpenAI reads its `instructions` field after the whole chat, and charges the full price for it with every step.
 - **xAI, Mistral, Fireworks, Kimi and Together** ask for the same field, to have a conversation's requests end up at the same place. Most of them are connected by their address, so that's what decides.
 - **OpenRouter** gets the key as `session_id`, for every model. It stays with one provider for each conversation, because another one has nothing cached. Without a key it goes by the first message, and that one changes when the memories move on to the next. For OpenAI's models it also gets a `prompt_cache_key`, which it passes on. OpenRouter also groups the account's own log by it.
 - **Everyone else** gets neither. Gemini, DeepSeek and Groq do it by themselves, and their guides name no key. Cerebras only takes one for some of its models. Another server may refuse a whole request for a field it doesn't know, and that includes another address in `OPENAI_BASE_URL`. OpenAI's list for ChatGPT plans doesn't say whether they take the key, so it's left out there too.
+
+OpenAI and xAI also keep whole requests and answers for 30 days, so that an app can go on from one by its ID. Nanocrew never does, so `Destination::tell` says no to that with every request to them (`store`), whatever it's for. They may still keep some for a while to look for abuse.
+
+DeepSeek's own API refuses a step without the thinking of the ones before it, once there are tools. The framework can't send that back, so `tell` turns thinking off there. Through OpenRouter it stays on.
 
 About the key:
 
