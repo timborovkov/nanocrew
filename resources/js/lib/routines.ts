@@ -203,7 +203,7 @@ export function howItWent({
     }
 
     if (skipped && status === 'completed') {
-        return 'Skipped, its check found nothing';
+        return 'Skipped, nothing new';
     }
 
     return quiet ? 'Nothing to report' : RUN_STATES[status];

@@ -202,6 +202,9 @@ test('a routine says whose request it goes by', () => {
 test('a run says how it went', () => {
     expect(howItWent(run('completed'))).toBe('Done');
     expect(howItWent({ ...run('completed'), quiet: true })).toBe('Nothing to report');
+    expect(howItWent({ ...run('completed'), quiet: true, skipped: true })).toBe(
+        'Skipped, nothing new',
+    );
     expect(howItWent({ ...run('completed'), reached_limit: true })).toBe('Got stuck');
     expect(howItWent({ ...run('failed'), reached_limit: true })).toBe('Failed');
 });

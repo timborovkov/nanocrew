@@ -7,8 +7,8 @@ use app::actions::routines::{Author, Change};
 use app::actions::{chats, nano_choices, routine_cards, routines, runs};
 use app::ai::NanoAgent;
 use app::models::{
-    ApprovalMode, ApprovalRule, CheckResult, Effect, Nano, PushMessage, Routine, RuleKind, Run, RunStatus, Trigger,
-    User, Wait,
+    ApprovalMode, ApprovalRule, CheckResult, Effect, McpServer, Nano, PushMessage, Routine, RuleKind, Run, RunStatus,
+    SignIn, Trigger, User, Wait,
 };
 use app::services::sandbox::Sandbox;
 use app::testing::{owner, settle};
@@ -22,6 +22,7 @@ use serde_json::Value;
 const FRIDAY: &str = "2027-01-08T08:00:00Z";
 const CHECK: &str = "gh run list --limit 1";
 const NOTHING: &str = "NO_RESPONSE";
+const TOKEN: &str = "ghp_token-that-stays-secret";
 
 async fn nano(app: &Application) -> laravel::Result<(User, Nano)> {
     app.travel_to(FRIDAY.parse::<Timestamp>().expect("a time"));
@@ -47,6 +48,27 @@ async fn nano(app: &Application) -> laravel::Result<(User, Nano)> {
         .assert_redirect();
 
     Ok((user, nano))
+}
+
+/// An account on GitHub that commands may use.
+async fn github_of(user: &User) -> laravel::Result<McpServer> {
+    let secret = laravel::crypt::encrypt_string(TOKEN)?;
+
+    McpServer::factory()
+        .for_(McpServer::user, user)
+        .state(move |server, _| {
+            server
+                .name("GitHub")
+                .slug("github")
+                .address("https://api.githubcopilot.com/mcp/")
+                .sign_in(SignIn::Token)
+                .encrypted_secret(Some(secret.clone()))
+                .on_computers(true)
+                // So nobody asks GitHub itself...
+                .checked_at(Some(laravel::now().timestamp()))
+        })
+        .create()
+        .await
 }
 
 fn hourly() -> Value {
@@ -333,7 +355,9 @@ async fn a_nano_asks_before_it_sets_a_command_up(app: Application) -> laravel::R
 
 #[laravel::test]
 async fn a_check_from_outside_is_marked_until_its_owner_reads_it(app: Application) -> laravel::Result<()> {
+    let sandbox = app.swap(Sandbox::fake());
     let (user, nano) = nano(&app).await?;
+    github_of(&user).await?;
     let routine = checking(&app, &user, &nano).await?;
     let by = Author::Nano {
         in_routine: false,
@@ -346,8 +370,13 @@ async fn a_check_from_outside_is_marked_until_its_owner_reads_it(app: Applicatio
         ..Change::default()
     };
 
+    sandbox.answer_commands("");
+    an_hour_later(&app, &nano).await?;
     routines::change(&routine, &user, &other, by).await?;
     assert!(fresh(&routine).await?.is_marked());
+
+    // Nobody has read it, so it may not use their account...
+    an_hour_later(&app, &nano).await?;
 
     for (check, is_marked) in [(CHECK, true), ("curl example.com", false)] {
         app.post(format!("/routines/{}/vouch", routine.id))
@@ -357,6 +386,10 @@ async fn a_check_from_outside_is_marked_until_its_owner_reads_it(app: Applicatio
             .await;
         assert_eq!(fresh(&routine).await?.is_marked(), is_marked);
     }
+
+    an_hour_later(&app, &nano).await?;
+    let token = || Some(TOKEN.to_owned());
+    assert_eq!(sandbox.github_tokens(), [token(), None, token()]);
 
     Ok(())
 }
