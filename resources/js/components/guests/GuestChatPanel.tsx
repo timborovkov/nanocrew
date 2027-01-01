@@ -9,10 +9,13 @@ import { Textarea } from '@/components/ui/textarea';
 import { stopAsGuest, WHY_NOT, writeAsGuest } from '@/lib/guest-chat';
 import type { GuestChat } from '@/lib/guest-chat';
 import { reveal } from '@/lib/reveal';
+import { isSend, useTouch } from '@/lib/touch';
 
 interface Props {
     page: number;
     chat: GuestChat;
+    /** It stays when it's closed, with what they haven't sent yet. */
+    isOpen: boolean;
     onClose: () => void;
 }
 
@@ -20,7 +23,7 @@ interface Props {
 const FEW = 5;
 
 /** Where a guest writes to the nano that made the artifact. It covers that on a small screen. */
-export default function GuestChatPanel({ page, chat, onClose }: Props) {
+export default function GuestChatPanel({ page, chat, isOpen, onClose }: Props) {
     const { turns, left, why_not: whyNot } = chat;
     const nano = reveal(chat.nano);
     const reader = reveal(chat.reader ?? 'whoever invited you');
@@ -28,13 +31,14 @@ export default function GuestChatPanel({ page, chat, onClose }: Props) {
     const [problem, setProblem] = useState<string>();
     const [isSending, setIsSending] = useState(false);
     const log = useRef<HTMLDivElement>(null);
+    const isTouch = useTouch();
     const isBusy = whyNot === 'busy';
     const reason = whyNot && WHY_NOT[whyNot];
     const said = turns.reduce((sum, { answers }) => sum + 1 + answers.length, 0);
 
     useEffect(() => {
         log.current?.scrollTo({ top: log.current.scrollHeight });
-    }, [said]);
+    }, [said, isOpen]);
 
     function send(event?: FormEvent) {
         event?.preventDefault();
@@ -45,19 +49,21 @@ export default function GuestChatPanel({ page, chat, onClose }: Props) {
 
         setIsSending(true);
         setProblem(undefined);
+        // They may go on writing while it's on its way...
+        setText('');
         void writeAsGuest(page, text)
             .then((why) => {
                 setProblem(why);
 
-                if (!why) {
-                    setText('');
+                if (why) {
+                    setText((more) => (more ? `${text}\n${more}` : text));
                 }
             })
             .finally(() => setIsSending(false));
     }
 
     function onKeyDown(event: KeyboardEvent) {
-        if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) {
+        if (isSend(event, isTouch)) {
             event.preventDefault();
             send();
         }
@@ -65,6 +71,7 @@ export default function GuestChatPanel({ page, chat, onClose }: Props) {
 
     return (
         <aside
+            hidden={!isOpen}
             aria-label={`Chat with ${nano}`}
             className="flex w-full flex-col border-l bg-background max-lg:fixed max-lg:inset-0 max-lg:z-40 max-lg:border-0 lg:w-96 lg:shrink-0 print:hidden"
         >

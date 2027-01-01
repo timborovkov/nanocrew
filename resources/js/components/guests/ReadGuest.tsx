@@ -10,7 +10,6 @@ import { reveal } from '@/lib/reveal';
 import { inBackground } from '@/lib/saves';
 
 interface Props {
-    /** It comes again with every change to what they say, and then this reads that. */
     guest: Guest;
     nanoName: string;
 }
@@ -19,7 +18,7 @@ interface Props {
 export default function ReadGuest({ guest, nanoName }: Props) {
     const name = reveal(guest.name);
     const address = `/guests/${guest.id}/chat`;
-    const { turns, failure } = useGuestTurns(address, guest);
+    const { turns, failure } = useGuestTurns(address, guest.latest);
 
     if (failure) {
         return <Problem text={failure} />;

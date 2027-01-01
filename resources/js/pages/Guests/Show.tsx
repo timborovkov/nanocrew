@@ -100,8 +100,13 @@ export default function Show(props: Props) {
                     onError={setError}
                 />
             </main>
-            {chat && isChatting && (
-                <GuestChatPanel page={page.id} chat={chat} onClose={() => setIsChatting(false)} />
+            {chat && (
+                <GuestChatPanel
+                    page={page.id}
+                    chat={chat}
+                    isOpen={isChatting}
+                    onClose={() => setIsChatting(false)}
+                />
             )}
         </div>
     );

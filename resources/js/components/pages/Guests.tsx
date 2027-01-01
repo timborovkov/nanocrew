@@ -107,13 +107,12 @@ export default function Guests({ page, nanoName, isApp, shared }: Props) {
             </Field>
             {mayWrite && !shared.costs.can_answer && (
                 <p className="text-body-sm text-warning">
-                    OpenAI doesn’t let a ChatGPT plan answer other people, so guests you invite
-                    can’t write to {nanoName}. Choose a model with an API key for it, or as your
-                    backup, in{' '}
+                    Guests you invite can’t write to {nanoName}, because you have no model that may
+                    answer them. Choose one with an API key for it, or as your backup, in{' '}
                     <Link href="/settings/models" className="underline">
                         Settings
                     </Link>
-                    .
+                    . OpenAI doesn’t let a ChatGPT plan answer other people.
                 </p>
             )}
             {mayWrite && shared.costs.can_answer && shared.costs.has_no_limit && (

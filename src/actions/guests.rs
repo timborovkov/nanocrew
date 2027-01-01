@@ -320,6 +320,8 @@ struct GuestCard {
     payer: Option<String>,
     /// Whether they wrote to it.
     has_written: bool,
+    /// Another one whenever there's more to read, so an open page knows to read it again. Only for whoever pays.
+    latest: Option<String>,
 }
 
 /// A link that still works. It can't be shown again.
@@ -336,12 +338,20 @@ struct LinkCard {
 
 pub async fn shared(page: &Page, viewer: &User) -> laravel::Result<Shared> {
     let (page_id, now, oldest) = (page.id, laravel::now().timestamp(), oldest());
+    let viewer_id = viewer.id;
     let nano = Nano::find_or_fail(page.nano_id).await?;
 
     Ok(Shared {
         guests: db::query!(
             "SELECT page_guests.id, page_guests.name, role, last_seen_at, link_id, invited_by AS payer_id,
-                users.name AS payer, page_guests.conversation_id IS NOT NULL AS has_written
+                users.name AS payer, page_guests.conversation_id IS NOT NULL AS has_written,
+                CASE WHEN invited_by = {viewer_id} THEN (
+                    SELECT runs.id || ' ' || status || ' ' || COALESCE((
+                        SELECT MAX(id) FROM agent_conversation_messages
+                        WHERE conversation_id = page_guests.conversation_id
+                    ), 0)
+                    FROM runs WHERE guest_id = page_guests.id ORDER BY runs.id DESC LIMIT 1
+                ) END AS latest
             FROM page_guests LEFT JOIN users ON users.id = invited_by
             WHERE page_id = {page_id} AND last_seen_at > {oldest} ORDER BY page_guests.id"
         )

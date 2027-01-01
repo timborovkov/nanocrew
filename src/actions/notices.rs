@@ -107,7 +107,7 @@ async fn guest_asks(run: &Run, nano: &Nano) -> laravel::Result<()> {
     };
     let title = title(&nano.name, "needs your answer", is_private);
     let address = messaging::approval_address(run);
-    chat_apps::replies::notify(run.into(), Some(nano), &title, &body, &address, &[]).await?;
+    chat_apps::replies::notify(run.into(), Some(nano), &title, &body, &address, &[], None).await?;
 
     push::queue_with_path(
         run,

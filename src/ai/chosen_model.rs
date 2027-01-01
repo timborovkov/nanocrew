@@ -113,27 +113,24 @@ impl ChosenModel {
     pub async fn may_serve_guests(nano: &Nano, person: impl Into<Person>) -> laravel::Result<bool> {
         let person = person.into();
 
-        let has_other = match provider_for(nano, person).await? {
-            Some(provider) => provider != Provider::ChatGpt,
-            // The server can have one that nobody can connect by themselves...
-            None => server_has_model(),
+        let own = nano_choices::of(nano, person).await?;
+        let user = User::find_or_fail(person.id()).await?;
+        let first = own.model_connection_id.zip(own.model_name);
+        let first = first.or(user.model_connection_id.zip(user.model_name));
+
+        let may_answer = match connection_of(person, first).await? {
+            Some(connection) => connection.provider != Provider::ChatGpt,
+            // Without one of theirs, it's the server's...
+            None => server_has_model() && may_use_server(person).await?,
         };
 
-        if has_other {
+        if may_answer {
             return Ok(true);
         }
 
-        let user = User::find_or_fail(person.id()).await?;
-        let Some(id) = user.backup_connection_id.filter(|_| user.backup_model_name.is_some()) else {
-            return Ok(false);
-        };
+        let backup = connection_of(person, user.backup_connection_id.zip(user.backup_model_name)).await?;
 
-        Ok(ModelConnection::query()
-            .filter(ModelConnection::id.eq(id))
-            .filter(ModelConnection::user_id.eq(person.id()))
-            .first()
-            .await?
-            .is_some_and(|connection| connection.provider != Provider::ChatGpt))
+        Ok(backup.is_some_and(|connection| connection.provider != Provider::ChatGpt))
     }
 
     /// `backup_for`, unless it can't be used for whoever the run answers.
@@ -660,6 +657,19 @@ pub async fn provider_for(nano: &Nano, person: Person) -> laravel::Result<Option
     };
 
     Ok(connection.map_or_else(main_server_provider, |connection| Some(connection.provider)))
+}
+
+/// The connection of a model someone picked, if it's still there and theirs.
+async fn connection_of(person: Person, choice: Option<(u64, String)>) -> laravel::Result<Option<ModelConnection>> {
+    let Some((id, _)) = choice else {
+        return Ok(None);
+    };
+
+    ModelConnection::query()
+        .filter(ModelConnection::id.eq(id))
+        .filter(ModelConnection::user_id.eq(person.id()))
+        .first()
+        .await
 }
 
 fn server_has_model() -> bool {

@@ -26,6 +26,13 @@ const APP: &str = "<!doctype html><h1>Trip</h1><script>nanocrew.shared.get('vote
 /// Something of each kind that a guest must never read.
 const SECRETS: [&str; 3] = ["the merger", "a secret plan", "nobody knows this"];
 
+/// A server with a model that only whoever runs it may use.
+fn with_a_key_of_its_own() -> Application {
+    app::testing::configure()
+        .with_envs([("SHARE_SERVER_MODEL", "false"), ("ANTHROPIC_API_KEY", "sk-ant-server")])
+        .create()
+}
+
 struct Home {
     app: Application,
     ann: User,
@@ -140,6 +147,22 @@ async fn member(user: &User, nano: &Nano) -> laravel::Result<SpaceMember> {
         .filter(SpaceMember::space_id.eq(nano.space_id))
         .first_or_fail()
         .await
+}
+
+/// Have someone's nanos use a model of their own.
+async fn give_model(user: &User, provider: Provider) -> laravel::Result<()> {
+    let connection = ModelConnection::factory()
+        .for_(ModelConnection::user, user)
+        .state(move |connection, _| connection.provider(provider))
+        .create()
+        .await?;
+    let mut user = User::find_or_fail(user.id).await?;
+
+    update!(user {
+        model_connection_id: Some(connection.id),
+        model_name: Some("a-model".to_owned()),
+    })
+    .await
 }
 
 /// What the last call came to, as its nano read it.
@@ -724,7 +747,7 @@ async fn someone_else_has_to_pay_once_the_inviter_left(app: Application) -> lara
     home.app.post(&address).acting_as(&home.ben).await.assert_redirect();
     home.app.post(&address).acting_as(&home.ben).await.assert_status(409);
     let run = home.ask(&mia, "For Ben").await?;
-    assert_eq!(run.user_id, home.ben.id);
+    assert_eq!((run.user_id, run.status), (home.ben.id, RunStatus::Completed));
 
     // He never gets to read what was only for her...
     let read = home.app.get(&address).acting_as(&home.ben).await.assert_ok().text();
@@ -759,17 +782,8 @@ async fn whoever_lets_a_viewer_write_pays_for_it(app: Application) -> laravel::R
 async fn a_chatgpt_plan_answers_no_guests(app: Application) -> laravel::Result<()> {
     let home = Home::new(app).await?;
     let mia = home.joiner("Mia", GuestRole::Participant).await?;
-    let connection = ModelConnection::factory()
-        .for_(ModelConnection::user, &home.ann)
-        .state(|connection, _| connection.provider(Provider::ChatGpt))
-        .create()
-        .await?;
+    give_model(&home.ann, Provider::ChatGpt).await?;
     let mut ann = User::find_or_fail(home.ann.id).await?;
-    update!(ann {
-        model_connection_id: Some(connection.id),
-        model_name: Some("gpt-a".to_owned()),
-    })
-    .await?;
 
     assert_eq!(home.chat(&mia).await["why_not"], "unavailable");
     home.write(&mia, "Hi").await.assert_status(422);
@@ -787,6 +801,59 @@ async fn a_chatgpt_plan_answers_no_guests(app: Application) -> laravel::Result<(
     })
     .await?;
     assert_eq!(home.chat(&mia).await["why_not"], Value::Null);
+
+    Ok(())
+}
+
+#[laravel::test(app = with_a_key_of_its_own)]
+async fn guests_get_the_servers_model_only_from_whoever_may_use_it(app: Application) -> laravel::Result<()> {
+    let home = Home::new(app).await?;
+    let mia = home.joiner("Mia", GuestRole::Participant).await?;
+    let can_answer = async |viewer: &User| -> laravel::Result<Value> {
+        Ok(json!(guests::shared(&home.page, viewer).await?)["costs"]["can_answer"].clone())
+    };
+    assert_eq!(home.chat(&mia).await["why_not"], Value::Null);
+    assert_eq!(can_answer(&home.ann).await?, true);
+
+    // Nobody finds that out by a message that fails...
+    let mut guest = PageGuest::find_or_fail(mia.guest.id).await?;
+    update!(guest {
+        invited_by: Some(home.ben.id)
+    })
+    .await?;
+    assert_eq!(home.chat(&mia).await["why_not"], "unavailable");
+    assert_eq!(can_answer(&home.ben).await?, false);
+    home.write(&mia, "Hi").await.assert_status(422);
+    assert_eq!(GuestMessage::query().count().await?, 0);
+
+    give_model(&home.ben, Provider::Anthropic).await?;
+    assert_eq!(home.chat(&mia).await["why_not"], Value::Null);
+    assert_eq!(can_answer(&home.ben).await?, true);
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn an_open_conversation_knows_when_to_read_again(app: Application) -> laravel::Result<()> {
+    let home = Home::new(app).await?;
+    let mia = home.joiner("Mia", GuestRole::Participant).await?;
+    let _fake = NanoAgent::fake().reply_with(|_| "Hi.".to_owned());
+    let latest = async |viewer: &User| -> laravel::Result<Value> {
+        Ok(json!(guests::shared(&home.page, viewer).await?)["guests"][0]["latest"].clone())
+    };
+    assert_eq!(latest(&home.ann).await?, Value::Null);
+
+    home.ask(&mia, "One").await?;
+    let first = latest(&home.ann).await?;
+    home.ask(&mia, "Two").await?;
+    let second = latest(&home.ann).await?;
+    assert!(
+        first.is_string() && second.is_string() && first != second,
+        "{first} {second}"
+    );
+
+    // That something was said is only for whoever pays...
+    assert_eq!(latest(&home.ben).await?, Value::Null);
 
     Ok(())
 }

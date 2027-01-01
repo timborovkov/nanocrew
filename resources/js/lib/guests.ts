@@ -15,6 +15,8 @@ export interface Guest {
     payer_id: number | null;
     payer: string | null;
     has_written: boolean;
+    /** Another one whenever there's more to read of what they wrote. Only for whoever pays. */
+    latest: string | null;
 }
 
 /** A link that still lets people in. */
