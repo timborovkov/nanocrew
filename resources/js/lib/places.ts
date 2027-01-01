@@ -52,9 +52,7 @@ export function keyText(card: PlaceCard): string {
         return key.hint ? `Key ending in ${key.hint}` : 'Key saved';
     }
 
-    return key.from === 'server'
-        ? 'Uses the key in the server’s configuration'
-        : `Connect ${name} to use it`;
+    return key.from === 'server' ? 'Uses the key in the server’s configuration' : '';
 }
 
 /** "1 computer" or "3 computers". */
