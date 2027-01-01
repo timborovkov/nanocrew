@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react';
+import { useRef } from 'react';
 import type { ReactNode } from 'react';
 
 import SheetField from '@/components/artifacts/SheetField';
@@ -6,6 +6,7 @@ import SheetTable from '@/components/artifacts/SheetTable';
 import Problem from '@/components/Problem';
 import Segments from '@/components/Segments';
 import { Button } from '@/components/ui/button';
+import type { Commenting } from '@/lib/comments';
 import { workOut } from '@/lib/formulas';
 import { reveal } from '@/lib/reveal';
 import {
@@ -19,6 +20,7 @@ import {
 } from '@/lib/sheets';
 import type { Editing } from '@/lib/sheets';
 import { useSheetDraft } from '@/lib/use-sheet-draft';
+import { commentedIn, useSheetPlace } from '@/lib/use-sheet-place';
 
 interface Props {
     source: string;
@@ -26,21 +28,17 @@ interface Props {
     editing?: Editing;
     /** Its title, if that isn't anywhere else on the screen. */
     heading?: ReactNode;
+    commenting?: Commenting;
 }
 
-const START = { row: 0, column: 0 };
-
 /** A spreadsheet. What's in the chosen cell is above it, and is changed there. */
-export default function SheetView({ source, title, editing, heading }: Props) {
+export default function SheetView({ source, title, editing, heading, commenting }: Props) {
     const { draft, isStale, change, discard, save, isSaving, problem } = useSheetDraft(editing);
     const book = draft?.book ?? readBook(source);
-    const [chosen, setChosen] = useState(0);
-    const [at, setAt] = useState(START);
     const table = useRef<HTMLTableElement>(null);
     const field = useRef<HTMLTextAreaElement>(null);
 
-    // Its nano may have taken away the one that was open...
-    const index = Math.min(chosen, book.sheets.length - 1);
+    const { index, at, setAt, choose } = useSheetPlace(book, table, commenting);
     const sheet = book.sheets[index];
     const values = workOut(book)[index] ?? [];
 
@@ -49,6 +47,7 @@ export default function SheetView({ source, title, editing, heading }: Props) {
     }
 
     const place = { sheet: index, ...at };
+    const cell = `${columnName(at.column)}${at.row + 1}`;
     const written = typedAs(sheet.rows[at.row]?.[at.column] ?? null);
 
     function write(typed: string) {
@@ -72,10 +71,14 @@ export default function SheetView({ source, title, editing, heading }: Props) {
                 // Another cell, or another version of it, starts with what's in there...
                 key={`${index}:${at.row}:${at.column}:${written}`}
                 ref={field}
-                name={`${columnName(at.column)}${at.row + 1}`}
+                name={cell}
                 written={written}
                 value={values[at.row]?.[at.column] ?? null}
                 canEdit={editing !== undefined}
+                onComment={
+                    commenting &&
+                    (() => commenting.onPick({ kind: 'cell', sheet: sheet.name, cell }))
+                }
                 onWrite={write}
                 onDone={(goesOn) => focusCell(table.current, at.row + (goesOn ? 1 : 0), at.column)}
             />
@@ -86,6 +89,7 @@ export default function SheetView({ source, title, editing, heading }: Props) {
                 sheet={sheet}
                 values={values}
                 place={at}
+                commented={commentedIn(sheet.name, commenting)}
                 onChoose={setAt}
                 actions={
                     editing && {
@@ -122,10 +126,7 @@ export default function SheetView({ source, title, editing, heading }: Props) {
                             value: String(number),
                             label: reveal(name),
                         }))}
-                        onChange={(next) => {
-                            setChosen(Number(next));
-                            setAt(START);
-                        }}
+                        onChange={(next) => choose(Number(next))}
                     />
                 </div>
             )}

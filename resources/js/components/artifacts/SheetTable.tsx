@@ -33,6 +33,8 @@ interface Props {
     sheet: Sheet;
     values: Value[][];
     place: Omit<Place, 'sheet'>;
+    /** The cells that have a comment. */
+    commented: Omit<Place, 'sheet'>[];
     onChoose: (place: Omit<Place, 'sheet'>) => void;
     /** Only for whoever may change it. */
     actions?: CellActions;
@@ -40,7 +42,7 @@ interface Props {
 
 /** The cells, with the letters and numbers that formulas call them by. */
 export default function SheetTable(props: Props) {
-    const { ref, label, sheet, values, place, onChoose, actions } = props;
+    const { ref, label, sheet, values, place, commented, onChoose, actions } = props;
     const { row, column } = place;
     const [most, setMost] = useState(ROWS_AT_ONCE);
     const width = Math.min(widthOf(sheet) + (actions ? 1 : 0), MAX_COLUMNS);
@@ -104,7 +106,7 @@ export default function SheetTable(props: Props) {
                     </tr>
                 </thead>
                 <tbody>
-                    {Array.from({ length: Math.min(height, most) }, (_, at) => (
+                    {Array.from({ length: Math.min(height, Math.max(most, row + 1)) }, (_, at) => (
                         <SheetRow
                             key={`row ${at + 1}`}
                             row={at}
@@ -112,6 +114,10 @@ export default function SheetTable(props: Props) {
                             values={values[at]}
                             formats={sheet.formats}
                             chosen={at === row ? column : undefined}
+                            commented={commented
+                                .filter((cell) => cell.row === at)
+                                .map((cell) => columnName(cell.column))
+                                .join(' ')}
                             onChoose={onChoose}
                         />
                     ))}

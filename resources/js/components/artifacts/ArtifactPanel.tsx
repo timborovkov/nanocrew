@@ -4,6 +4,7 @@ import { useState } from 'react';
 
 import ArtifactBar from '@/components/artifacts/ArtifactBar';
 import ArtifactView from '@/components/artifacts/ArtifactView';
+import CommentsPane from '@/components/artifacts/CommentsPane';
 import OldVersion from '@/components/artifacts/OldVersion';
 import WentWrong from '@/components/artifacts/WentWrong';
 import Problem from '@/components/Problem';
@@ -14,6 +15,7 @@ import { besideChat, fullScreen, listsOf } from '@/lib/artifacts';
 import type { Opened } from '@/lib/artifacts';
 import type { ArtifactData } from '@/lib/artifact-data';
 import { askToFix, dismiss, problemsOf } from '@/lib/artifact-problems';
+import type { ArtifactComments } from '@/lib/comments';
 import type { ArtifactProblems } from '@/lib/artifact-problems';
 import { useArtifactData, useListProps } from '@/lib/feed';
 import { coversChat } from '@/lib/media';
@@ -22,6 +24,7 @@ import { RECORD_PROPS } from '@/lib/records';
 import type { ListView } from '@/lib/records';
 import { reveal } from '@/lib/reveal';
 import type { Nano } from '@/lib/types';
+import { useComments } from '@/lib/use-comments';
 
 const OPENED = ['artifact'];
 const NO_LISTS: number[] = [];
@@ -35,6 +38,8 @@ interface Props {
     artifactData: ArtifactData | null;
     /** What went wrong in it for whoever is looking, if it's HTML. */
     problems: ArtifactProblems | null;
+    /** What people say about it. */
+    comments: ArtifactComments | null;
     /** Whether it was open when the page loaded. */
     wasOpen: boolean;
     onClose: () => void;
@@ -44,6 +49,7 @@ interface Props {
 export default function ArtifactPanel(props: Props) {
     const { nano, artifact, views, artifactData, problems, wasOpen, onClose } = props;
     const { page, shown } = artifact;
+    const commenting = useComments(page.id, props.comments);
     const [asCode, setAsCode] = useState(false);
     const [error, setError] = useState<string>();
     const chosen = new URLSearchParams(usePage().url.split('?')[1]).get('revision');
@@ -80,6 +86,7 @@ export default function ArtifactPanel(props: Props) {
                         onAsCode={setAsCode}
                         address={address}
                         onError={setError}
+                        comments={commenting}
                         more={
                             <DropdownMenuItem
                                 render={
@@ -133,6 +140,7 @@ export default function ArtifactPanel(props: Props) {
                             canSave: shown.number === page.revision,
                             writesTo: nano.archived_at ? undefined : nano.name,
                         }}
+                        commenting={commenting.view}
                     />
                 </div>
                 <WentWrong
@@ -141,6 +149,12 @@ export default function ArtifactPanel(props: Props) {
                     nanoName={nano.name}
                     onAsk={nano.archived_at ? undefined : ask}
                     onDismiss={() => dismiss(page.id)}
+                />
+                <CommentsPane
+                    state={commenting}
+                    page={page.id}
+                    revision={shown.number}
+                    nano={nano}
                 />
             </div>
         </SidePanel>

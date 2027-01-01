@@ -1,6 +1,7 @@
-import { ExternalLinkIcon } from 'lucide-react';
+import { ExternalLinkIcon, MessageSquarePlusIcon } from 'lucide-react';
 import type { KeyboardEvent, Ref } from 'react';
 
+import { Button } from '@/components/ui/button';
 import { buttonVariants } from '@/components/ui/button-variants';
 import type { Value } from '@/lib/formulas';
 import { reveal } from '@/lib/reveal';
@@ -13,6 +14,8 @@ interface Props {
     written: string;
     value: Value;
     canEdit: boolean;
+    /** Start a comment about this cell. */
+    onComment?: () => void;
     onWrite: (typed: string) => void;
     /** They're done, and go on with the cell below or stay. It says whether there was one to go to. */
     onDone: (goesOn: boolean) => boolean;
@@ -20,7 +23,7 @@ interface Props {
 
 /** All that's in one cell, to read and to change. */
 export default function SheetField(props: Props) {
-    const { ref, name, written, value, canEdit, onWrite, onDone } = props;
+    const { ref, name, written, value, canEdit, onComment, onWrite, onDone } = props;
     const link = linkIn(value);
 
     function onKeyDown(event: KeyboardEvent<HTMLTextAreaElement>) {
@@ -71,6 +74,18 @@ export default function SheetField(props: Props) {
                 >
                     <ExternalLinkIcon />
                 </a>
+            )}
+            {onComment && (
+                <Button
+                    variant="ghost"
+                    size="icon-sm"
+                    aria-label={`Comment on ${name}`}
+                    title={`Comment on ${name}`}
+                    className="text-muted-foreground"
+                    onClick={onComment}
+                >
+                    <MessageSquarePlusIcon />
+                </Button>
             )}
         </div>
     );

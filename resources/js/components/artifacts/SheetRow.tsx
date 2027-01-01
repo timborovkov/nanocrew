@@ -14,13 +14,16 @@ interface Props {
     formats: Sheet['formats'];
     /** Which of its cells is chosen, if one is. */
     chosen?: number;
+    /** The letters of its cells that have a comment, with spaces between them. */
+    commented: string;
     onChoose: (place: { row: number; column: number }) => void;
 }
 
 export default memo(SheetRow);
 
 /** One row of a spreadsheet. The first one has the names of the columns, and stays in sight. */
-function SheetRow({ row, width, values = [], formats = {}, chosen, onChoose }: Props) {
+function SheetRow({ row, width, values = [], formats = {}, chosen, commented, onChoose }: Props) {
+    const marked = commented.split(' ');
     const isHead = row === 0;
 
     return (
@@ -46,7 +49,7 @@ function SheetRow({ row, width, values = [], formats = {}, chosen, onChoose }: P
                         aria-selected={isChosen}
                         onFocus={() => onChoose({ row, column })}
                         className={cn(
-                            'h-8 border-r border-b px-2 py-1 align-top outline-none pointer-coarse:h-10',
+                            'relative h-8 border-r border-b px-2 py-1 align-top outline-none pointer-coarse:h-10',
                             isHead && 'sticky top-7 z-10 bg-card font-medium',
                             typeof value === 'number' &&
                                 'text-right whitespace-nowrap tabular-nums',
@@ -54,6 +57,14 @@ function SheetRow({ row, width, values = [], formats = {}, chosen, onChoose }: P
                             isChosen && 'inset-ring-2 inset-ring-ring',
                         )}
                     >
+                        {marked.includes(columnName(column)) && (
+                            <span
+                                title="Has a comment"
+                                className="absolute top-0 right-0 size-2 bg-primary [clip-path:polygon(0_0,100%_0,100%_100%)] print:hidden"
+                            >
+                                <span className="sr-only">Has a comment</span>
+                            </span>
+                        )}
                         <div
                             dir="auto"
                             className={cn(

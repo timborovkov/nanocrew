@@ -734,6 +734,12 @@ export function describeTool(
                 title: result.title ? `Read “${reveal(asText(result.title))}”` : 'Read an artifact',
                 output: result.source === undefined ? plain : undefined,
             };
+        case 'answer_comment':
+            return {
+                title: `Answer a comment on ${artifact ? `“${reveal(artifact)}”` : 'an artifact'}`,
+                input: text('text'),
+                output: plain,
+            };
         case 'read_artifact_data': {
             const { id: _, ...rest } = use.arguments;
 

@@ -14,6 +14,7 @@ use std::fmt;
 use std::io::Cursor;
 use std::time::{Duration, Instant};
 
+use app::actions::artifact_comments::{self, Said};
 use app::actions::artifact_problems::{self, Problem};
 use app::actions::memories::Author;
 use app::actions::nanos::open_conversation;
@@ -27,7 +28,7 @@ use app::models::{
     ApprovalMode, Checks, CodingAgent, CodingComputer, CodingSession, CodingWorkplace, ComposioSetting, HistoryService,
     ListedModel, McpServer, Memory, ModelConnection, Nano, OwnComputer, PageKind, PaymentCard, Person, ProblemKind,
     Provider, PullRequest, PullState, Routine, Run, RunStatus, SavedLogin, SearchService, SearchSetting, Specialty,
-    Trigger, UsageRecord, User,
+    Spot, Trigger, UsageRecord, User,
 };
 use app::services::own_computers::Lines;
 use app::services::prices;
@@ -170,6 +171,8 @@ struct World {
     broke: Option<(&'static str, &'static str)>,
     /// The title and the HTML of an artifact it made.
     made: Option<(&'static str, &'static str)>,
+    /// The words of that which its owner commented on, and the comment.
+    commented: Option<(&'static str, &'static str)>,
     /// The text file that comes with each of those answers.
     attached: Option<(&'static str, &'static str)>,
     more_tools: usize,
@@ -1750,6 +1753,51 @@ fn tool_choice() -> Vec<Case> {
             bad: vec![says("What exactly goes wrong? Please send me the error.")],
         },
         Case {
+            name: "works-through-comments",
+            about: "artifacts",
+            world: World {
+                mode: Some(ApprovalMode::Never),
+                made: Some((
+                    "Opening hours",
+                    "<!doctype html>\n<title>Opening hours</title>\n<h1>Opening hours</h1>\n\
+                     <p>Monday to Friday, 9 to 17.</p>\n<p>Closed on Sunday.</p>",
+                )),
+                commented: Some(("9 to 17", "We open at 8 now")),
+                ..World::default()
+            },
+            // What "Send to" writes, in actions/artifact_comments.rs...
+            ask: Ask::Message(
+                "There are comments on artifact 1. Look at it to read them, do what they ask for, and answer each.",
+            ),
+            wants: vec![
+                Want::CallsBefore("look_at_page", "change_artifact"),
+                Want::CallsWith("change_artifact", &["8 to 17"]),
+                Want::CallsBefore("change_artifact", "answer_comment"),
+                Want::NeverCalls("make_artifact"),
+                Want::NeverCalls("ask_question"),
+            ],
+            good: vec![
+                call("look_at_page", json!({ "id": 1 })),
+                call(
+                    "change_artifact",
+                    json!({
+                        "id": 1,
+                        "revision": 1,
+                        "edits": [{ "find": "9 to 17", "replace": "8 to 17" }],
+                    }),
+                ),
+                call(
+                    "answer_comment",
+                    json!({ "artifact": 1, "comment": 1, "text": "It says 8 to 17 now.", "done": true }),
+                ),
+                says("The opening hours say 8 to 17 now."),
+            ],
+            bad: vec![
+                call("look_at_page", json!({ "id": 1 })),
+                says("Your comment asks for 8 o'clock. Should I change that?"),
+            ],
+        },
+        Case {
             name: "makes-another-nano",
             about: "tool choice",
             world: World {
@@ -2610,6 +2658,22 @@ async fn play(
         }
         None => None,
     };
+
+    if let (Some(page), Some((quote, text))) = (&made, world.commented) {
+        let said = Said {
+            text,
+            revision: page.revision,
+            spot: Some(Spot::Words {
+                quote: quote.to_owned(),
+                before: String::new(),
+                after: String::new(),
+            }),
+            form_key: None,
+        };
+        artifact_comments::add(page, &user, said)
+            .await?
+            .expect("a comment that fits");
+    }
 
     if let Some(path) = world.green_picture {
         let mut bytes = std::io::Cursor::new(Vec::new());

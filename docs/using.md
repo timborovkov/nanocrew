@@ -107,6 +107,19 @@ Everything a nano makes for you to look at is an artifact. It opens beside the c
 - Pages are for figures and lists. Nanos make reports, dashboards and status boards, and keep them up to date, also from a routine. Go back to an older version of any artifact, print it, or [share it with a link](sharing.md#artifacts) that you can turn off.
 - Ask for an expense tracker, a small CRM or a trip planner, and a nano makes a page you work in: add, change and search records, move cards on a board, and see totals that keep up. Everyone in the space sees a change at once. What was deleted can come back for 30 days. Lists go out and in as CSV files.
 
+### Comment on an artifact
+
+Say what should change right where it is, instead of describing the place in the chat.
+
+- **Words** in a document, a page, code or HTML: select them, and press **Comment**.
+- **A cell** of a spreadsheet: click it, and press the comment button at the end of the line above.
+- **A spot in a drawing:** click it. A number marks it from then on.
+- **All of it:** open the comments with the button at the top, and write there.
+
+Write as many as you like, then press **Send to** with your nano's name below them. The nano reads the ones it hasn't seen, makes the changes, and answers each. You can answer back, or mark one as done to put it away. Saying something more opens it again.
+
+Everyone in the space sees the comments and can add their own. With a public link, nobody does. Only whoever wrote a comment, whoever hired the nano and the space's owners can delete it. A comment stays when there's a new version, and says which one it was about. If its words are gone by then, it's still in the list. An artifact has room for 500 comments and answers.
+
 ### What an artifact remembers
 
 HTML can save things for the next time you open it, if its nano built it that way. Ask for a poll, a list to tick off together, or a small app that keeps your settings.

@@ -3,6 +3,7 @@ pub mod app_files;
 pub mod app_offers;
 pub mod approval_queue;
 pub mod approvals;
+pub mod artifact_comments;
 pub mod artifact_data;
 pub mod artifact_problems;
 pub mod awaited_commands;

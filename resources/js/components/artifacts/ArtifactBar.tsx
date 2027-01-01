@@ -2,6 +2,7 @@ import { CodeXmlIcon, DatabaseIcon, DownloadIcon, PinIcon, Share2Icon } from 'lu
 import { useState } from 'react';
 import type { ReactNode } from 'react';
 
+import CommentsButton from '@/components/artifacts/CommentsButton';
 import SavedDataDialog from '@/components/artifacts/SavedDataDialog';
 import VersionsMenu from '@/components/artifacts/VersionsMenu';
 import CopyButton from '@/components/chat/CopyButton';
@@ -15,6 +16,7 @@ import { alone, download, fileName, hasPreview, KINDS, withPictures } from '@/li
 import type { Opened } from '@/lib/artifacts';
 import { asText, readBook } from '@/lib/sheets';
 import { reveal } from '@/lib/reveal';
+import type { CommentsState } from '@/lib/use-comments';
 
 /** On a phone, and beside a chat on a small laptop, there's no room for every button... */
 const WITH_ROOM = 'max-sm:hidden lg:max-xl:hidden';
@@ -42,6 +44,7 @@ interface Props {
     /** Where a version of it is, or the newest one. */
     address: (revision?: number) => string;
     onError: (problem?: string) => void;
+    comments: CommentsState;
     /** More things for its menu. */
     more?: ReactNode;
     /** More buttons, between those that change what's shown and those about the whole thing. */
@@ -98,6 +101,7 @@ export default function ArtifactBar(props: Props) {
                     Preview
                 </Button>
             )}
+            <CommentsButton state={props.comments} />
             {props.children}
             {source !== null && <CopyButton label="Copy" read={copied} className={WITH_ROOM} />}
             <PageMenu page={page} mayManage={mayManage} onError={onError}>
