@@ -17,8 +17,9 @@ export function useGuestFeed(address: string): void {
         const line = createLine(() => new EventSource(`${address}/feed`));
         const data = createReloader(() => ({ only: ['artifactData'] }));
         const all = createReloader(() => ({ only: ['page', 'shown', 'guest', 'artifactData'] }));
-        // Whoever types something mustn't be able to hold this off...
-        const lookAgain = () => router.visit(address, { replace: true, preserveState: true });
+        // Whoever types something mustn't be able to hold this off, and it mustn't end a save that's on its way...
+        const lookAgain = () =>
+            router.visit(address, { replace: true, preserveState: true, async: true });
 
         const receive = ({ type }: FeedEvent) => {
             if (type === 'guests_changed') {
