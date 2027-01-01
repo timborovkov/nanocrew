@@ -1,6 +1,9 @@
+import type { ReactNode } from 'react';
+
 import DrawingImage from '@/components/artifacts/DrawingImage';
 import HtmlFrame from '@/components/artifacts/HtmlFrame';
 import MissingLibraries from '@/components/artifacts/MissingLibraries';
+import SheetView from '@/components/artifacts/SheetView';
 import SourceText from '@/components/artifacts/SourceText';
 import PageArticle from '@/components/pages/PageArticle';
 import PageHeading from '@/components/pages/PageHeading';
@@ -9,6 +12,7 @@ import { withPictures } from '@/lib/artifacts';
 import type { Kind, Shown } from '@/lib/artifacts';
 import type { Memory } from '@/lib/artifact-data';
 import type { PageLists } from '@/lib/records';
+import type { Editing } from '@/lib/sheets';
 
 interface Props {
     kind: Kind;
@@ -21,6 +25,8 @@ interface Props {
     lists?: PageLists;
     /** What HTML remembers. Without it, nothing is saved, as for someone with the link. */
     memory?: Memory;
+    /** Where the cells of a spreadsheet are saved. Without it, nobody can change one here. */
+    editing?: Editing;
     /** Whether to show what a document, a drawing or HTML is made of. */
     asCode?: boolean;
     /** Whether the title isn't anywhere else on the screen. */
@@ -28,7 +34,7 @@ interface Props {
 }
 
 /** What there is to see when someone asks for the code. */
-const MADE_OF = { document: 'markdown', drawing: 'svg', html: 'html' };
+const MADE_OF = { document: 'markdown', drawing: 'svg', html: 'html', sheet: 'json' };
 
 /**
  * What a nano made, for people with its nano and for whoever has the link. Nothing here ever puts a
@@ -36,7 +42,7 @@ const MADE_OF = { document: 'markdown', drawing: 'svg', html: 'html' };
  * only in a frame that keeps it apart.
  */
 export default function ArtifactView(props: Props) {
-    const { kind, title, language, shown, pictures, lists, memory } = props;
+    const { kind, title, language, shown, pictures, lists, memory, editing } = props;
     const { asCode = false, alone = false } = props;
     const { source, blocks, saved_at: savedAt } = shown;
 
@@ -62,7 +68,7 @@ export default function ArtifactView(props: Props) {
                 <SourceText
                     source={text}
                     language={kind === 'code' ? language : MADE_OF[kind]}
-                    wraps={kind !== 'code' && kind !== 'html'}
+                    wraps={kind === 'document' || kind === 'drawing'}
                 />
             </>
         );
@@ -71,7 +77,7 @@ export default function ArtifactView(props: Props) {
     if (kind === 'html') {
         // Another version starts afresh. It has a title of its own...
         return (
-            <div className="flex h-full min-h-0 flex-1 flex-col">
+            <Filling>
                 {shown.misses_libraries && <MissingLibraries alone={alone} />}
                 <HtmlFrame
                     key={text}
@@ -80,7 +86,15 @@ export default function ArtifactView(props: Props) {
                     title={title}
                     memory={memory}
                 />
-            </div>
+            </Filling>
+        );
+    }
+
+    if (kind === 'sheet') {
+        return (
+            <Filling>
+                <SheetView source={text} title={title} editing={editing} heading={heading} />
+            </Filling>
         );
     }
 
@@ -100,4 +114,9 @@ export default function ArtifactView(props: Props) {
             <PageText text={text} title={alone ? 'h1' : 'h2'} />
         </article>
     );
+}
+
+/** Takes all the room there is, for what scrolls by itself. */
+function Filling({ children }: { children: ReactNode }) {
+    return <div className="flex h-full min-h-0 flex-1 flex-col print:h-auto">{children}</div>;
 }

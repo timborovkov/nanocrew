@@ -33,7 +33,7 @@ pub struct BlockEdit {
 
 /// Make a page: a report, a dashboard, a status board or anything else with figures, tables, pictures or
 /// lists that your owner will want to look at again. For something to read or use as it is, such as a
-/// letter, an article, slides, a small app, code or a drawing, use make_artifact. They see a card in the
+/// letter, an article, slides, a spreadsheet, a small app, code or a drawing, use make_artifact. They see a card in the
 /// chat, and open it beside that. Prefer changing a page you already have to making another one about the same thing. Only
 /// people who use you see it, and only they can share it.
 #[ai::tool(sequential)]
@@ -118,8 +118,8 @@ pub async fn change_page(
     Ok(saved(&page))
 }
 
-/// See which artifacts you and the other nanos in your space made: pages, documents, HTML, code
-/// and drawings.
+/// See which artifacts you and the other nanos in your space made: pages, documents, spreadsheets,
+/// HTML, code and drawings.
 #[ai::tool]
 pub async fn list_pages(agent: &NanoAgent, call: ToolContext) -> laravel::Result<Value> {
     agent.check(&call, "list_pages", json!({})).await?;

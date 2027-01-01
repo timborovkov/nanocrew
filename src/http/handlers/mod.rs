@@ -80,6 +80,7 @@ pub mod own_computers;
 pub mod page_frames;
 pub mod page_links;
 pub mod page_records;
+pub mod page_sheets;
 pub mod page_versions;
 pub mod pages;
 pub mod passkey_logins;

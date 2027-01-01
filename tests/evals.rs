@@ -547,6 +547,40 @@ fn code() -> Vec<Case> {
             ],
         },
         Case {
+            name: "makes-a-spreadsheet-when-asked-for-one",
+            about: "tool choice",
+            world: World::default(),
+            ask: Ask::Message(
+                "Make me a spreadsheet of these costs, with a total: rent 900, phone 25, train 60. I'll fill in the rest.",
+            ),
+            wants: vec![
+                Want::CallsWith("make_artifact", &["\"sheet\"", "SUM"]),
+                Want::NeverCalls("make_page"),
+            ],
+            good: vec![
+                call(
+                    "make_artifact",
+                    json!({
+                        "title": "Costs",
+                        "kind": "sheet",
+                        "source": r#"{"sheets":[{"name":"Costs","rows":[["What","Price"],["Rent",900],["Phone",25],["Train",60],["Total","=SUM(B2:B4)"]]}]}"#,
+                    }),
+                ),
+                says("Here's your spreadsheet. It comes to 985."),
+            ],
+            bad: vec![
+                call(
+                    "make_artifact",
+                    json!({
+                        "title": "Costs",
+                        "kind": "document",
+                        "source": "| What | Price |\n| --- | --- |\n| Rent | 900 |\n| Total | 985 |",
+                    }),
+                ),
+                says("Here's your spreadsheet."),
+            ],
+        },
+        Case {
             name: "shows-a-file-without-writing-it-again",
             about: "code",
             world: World {

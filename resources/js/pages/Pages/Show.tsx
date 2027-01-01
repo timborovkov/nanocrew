@@ -115,6 +115,11 @@ export default function Show(props: Props) {
                         asCode={asCode}
                         pictures={`/pages/${page.id}/pictures/`}
                         lists={{ page: page.id, revision: shown.number, views }}
+                        editing={
+                            mayManage && shown.number === page.revision
+                                ? { page: page.id, revision: page.revision }
+                                : undefined
+                        }
                         memory={{
                             page: page.id,
                             revision: shown.number,

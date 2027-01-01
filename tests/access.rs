@@ -196,6 +196,7 @@ const ROUTES: &[(&str, Who)] = &[
     ("DELETE /comments/{task_comment}", MakerOrOwners),
     ("DELETE /moves/{task_change}", Members),
     ("POST /pages/{page}/versions", MakerOrOwners),
+    ("PUT /pages/{page}/sheet", MakerOrOwners),
     ("PUT /pages/{page}/link", MakerOrOwners),
     ("DELETE /pages/{page}/link", MakerOrOwners),
     ("GET /p/frame", Anyone),

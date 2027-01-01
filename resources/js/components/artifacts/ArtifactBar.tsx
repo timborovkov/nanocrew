@@ -13,11 +13,21 @@ import { DropdownMenuItem } from '@/components/ui/dropdown-menu';
 import type { ArtifactData } from '@/lib/artifact-data';
 import { alone, download, fileName, hasPreview, KINDS, withPictures } from '@/lib/artifacts';
 import type { Opened } from '@/lib/artifacts';
+import { asText, readBook } from '@/lib/sheets';
 import { reveal } from '@/lib/reveal';
 
 /** On a phone, and beside a chat on a small laptop, there's no room for every button... */
 const WITH_ROOM = 'max-sm:hidden lg:max-xl:hidden';
 const WITHOUT_ROOM = 'sm:max-lg:hidden xl:hidden';
+
+const NOT_DOWNLOADED = 'That didn’t download. Check your connection and try again.';
+
+/** Hardly anyone needs what makes the file, so it only loads now. */
+async function saveSheet(name: string, source: string) {
+    const { toXlsx } = await import('@/lib/xlsx');
+
+    download(name, await toXlsx(readBook(source)));
+}
 
 interface Props {
     artifact: Opened;
@@ -46,6 +56,18 @@ export default function ArtifactBar(props: Props) {
     const [showsData, setShowsData] = useState(false);
     const { source } = shown;
     const whole = () => withPictures(source ?? '', shown.inlined);
+    // Nobody wants the JSON of a spreadsheet in another one...
+    const copied = () => (page.kind === 'sheet' ? asText(readBook(source ?? '')) : whole());
+
+    function save() {
+        const name = fileName(page.title, page.kind, page.language);
+
+        if (page.kind === 'sheet') {
+            void saveSheet(name, source ?? '').catch(() => onError(NOT_DOWNLOADED));
+        } else {
+            download(name, page.kind === 'html' ? alone(whole()) : whole());
+        }
+    }
 
     return (
         <>
@@ -77,19 +99,12 @@ export default function ArtifactBar(props: Props) {
                 </Button>
             )}
             {props.children}
-            {source !== null && <CopyButton label="Copy" read={whole} className={WITH_ROOM} />}
+            {source !== null && <CopyButton label="Copy" read={copied} className={WITH_ROOM} />}
             <PageMenu page={page} mayManage={mayManage} onError={onError}>
                 {source !== null && (
                     <>
-                        <CopyItem read={whole} className={WITHOUT_ROOM} />
-                        <DropdownMenuItem
-                            onClick={() =>
-                                download(
-                                    fileName(page.title, page.kind, page.language),
-                                    page.kind === 'html' ? alone(whole()) : whole(),
-                                )
-                            }
-                        >
+                        <CopyItem read={copied} className={WITHOUT_ROOM} />
+                        <DropdownMenuItem onClick={save}>
                             <DownloadIcon /> Download
                         </DropdownMenuItem>
                     </>
