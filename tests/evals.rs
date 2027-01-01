@@ -26,7 +26,7 @@ use app::actions::{
 };
 use app::ai::{NanoAgent, Tidier};
 use app::models::{
-    ApprovalMode, ChatId, Checks, CodingAgent, CodingComputer, CodingSession, CodingWorkplace, ComposioSetting, Group,
+    ApprovalMode, ChatId, Checks, CodingAgent, CodingComputer, CodingSession, CodingWorkplace, ComposioSetting,
     HistoryService, ListedModel, McpServer, Memory, ModelConnection, Nano, OwnComputer, PageKind, PaymentCard, Person,
     ProblemKind, Provider, PullRequest, PullState, Routine, Run, RunStatus, SavedLogin, SearchService, SearchSetting,
     Specialty, Spot, Trigger, UsageRecord, User,
@@ -3177,16 +3177,14 @@ async fn play(
     }
 
     // What it did is in the chat where it was asked...
-    let nano = match in_group {
-        Some(group) => groups::present(&nano, ChatId::Group(group.id)).await?.expect("a seat"),
-        None => nano,
-    };
+    let nano = in_group.unwrap_or(nano);
 
     Ok((look(&nano, last, mail.as_ref()).await?, took))
 }
 
-/// Put the nano in a group where its owner wrote something only for people, and ask it there for something else.
-async fn ask_after_people(nano: &Nano, user: &User, among_people: &str, message: &str) -> laravel::Result<Group> {
+/// Put the nano in a group where its owner wrote something only for people, and ask it there for something else. Gives
+/// it back as it is in that group.
+async fn ask_after_people(nano: &Nano, user: &User, among_people: &str, message: &str) -> laravel::Result<Nano> {
     let other = Nano::factory().of(user).create().await?;
     open_conversation(&other).await?;
     let group = groups::start(nano.space_id, user, "Shop", &[nano.id, other.id])
@@ -3201,7 +3199,9 @@ async fn ask_after_people(nano: &Nano, user: &User, among_people: &str, message:
         .await?
         .expect("sent");
 
-    Ok(group)
+    let here = groups::present(nano, ChatId::Group(group.id)).await?;
+
+    Ok(here.expect("a seat"))
 }
 
 /// One case never knows what another one left.
@@ -3314,11 +3314,11 @@ async fn tell_apart(app: &Application, cases: Vec<Case>) -> laravel::Result<()> 
         let (good, bad) = (std::mem::take(&mut case.good), std::mem::take(&mut case.bad));
 
         forget_everything().await?;
-        let (came, _) = play(app, &case, Some(good), None).await?;
+        let (came, _) = on_heap(|| play(app, &case, Some(good), None)).await?;
         assert_eq!(judge(&case, &came), Vec::<String>::new(), "{}: {came:#?}", case.name);
 
         forget_everything().await?;
-        let (came, _) = play(app, &case, Some(bad), None).await?;
+        let (came, _) = on_heap(|| play(app, &case, Some(bad), None)).await?;
         assert_ne!(judge(&case, &came), Vec::<String>::new(), "{}: {came:#?}", case.name);
     }
 
@@ -3408,7 +3408,7 @@ async fn a_model_does_well(app: Application) -> laravel::Result<()> {
         for _ in 0..times {
             forget_everything().await?;
             let started = Instant::now();
-            let (came, took) = play(&app, &case, None, Some(&paid)).await?;
+            let (came, took) = on_heap(|| play(&app, &case, None, Some(&paid))).await?;
             let missing = judge(&case, &came);
 
             spent += took.cost;
