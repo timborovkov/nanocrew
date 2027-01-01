@@ -1414,6 +1414,16 @@ async fn a_nano_plans_work_on_the_board_and_moves_it_along(_app: Application) ->
     assert_eq!(seen["doer"], format!("nano-{}", nano.id));
     assert_eq!(seen["comments"][0]["text"], "The logo was too wide.");
     assert_eq!(seen["moves"][0]["note"], "Looked at it at 390 px.");
+
+    // A note goes with a move, so it hears when there was none...
+    let again = json!({ "task": 1, "current_title": "Fix the footer", "version": seen["version"], "status": "review",
+        "note": "Also at 320 px." });
+    let changed = call(&nano, &ann, vec![("change_task", again)]).await?;
+    assert!(
+        changed["note_left_out"]
+            .as_str()
+            .is_some_and(|note| note.contains("comment_on_task"))
+    );
     // All of it is its own, for the same person...
     assert!(!last_run(&nano).await?.outside);
 
