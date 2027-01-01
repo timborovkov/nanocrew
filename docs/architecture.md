@@ -487,10 +487,11 @@ The changed lines can be a lot, and are someone's code. So they're never saved, 
 
 Many people open Nanocrew on a plain `http` address at home. Browsers have no clipboard, no `crypto.subtle` and no `randomUUID` there. It's also why going back after someone else logged in is kept apart twice: by `encrypt_history` where the browser can encrypt, and by `lib/goingBack.ts` everywhere else.
 
-A long chat has a lot on it, and some people open it on an old phone. Thirteen things keep that quick:
+A long chat has a lot on it, and some people open it on an old phone. Fourteen things keep that quick:
 
 - React Compiler, set up in `vite.config.ts`, has a component drawn again only when something it uses changed. It leaves out what it can't work with, such as a function that calls itself in a component, and React Doctor reports those. Something new made with every key, like the form from `useMessage`, still draws all that uses it, so give a list only what it needs.
 - Browsers ask a server without HTTPS for six files at a time, and the build's own way to share code made over 160 small ones for a chat. So `vite.config.ts` puts them into a few: the libraries, what every page has, and what some pages share. The code of the main places loads after the first page, while nobody types (`lib/warm.ts`), so a first visit only waits for the server.
+- A reply that's being written is cut into pieces that can each be read by themselves (`piecesOf`), and only the last one is read again with more words. A test holds the cut text against the whole, at every length.
 - A nano's colour is in variables that all inside inherits. Round the whole app, it had every element of a long chat styled again at the press that leaves it, before anything showed. So the page that's there keeps its colour until the next one takes its place.
 - The feed's connection is in a `SharedWorker` that all tabs join (`lib/feed-line.ts`), because browsers only make about six connections to a server without HTTP/2. Whoever joins one that's already open is told `connected`, so it reads everything again as after connecting itself. Browsers without shared workers, such as Chrome on Android, connect in each tab.
 - Drafts come more often than a slow device can draw them. `lib/feed.ts` shows the newest once per frame, or they would pile up and freeze the page. Where drawing one takes long, it then leaves the page alone for twice that time, and waits up to two seconds for someone to stop typing.
