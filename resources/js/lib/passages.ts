@@ -43,7 +43,12 @@ export function splitIntoPassages() {
             tree.children = passages.map((children) => ({
                 type: 'element',
                 tagName: 'div',
-                properties: { className: ['passage', 'markdown'], dir: 'auto' },
+                properties: {
+                    className: HEADING.test(children[0]?.tagName ?? '')
+                        ? ['passage', 'with-heading', 'markdown']
+                        : ['passage', 'markdown'],
+                    dir: 'auto',
+                },
                 children,
             }));
         }
