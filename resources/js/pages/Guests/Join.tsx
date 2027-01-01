@@ -19,6 +19,15 @@ interface Offer {
     role: GuestRole;
 }
 
+/** What someone did that brought them here without a link. */
+const GONE: Partial<Record<string, { title: string; text: string }>> = {
+    leaving: {
+        title: 'You left',
+        text: 'This browser can’t open it any more. To come back, you need a link that still works.',
+    },
+    deleting: { title: 'It’s deleted', text: 'Nobody can open it any more.' },
+};
+
 /**
  * Where a link for guests goes. Its token is in the part of the address that browsers keep to themselves, so the
  * page sends it.
@@ -83,6 +92,16 @@ export default function Join({ pageId, offer }: { pageId: number; offer: Offer |
     }
 
     if (!offer) {
+        const gone = GONE[new URLSearchParams(window.location.search).get('after') ?? ''];
+
+        if (gone) {
+            return (
+                <AuthPage title={gone.title}>
+                    <p className="text-body text-muted-foreground">{gone.text}</p>
+                </AuthPage>
+            );
+        }
+
         return (
             <AuthPage title="This link doesn’t work">
                 <p className="text-body text-muted-foreground">

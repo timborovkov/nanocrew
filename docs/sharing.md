@@ -60,7 +60,7 @@ If an artifact hides something from some of its people, a guest who knows how ca
 
 Once someone has joined, you can pick **Can manage** for them. No link gives that, because you don't know who opens one.
 
-- They get a **Guests** button, with everyone who joined and every link. They make links, change what guests may do, remove them, and can delete the artifact for everyone, you included. Nobody can undo that.
+- They get a **Guests** button, with everyone who joined, and every link with the name of whoever made it. They make links, change what guests may do, remove them, and can delete the artifact for everyone, you included. Nobody can undo that.
 - **You pay for those they invite**, when those write to the nano, and you read what they write. "You" is whoever made the guest an admin. Before joining, people see your name and the guest's.
 - They can't let others manage it, and can't remove or change anyone who does. They can't turn on a public link or change how often guests may write.
 - In your own list, you see who let each guest in, and can undo all of it. When you take the role away or remove them, the links they made end. Who joined with those stays.
@@ -73,8 +73,10 @@ Guests read the [comments](using.md#comment-on-an-artifact) on an artifact, and 
 - They see comments from when you invited someone while it had no guests and no links, and answers to those. What people in the space said before stays there.
 - What a comment says is for all guests, with the name of whoever wrote it. So don't put anything there that only your space should know. Words from a list aren't shown to them, also when a comment is about those.
 - Guests delete their own comments. Those who can manage it, whoever hired the nano and the space's owners delete any guest's. When you remove a guest, their comments stay.
-- To your nano, what a guest says is a stranger's word, and it isn't told who wrote it. Guests who can edit can have the nano see to the comments too. That works like [a message from them](#when-guests-write-to-the-nano), and you pay.
-- At most 200 of an artifact's 500 comments can be from guests.
+- A comment keeps the words it's about, also once the artifact doesn't say them any more.
+- To your nano, what a guest says is a stranger's word, and it isn't told who wrote it. Once it has read some, its answers and its changes to the artifact are checked first, because guests see them: by [the checking model](security.md#when-nanos-ask-you) on Auto, and by you if it asks you about everything. On Never ask, nothing is checked.
+- **Send to** has your nano change the artifact where guests ask for that, and nothing else they ask for. Guests who can edit can have the nano see to the comments too. That works like [a message from them](#when-guests-write-to-the-nano), and you pay.
+- At most 200 of an artifact's 500 comments can be from guests, with the answers your nano gives for them.
 
 ### When guests write to the nano
 

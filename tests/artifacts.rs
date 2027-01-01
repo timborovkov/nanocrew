@@ -265,7 +265,7 @@ async fn a_change_that_does_not_fit_saves_nothing(app: Application) -> laravel::
         (
             "change_artifact",
             json!({ "id": someone_elses.id, "revision": 1, "source": "x" }),
-            "only change what you made",
+            "you can only look at it",
         ),
         (
             "make_artifact",

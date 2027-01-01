@@ -1,6 +1,7 @@
 //! What other nanos of a space may do with something that one of them made.
 
 use app::actions::nanos::open_conversation;
+use app::actions::sources::Rewrite;
 use app::actions::{chats, pages, runs};
 use app::ai::NanoAgent;
 use app::models::{ArtifactComment, Nano, NanoRole, Page, PageKind, PageNano, Trigger, User};
@@ -120,6 +121,16 @@ async fn another_nano_only_looks_until_people_let_it_do_more(app: Application) -
     assert_eq!(home.change(2).await?["failed"], true);
     assert_eq!(home.revision().await?, 2);
     assert_eq!(PageNano::query().count().await?, 0);
+
+    // Also if it was about to save something...
+    let page = Page::find_or_fail(home.page.id).await?;
+    let change = Rewrite::Whole("<!doctype html><p>Milk</p>".to_owned().into());
+    assert!(
+        pages::change_source(&home.other, None, &page, 2, None, change, false)
+            .await
+            .is_err()
+    );
+    assert_eq!(home.revision().await?, 2);
 
     Ok(())
 }

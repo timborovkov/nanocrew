@@ -383,7 +383,10 @@ async fn an_admin_deletes_it_for_everyone(app: Application) -> laravel::Result<(
     home.send(&mia, request, json!({})).await.assert_forbidden();
     let request = home.app.delete(home.at("/artifact"));
     let gone = home.send(&ada, request, json!({})).await;
-    assert!(gone.header("location").is_some_and(|to| to.ends_with("/join")));
+    assert!(
+        gone.header("location")
+            .is_some_and(|to| to.ends_with("/join?after=deleting"))
+    );
     assert!(Page::find(home.page.id).await?.is_none());
     assert_eq!(PageGuest::query().count().await?, 0);
 

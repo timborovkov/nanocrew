@@ -12,8 +12,9 @@ use super::sources::{self, Rewrite, Source};
 use super::{artifact_problems, guest_chats, guests, page_lists};
 use crate::actions::delegation::Aftermath;
 use crate::actions::invites::hash;
+use crate::actions::page_nanos;
 use crate::models::{
-    Block, Checked, Nano, NewBlock, Page, PageKind, PagePicture, PageRevision, PictureSource, Screenshot,
+    Block, Checked, Nano, NanoRole, NewBlock, Page, PageKind, PagePicture, PageRevision, PictureSource, Screenshot,
 };
 use crate::services::feed::Feed;
 use crate::services::sandbox::Sandbox;
@@ -335,6 +336,7 @@ pub async fn change(
 
     amend(
         page,
+        Some(nano),
         seen,
         title,
         drawn.map(|drawn| (Body::Blocks(drawn), outside)),
@@ -380,7 +382,7 @@ pub async fn change_source(
         None => None,
     };
 
-    amend(page, seen, title, body, outside).await
+    amend(page, Some(nano), seen, title, body, outside).await
 }
 
 /// Save the cells that a person changed in a spreadsheet, as its newest revision. What stays was written by whoever
@@ -392,6 +394,7 @@ pub async fn change_cells(page: &Page, seen: u32, source: String, outside: bool)
 
     amend(
         page,
+        None,
         seen,
         None,
         Some((Body::Source(source, HashMap::new()), old.outside || outside)),
@@ -412,6 +415,7 @@ async fn seen_last(page: &Page, seen: u32) -> laravel::Result<PageRevision> {
 
 async fn amend(
     page: &Page,
+    by: Option<&Nano>,
     seen: u32,
     title: Option<&str>,
     body: Option<(Body, bool)>,
@@ -424,6 +428,16 @@ async fn amend(
 
         if page.revision != seen {
             return Err(changed_meanwhile());
+        }
+
+        // Its pictures may have taken a while, and people may have taken this from it since...
+        if let Some(nano) = by
+            && page_nanos::role(&page, nano).await? < NanoRole::Editor
+        {
+            return Err(laravel::abort_with(
+                403,
+                "You may only look at that now, so nothing was saved.",
+            ));
         }
 
         if let Some(title) = title.as_deref().filter(|title| *title != page.title) {

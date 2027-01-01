@@ -119,7 +119,7 @@ pub async fn show(Extension(visit): Extension<Visit>, Query(version): Query<Vers
 pub async fn destroy(Extension(visit): Extension<Visit>) -> laravel::Result<Response> {
     guests::leave(&visit.guest).await?;
 
-    Ok(Redirect::to(format!("{}/join", address(visit.page.id)))
+    Ok(Redirect::to(format!("{}/join?after=leaving", address(visit.page.id)))
         .without_cookie(signed_out(visit.page.id))
         .into_response())
 }

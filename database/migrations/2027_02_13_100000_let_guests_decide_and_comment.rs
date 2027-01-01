@@ -41,6 +41,12 @@ pub async fn migrate(tx: &mut Transaction<'_>) -> laravel::Result<()> {
     .await?;
 
     tx.schema()
+        .alter("artifact_comments", |table| {
+            table.boolean("for_guest").default(false);
+        })
+        .await?;
+
+    tx.schema()
         .create("page_nanos", |table| {
             table.id();
             table.foreign_id("page_id").constrained().cascade_on_delete();

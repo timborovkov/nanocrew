@@ -8,7 +8,7 @@ use crate::actions::guests::Visit;
 pub async fn destroy(Extension(visit): Extension<Visit>) -> laravel::Result<Response> {
     visit.delete().await?;
 
-    Ok(Redirect::to(format!("{}/join", address(visit.page.id)))
+    Ok(Redirect::to(format!("{}/join?after=deleting", address(visit.page.id)))
         .without_cookie(signed_out(visit.page.id))
         .into_response())
 }

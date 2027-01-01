@@ -4,6 +4,7 @@
 //! only place that says who such a token is for and what they may do. A guest is never a `Person`, so nothing
 //! that works for one can be given to them by mistake.
 
+use std::collections::HashSet;
 use std::time::Duration;
 
 use laravel::db::{self, FromRow};
@@ -158,6 +159,21 @@ pub async fn is_open(page_id: u64) -> laravel::Result<bool> {
             .filter(GuestLink::page_id.eq(page_id))
             .exists()
             .await?)
+}
+
+/// Those of a space that someone from outside has or could join.
+pub async fn open_in(space_id: u64) -> laravel::Result<HashSet<u64>> {
+    let open: Vec<(u64,)> = db::query!(
+        "SELECT pages.id FROM pages JOIN nanos ON nanos.id = pages.nano_id
+        WHERE nanos.space_id = {space_id} AND (
+            EXISTS (SELECT 1 FROM page_guests WHERE page_guests.page_id = pages.id)
+            OR EXISTS (SELECT 1 FROM guest_links WHERE guest_links.page_id = pages.id)
+        )"
+    )
+    .select_as()
+    .await?;
+
+    Ok(open.into_iter().map(|(id,)| id).collect())
 }
 
 /// The link stops working at once. Whoever joined with it stays.

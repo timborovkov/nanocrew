@@ -52,6 +52,7 @@ pub async fn store(
         revision: input.revision,
         spot: input.spot.map(read_spot).transpose()?,
         form_key: input.key.as_deref(),
+        for_guest: false,
     };
 
     let saved = match input.answers {

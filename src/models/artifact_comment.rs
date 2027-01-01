@@ -20,6 +20,8 @@ pub struct ArtifactComment {
     pub spot: Option<Json<Spot>>,
     pub text: String,
     pub by: Json<Author>,
+    /// Whether a guest wrote it, or a nano while it worked for one.
+    pub for_guest: bool,
     /// Made up by the page it was written on, so sending that again adds nothing.
     pub form_key: Option<String>,
     /// When its nano got to know of it.

@@ -164,7 +164,9 @@ pub async fn change_artifact(
     #[validate(min_length = 1, max_length = 1024)]
     file: Option<String>,
 ) -> laravel::Result<Value> {
-    agent.check(&call, "change_artifact", json!({ "file": file })).await?;
+    agent
+        .check(&call, "change_artifact", json!({ "id": id, "file": file }))
+        .await?;
 
     let page = find_for(agent, id, NanoRole::Editor).await?;
 

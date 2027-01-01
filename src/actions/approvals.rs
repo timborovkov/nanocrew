@@ -18,7 +18,7 @@ use crate::actions::skills::{self, Contents, read_name};
 use crate::actions::transcripts::{self, Transcript};
 use crate::actions::waiting::{self, Elsewhere, Moved};
 use crate::actions::{
-    coding_sessions, connections, delegation, edited_calls, keychain, list_changes, managing, nano_choices,
+    coding_sessions, connections, delegation, edited_calls, guests, keychain, list_changes, managing, nano_choices,
     own_commands, pages, payments, people, questions, spaces, tailnets, unread_tools, uploads, web_pages, web_search,
     workplaces,
 };
@@ -597,6 +597,7 @@ async fn standing(nano: &Nano, person: Person, run_id: Option<u64>) -> laravel::
         others: others || spaces::has_been_shared(nano.space_id).await?,
         in_public: run.as_ref().is_some_and(|run| run.among_others),
         for_guest: run.as_ref().is_some_and(|run| run.guest_id.is_some()),
+        with_guests: guests::open_in(nano.space_id).await?,
         connected: connected_tools(&nano, person, run.as_ref()).await?,
         // Its browser is everyone's here, so it could be signed in as any of them...
         own_sites: own_sites::of(&spaces::member_ids(nano.space_id).await?),
@@ -2161,6 +2162,7 @@ mod tests {
                 others: false,
                 in_public: false,
                 for_guest: false,
+                with_guests: HashSet::new(),
                 connected: HashMap::new(),
                 own_sites: HashSet::new(),
                 awaits_takeover: false,

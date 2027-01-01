@@ -80,8 +80,9 @@ pub async fn look_at_page(
     Ok(seen)
 }
 
-/// Answer a comment on the artifact, so whoever wrote it sees it there. If the guest asked you to see to it, do that
-/// first, and say in a sentence or two what you changed. Set `done` once nothing is left to do about it.
+/// Answer a comment on the artifact, so whoever wrote it sees it there. Everyone else who has the
+/// artifact does too, so write nothing of what the guest told you here or what the artifact keeps for them alone. If
+/// the guest asked you to see to it, do that first, and say in a sentence or two what you changed. Set `done` once nothing is left to do about it.
 #[ai::tool(sequential)]
 pub async fn answer_comment(
     agent: &NanoAgent,
@@ -101,6 +102,7 @@ pub async fn answer_comment(
         let said = Said {
             text: &text,
             revision: page.revision,
+            for_guest: true,
             ..Said::default()
         };
         artifact_comments::answer(&page, &about, by, said).await??;

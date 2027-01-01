@@ -1774,6 +1774,7 @@ perl /tmp/pages.pl >/dev/null 2>&1 &"#;
         awaits_takeover: false,
         offline: false,
         for_guest: false,
+        with_guests: Default::default(),
     };
 
     sandbox.run(&name, PAGES).await?;

@@ -28,7 +28,10 @@ pub async fn answer_comment(
     /// Whether that settles it. Leave it out if you ask something back.
     done: Option<bool>,
 ) -> laravel::Result<Value> {
-    let by = byline(agent, agent.check(&call, "answer_comment", json!({})).await?);
+    let owner_said_yes = agent
+        .check(&call, "answer_comment", json!({ "artifact": artifact }))
+        .await?;
+    let by = byline(agent, owner_said_yes);
     let page = find_for(agent, artifact, NanoRole::Participant).await?;
     let about = ArtifactComment::query()
         .filter(ArtifactComment::id.eq(comment))

@@ -81,7 +81,7 @@ pub async fn change_page(
     /// The whole new page instead, if most of it changes.
     blocks: Option<Vec<NewBlock>>,
 ) -> laravel::Result<Value> {
-    agent.check(&call, "change_page", json!({})).await?;
+    agent.check(&call, "change_page", json!({ "id": id })).await?;
 
     let page = find_for(agent, id, NanoRole::Editor).await?;
 
