@@ -14,11 +14,14 @@ import { useListProps } from '@/lib/feed';
 import type { ListedPage } from '@/lib/pages';
 import type { ListView } from '@/lib/records';
 import type { Chat as ChatData, Nano, Service } from '@/lib/types';
+import { useWarm } from '@/lib/warm';
 import { useWatching } from '@/lib/watching';
 import { PANELS } from '@/panels';
 
 /** How many records each one has, for the panel with the artifacts. */
 const LISTS = ['lists'];
+
+const PANEL_CODE = PANELS.map(({ Content }) => Content.load);
 
 interface Props extends Beside {
     nano: Nano;
@@ -44,6 +47,7 @@ export default function Show(props: Props) {
     );
     useWatching(`/nanos/${nano.id}`);
     useListProps(LISTS);
+    useWarm(PANEL_CODE);
     const closeBeside = useBeside(Boolean(subagent ?? openedCoding ?? openedFile ?? pull));
     // Someone may delete it while it's open...
     const opened = artifact && pages.some(({ id }) => id === artifact.page.id) ? artifact : null;
