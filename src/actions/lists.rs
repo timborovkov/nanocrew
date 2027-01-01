@@ -203,6 +203,14 @@ pub async fn counts(space_id: u64) -> laravel::Result<HashMap<u64, u64>> {
     Ok(counts.into_iter().map(|count| (count.list_id, count.records)).collect())
 }
 
+pub async fn count(list: &List) -> laravel::Result<u64> {
+    Record::query()
+        .filter(Record::list_id.eq(list.id))
+        .filter(Record::deleted_at.is_null())
+        .count()
+        .await
+}
+
 /// What's in a list, the newest first.
 pub async fn records(list: &List) -> laravel::Result<Vec<Record>> {
     Record::query()
