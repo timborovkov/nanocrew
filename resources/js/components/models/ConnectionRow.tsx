@@ -18,6 +18,7 @@ import { Button } from '@/components/ui/button';
 import { buttonVariants } from '@/components/ui/button-variants';
 import { CHATGPT_USAGE } from '@/lib/providers';
 import type { Connection, Provider } from '@/lib/types';
+import { replace } from '@/lib/focus';
 
 const EDIT: Partial<Record<Provider, string>> = {
     compatible: 'Change',
@@ -30,17 +31,25 @@ export default function ConnectionRow({ connection }: { connection: Connection }
     const test = useForm({ address: '', key: '' });
     const isChatGpt = connection.provider === 'chat_gpt';
     const problem = test.errors.key ?? test.errors.address;
+    const editId = `edit-connection-${connection.id}`;
+
+    function stopEditing() {
+        replace(
+            () => setEditing(false),
+            () => document.getElementById(editId),
+        );
+    }
 
     if (editing) {
         return (
             <li>
                 {isChatGpt ? (
-                    <ChatGptSignIn connection={connection} onClose={() => setEditing(false)} />
+                    <ChatGptSignIn connection={connection} onClose={stopEditing} />
                 ) : (
                     <ConnectionForm
                         provider={connection.provider}
                         connection={connection}
-                        onClose={() => setEditing(false)}
+                        onClose={stopEditing}
                     />
                 )}
             </li>
@@ -77,7 +86,7 @@ export default function ConnectionRow({ connection }: { connection: Connection }
                 >
                     {test.processing ? 'Testing' : 'Test'}
                 </Button>
-                <Button variant="ghost" size="sm" onClick={() => setEditing(true)}>
+                <Button id={editId} variant="ghost" size="sm" onClick={() => setEditing(true)}>
                     {EDIT[connection.provider] ?? 'Replace key'}
                 </Button>
                 <RemoveConnection connection={connection} />

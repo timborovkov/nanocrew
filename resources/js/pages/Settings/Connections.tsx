@@ -17,6 +17,7 @@ import type { App, Found, Preset } from '@/lib/connections';
 import { registrarOf } from '@/lib/registrars';
 import type { RegisteredApp, Registrar } from '@/lib/registrars';
 import type { Pickable, Server, SharedProps } from '@/lib/types';
+import { replace } from '@/lib/focus';
 
 interface Props {
     servers: Server[];
@@ -47,8 +48,22 @@ export default function Connections(props: Props) {
     const sameThere = composio.on ? managedOf(adding?.app) : undefined;
 
     function close() {
-        setAdding(null);
-        setManaged(null);
+        const opener = adding?.app ? `app-${adding.app.id}` : 'own-address';
+
+        replace(
+            () => {
+                setAdding(null);
+                setManaged(null);
+            },
+            () => document.getElementById(opener),
+        );
+    }
+
+    function leaveComposio() {
+        replace(
+            () => setAtComposio(null),
+            () => document.getElementById('open-composio'),
+        );
     }
 
     return (
@@ -86,7 +101,7 @@ export default function Connections(props: Props) {
                     search={atComposio}
                     onSearch={setAtComposio}
                     onPick={setManaged}
-                    onClose={() => setAtComposio(null)}
+                    onClose={leaveComposio}
                 />
             ) : (
                 <Overview {...props} onPick={setAdding} onComposio={setAtComposio} />

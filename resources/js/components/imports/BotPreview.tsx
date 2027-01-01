@@ -7,6 +7,7 @@ import { Button } from '@/components/ui/button';
 import { choose, count, startOf, whatItHas } from '@/lib/imports';
 import type { Chosen, NewBot } from '@/lib/imports';
 import { reveal } from '@/lib/reveal';
+import { takeFocus } from '@/lib/focus';
 
 interface Props {
     bot: NewBot;
@@ -110,7 +111,7 @@ function Instructions({ bot: { name, job }, isRead, onRead }: InstructionsProps)
             {/* Without a box that scrolls, where the end could go unseen... */}
             <p
                 tabIndex={-1}
-                ref={isRead && startOf(job) ? focus : undefined}
+                ref={isRead && startOf(job) ? takeFocus : undefined}
                 className="rounded-lg border p-3 text-body-sm wrap-anywhere whitespace-pre-wrap outline-none"
             >
                 {start === undefined ? reveal(job) : `${reveal(start)}…`}
@@ -132,9 +133,4 @@ function Instructions({ bot: { name, job }, isRead, onRead }: InstructionsProps)
             )}
         </section>
     );
-}
-
-/** The button that opened them is gone. */
-function focus(text: HTMLElement | null) {
-    text?.focus();
 }
