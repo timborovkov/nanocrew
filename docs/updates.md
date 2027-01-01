@@ -51,6 +51,15 @@ To go back, run `git checkout` with that commit and `docker compose build` in pl
 
 To move from your own build to releases, take `COMPOSE_FILE` and `COMPOSE_PATH_SEPARATOR` out of `.env`, and update as above. Only do that when the latest release is newer than the last time you ran `git pull`. An older one doesn't know what your database already has.
 
+## From 0.3.3 to the next version
+
+[Questions with options](slack.md#when-a-nano-asks-you-something) can have buttons in Slack. If you set up Slack before, do this once. Until then they stay text, and you answer with a number.
+
+1. In the [app's settings](https://api.slack.com/apps), turn on **Interactivity** under Interactivity & Shortcuts, and save. It asks for no address, because the app uses Socket Mode. You don't have to install it again.
+2. In Nanocrew, open Settings, then Messaging, then the Slack app, and turn on **Buttons for questions**.
+
+If nothing comes of pressing a button, or Slack shows a warning beside it, check the first step. Your number or your own words still work.
+
 ## From 0.3.1 to 0.3.2
 
 Your nanos can now answer in [Telegram groups](telegram.md#in-a-group), [Slack channels](slack.md#in-a-channel), [Teams channels and group chats](teams.md#in-a-channel-or-group-chat) and [Lark groups](lark.md#in-a-group). Files they give you arrive in Telegram, Slack, WhatsApp and Lark too. Telegram and WhatsApp need nothing for that. If you set up one of the others before, do this once. Until then it works as before, in your own chat only and with links to files:

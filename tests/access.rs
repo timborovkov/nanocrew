@@ -329,6 +329,7 @@ const ROUTES: &[(&str, Who)] = &[
     ("PUT /settings/messaging/bot", Installer),
     ("DELETE /settings/messaging/bot", Installer),
     ("PUT /settings/messaging/apps/slack", Installer),
+    ("PATCH /settings/messaging/apps/slack", Installer),
     ("PUT /settings/messaging/apps/whatsapp", Installer),
     ("PUT /settings/messaging/apps/teams", Installer),
     ("PUT /settings/messaging/apps/lark", Installer),
