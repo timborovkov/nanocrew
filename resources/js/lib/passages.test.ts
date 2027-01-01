@@ -76,11 +76,11 @@ describe('piecesOf', () => {
         );
 
     test('leaves what was there alone as more is written', () => {
-        expect(textsOf('One.\n\nTwo:\n\n- a\n\n**Three** is next.\n\nFo')).toEqual([
+        expect(textsOf('One.\n\nTwo:\n\n- a\n\n**Three** is next.\n\nF')).toEqual([
             'One.\n\n',
             'Two:\n\n- a\n\n',
             '**Three** is next.\n\n',
-            'Fo',
+            'F',
         ]);
     });
 
