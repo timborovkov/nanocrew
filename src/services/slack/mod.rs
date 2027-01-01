@@ -27,6 +27,15 @@ const SEND_TIMEOUT: Duration = Duration::from_secs(120);
 /// How many characters one message holds.
 pub const MOST_CHARS: usize = 12_000;
 
+/// How much fits on a button.
+const MOST_ON_A_BUTTON: usize = 75;
+
+/// How much a notification gets of a message with blocks. With its signs written out, a changed one holds 4,000.
+const MOST_IN_A_NOTICE: usize = 700;
+
+/// How the name of an option's button starts.
+pub const PICK: &str = "pick";
+
 /// How many messages to look back at after the line was down.
 const MOST_MISSED: u32 = 100;
 
@@ -112,6 +121,56 @@ impl Api {
         }
 
         self.post("chat.postMessage", &body).await.map(drop)
+    }
+
+    /// Ask something in a private chat, with a button for each of these: what it says, and what it sends. `notice` is
+    /// what notifications show. Returns what the message is called there.
+    pub async fn offer(
+        &self,
+        chat: &str,
+        markdown: &str,
+        notice: &str,
+        buttons: &[(String, String)],
+    ) -> Result<Option<String>, Refusal> {
+        let elements: Vec<_> = buttons
+            .iter()
+            .enumerate()
+            .map(|(index, (label, value))| {
+                json!({
+                    "type": "button",
+                    "action_id": format!("{PICK}-{index}"),
+                    "text": { "type": "plain_text", "text": cut(label, MOST_ON_A_BUTTON), "emoji": false },
+                    "value": value,
+                })
+            })
+            .collect();
+        let mut body = with_blocks(
+            chat,
+            markdown,
+            notice,
+            &json!({ "type": "actions", "elements": elements }),
+        );
+        body["unfurl_links"] = false.into();
+        body["unfurl_media"] = false.into();
+        let answer = self.post("chat.postMessage", &body).await?;
+
+        Ok(answer["ts"].as_str().map(ToOwned::to_owned))
+    }
+
+    /// Take the buttons off what `offer` sent, and say this in their place.
+    pub async fn close(
+        &self,
+        chat: &str,
+        message: &str,
+        markdown: &str,
+        notice: &str,
+        note: &str,
+    ) -> Result<(), Refusal> {
+        let note = json!({ "type": "section", "text": { "type": "plain_text", "text": note, "emoji": false } });
+        let mut body = with_blocks(chat, markdown, notice, &note);
+        body["ts"] = message.into();
+
+        self.post("chat.update", &body).await.map(drop)
     }
 
     /// Send a file. Slack says where it goes, and shows it once it's told that it's there.
@@ -261,6 +320,30 @@ impl Caller for Api {
             .filter_map(|message| incoming::from_chat(message, chat))
             .collect())
     }
+}
+
+/// A message with this below its text. Slack doesn't take blocks beside `markdown_text`, and shows `text` in
+/// notifications.
+fn with_blocks(chat: &str, markdown: &str, notice: &str, below: &Value) -> Value {
+    // Or a name between those signs would call people...
+    let notice = cut(notice, MOST_IN_A_NOTICE)
+        .replace('&', "&amp;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;");
+
+    json!({
+        "channel": chat,
+        "text": notice,
+        "blocks": [{ "type": "markdown", "text": markdown }, below],
+    })
+}
+
+fn cut(text: &str, most: usize) -> String {
+    if text.chars().count() <= most {
+        return text.to_owned();
+    }
+
+    text.chars().take(most - 1).chain(['…']).collect()
 }
 
 fn read(response: Result<Response, client::Error>) -> Result<Value, Refusal> {

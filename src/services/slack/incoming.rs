@@ -1,12 +1,16 @@
 use serde_json::Value;
 
-use super::Api;
+use super::{Api, PICK};
 use crate::services::chat_apps::{Attached, Incoming};
 use crate::services::chat_text::without_name;
 
 /// Read a message from what came in on the line, if someone from this workspace wrote it to the bot, alone or by naming
-/// it in a channel.
+/// it in a channel. Or the button they pressed in its own chat with them.
 pub fn from_line(payload: &Value, workspace: &str, bot: &str) -> Option<Incoming> {
+    if payload["type"] == "block_actions" {
+        return from_press(payload, workspace);
+    }
+
     let event = &payload["event"];
     let is_ours = payload["team_id"] == workspace && payload["is_ext_shared_channel"] != true;
 
@@ -26,6 +30,35 @@ pub fn from_line(payload: &Value, workspace: &str, bot: &str) -> Option<Incoming
     }
 
     from_chat(event, channel)
+}
+
+/// Read a pressed option. Others could press in a channel, so nothing there counts.
+fn from_press(payload: &Value, workspace: &str) -> Option<Incoming> {
+    let user = &payload["user"];
+    let chat = payload["channel"]["id"].as_str().filter(|id| id.starts_with('D'))?;
+    let action = &payload["actions"][0];
+    let is_ours = payload["team"]["id"] == workspace && (user["team_id"].is_null() || user["team_id"] == workspace);
+    let is_pick = action["action_id"].as_str().is_some_and(|id| id.starts_with(PICK));
+
+    if !is_ours || !is_pick {
+        return None;
+    }
+
+    let moment = action["action_ts"].as_str().filter(|ts| is_number(ts))?;
+
+    Some(Incoming {
+        sender: user["id"].as_str()?.to_owned(),
+        chat: chat.to_owned(),
+        // It has no name of its own, and a message could be from the same moment...
+        message: format!("{PICK}-{moment}"),
+        words: String::new(),
+        forwarded: false,
+        files: Vec::new(),
+        moment: moment.to_owned(),
+        name: None,
+        among_others: false,
+        pressed: Some(action["value"].as_str()?.to_owned()),
+    })
 }
 
 /// Read a message in a channel that names the bot. The answer goes in a thread under it, or in the one it's in.
@@ -82,6 +115,7 @@ pub fn from_chat(message: &Value, chat: &str) -> Option<Incoming> {
         moment: moment.to_owned(),
         name: None,
         among_others: false,
+        pressed: None,
     })
 }
 
@@ -225,6 +259,41 @@ mod tests {
 
         assert!(named(json!({ "channel": "D1" })).is_none());
         assert!(named(json!({ "bot_id": "B2" })).is_none());
+    }
+
+    #[test]
+    fn only_a_pressed_option_in_their_own_chat_counts() {
+        let press = |parts: Value| {
+            let mut sent = json!({
+                "type": "block_actions", "team": { "id": "T1" }, "user": { "id": "U1", "team_id": "T1" },
+                "channel": { "id": "D1" },
+                "actions": [{ "action_id": "pick-1", "value": "x:1", "action_ts": "1766600000.000100" }],
+            });
+
+            for (name, value) in parts.as_object().cloned().unwrap_or_default() {
+                sent[name] = value;
+            }
+
+            from_line(&sent, "T1", "UBOT")
+        };
+        let read = press(json!({})).expect("a press");
+        assert_eq!(
+            (&*read.sender, &*read.chat, read.pressed.as_deref()),
+            ("U1", "D1", Some("x:1"))
+        );
+
+        for other in [
+            json!({ "channel": { "id": "C1" } }),
+            json!({ "channel": null }),
+            json!({ "team": { "id": "T2" } }),
+            json!({ "team": null }),
+            json!({ "user": { "id": "U1", "team_id": "T2" } }),
+            json!({ "actions": [] }),
+            json!({ "actions": [{ "action_id": "else", "value": "x:1", "action_ts": "1766600000.000100" }] }),
+            json!({ "actions": [{ "action_id": "pick-1", "value": "x:1", "action_ts": "now" }] }),
+        ] {
+            assert!(press(other.clone()).is_none(), "{other}");
+        }
     }
 
     #[test]

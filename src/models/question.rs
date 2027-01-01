@@ -63,11 +63,14 @@ pub struct QuestionMessage {
     pub id: u64,
     pub question_id: u64,
     pub telegram_account_id: Option<u64>,
+    pub chat_account_id: Option<u64>,
     /// What its buttons send back.
     #[serde(skip)]
     pub token: String,
     /// The message there, as that app names it, once it has arrived.
     pub sent_as: Option<String>,
+    /// What it says, in Markdown, for an app that wants all of it again to take the buttons off.
+    pub text: Option<String>,
     /// Whether its buttons are gone, or on their way out.
     #[default]
     pub settled: bool,

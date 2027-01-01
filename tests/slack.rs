@@ -7,7 +7,9 @@ use app::actions::chat_apps::{accounts, inbox, setup};
 use app::actions::nanos::open_conversation;
 use app::actions::runs;
 use app::ai::NanoAgent;
-use app::models::{ChatAccount, ChatApp, ChatKind, ChatOutgoing, Nano, Run, RunStatus, Skill, Trigger, User};
+use app::models::{
+    ChatAccount, ChatApp, ChatKind, ChatOutgoing, Nano, Question, QuestionStatus, Run, RunStatus, Skill, Trigger, User,
+};
 use app::services::chat_apps::Api;
 use app::services::sandbox::Sandbox;
 use app::services::slack::incoming;
@@ -114,6 +116,7 @@ impl Slack {
 
                         json!({ "ok": true, "upload_url": "https://files.slack.com/upload/v1/x", "file_id": "F1" })
                     }
+                    "chat.postMessage" => json!({ "ok": true, "channel": "DUADA", "ts": "1766600000.000900" }),
                     "conversations.history" => json!({ "ok": true, "messages": [] }),
                     _ => json!({ "ok": true }),
                 })
@@ -151,7 +154,13 @@ impl Slack {
     fn texts(&self) -> Vec<String> {
         self.calls("chat.postMessage")
             .iter()
-            .map(|body| body["markdown_text"].as_str().unwrap_or_default().to_owned())
+            .map(|body| {
+                let text = body["markdown_text"].as_str();
+
+                text.or_else(|| body["blocks"][0]["text"].as_str())
+                    .unwrap_or_default()
+                    .to_owned()
+            })
             .collect()
     }
 
@@ -178,6 +187,39 @@ impl Slack {
     fn text(&self, from: &str, text: &str) -> Value {
         self.message(from, text, json!({}))
     }
+
+    /// The buttons of the latest message that had any.
+    fn buttons(&self) -> Vec<Value> {
+        let sent = self.calls("chat.postMessage");
+        let with_buttons = sent.iter().rev().find(|body| body["blocks"].is_array());
+
+        with_buttons
+            .and_then(|body| body["blocks"][1]["elements"].as_array().cloned())
+            .unwrap_or_default()
+    }
+
+    /// What took the place of the latest buttons.
+    fn closed_with(&self) -> Option<String> {
+        let changed = self.calls("chat.update").pop()?;
+
+        changed["blocks"][1]["text"]["text"].as_str().map(ToOwned::to_owned)
+    }
+
+    /// What Slack sends when someone presses one.
+    fn press(&self, from: &str, button: &Value) -> Value {
+        let mut sent = self.sent.lock().expect("lock");
+        *sent += 1;
+
+        json!({
+            "type": "block_actions", "api_app_id": "A0001", "team": { "id": "T1", "domain": "crew" },
+            "user": { "id": from, "team_id": "T1" }, "channel": { "id": format!("D{from}"), "name": "directmessage" },
+            "container": { "type": "message", "message_ts": "1766600000.000900", "channel_id": format!("D{from}") },
+            "actions": [{
+                "type": "button", "action_id": button["action_id"], "block_id": "b1", "value": button["value"],
+                "action_ts": format!("{}.{:06}", laravel::now().timestamp().as_second(), *sent),
+            }],
+        })
+    }
 }
 
 /// The install's owner, with a nano and Slack set up.
@@ -193,6 +235,7 @@ async fn install(trusted: bool) -> laravel::Result<(User, Nano)> {
         app: "A0001",
         bot: "UBOT",
         encrypted_tokens: encrypt_string(&tokens)?,
+        buttons: true,
     })
     .await?;
 
@@ -269,6 +312,16 @@ async fn runs_of(nano: &Nano) -> laravel::Result<Vec<Run>> {
         .order_by(Run::id.asc())
         .get()
         .await
+}
+
+fn ask_for_a_colour() -> Reply {
+    let question = json!({ "question": "Which <colour>?", "options": [{ "label": "Red" }, { "label": "Blue" }] });
+
+    Reply::call("ask_question", question)
+}
+
+async fn asked() -> laravel::Result<Question> {
+    Question::query().order_by(Question::id.desc()).first_or_fail().await
 }
 
 fn tokens() -> Value {
@@ -812,6 +865,15 @@ async fn it_hears_messages_and_says_they_arrived(_app: Application) -> laravel::
         json!({ "type": "slash_commands", "envelope_id": "e2", "payload": {} }),
     )
     .await;
+    let button = json!({ "action_id": "pick-0", "value": "x:0" });
+    say(
+        &mut theirs,
+        json!({
+            "type": "interactive", "envelope_id": "e3", "accepts_response_payload": true,
+            "payload": slack.press(ADA, &button),
+        }),
+    )
+    .await;
     say(
         &mut theirs,
         json!({ "type": "disconnect", "reason": "refresh_requested" }),
@@ -820,7 +882,7 @@ async fn it_hears_messages_and_says_they_arrived(_app: Application) -> laravel::
 
     assert_eq!(hear(&app, &api, &mut ours).await?, Ended::Closing);
 
-    for receipt in ["e1", "e2"] {
+    for receipt in ["e1", "e2", "e3"] {
         let heard = theirs.next().await.expect("an answer").expect("a message");
         assert_eq!(
             heard.to_text().expect("text"),
@@ -829,8 +891,8 @@ async fn it_hears_messages_and_says_they_arrived(_app: Application) -> laravel::
     }
 
     let saved: Vec<String> = db::table("chat_incoming").order_by("id").pluck("payload").await?;
-    assert_eq!(saved.len(), 2, "{saved:?}");
-    assert!(saved[0].contains("Missed") && saved[1].contains("Hi"));
+    assert_eq!(saved.len(), 3, "{saved:?}");
+    assert!(saved[0].contains("Missed") && saved[1].contains("Hi") && saved[2].contains("x:0"));
 
     // Next time it only asks for what came after that...
     let account = accounts::by_sender(ChatKind::Slack, ADA).await?.expect("linked");
@@ -1020,6 +1082,314 @@ async fn files_it_gives_arrive_where_it_was_asked(app: Application) -> laravel::
     assert_eq!(slack.calls("files.completeUploadExternal").len(), 2);
     assert_eq!(app_here().await?.send_after, None);
     assert_eq!(app_here().await?.problem, None);
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn an_option_is_pressed_like_in_the_app_and_counts_once(app: Application) -> laravel::Result<()> {
+    let slack = Slack::start();
+    let _model = NanoAgent::fake()
+        .script([ask_for_a_colour(), Reply::text("Both are in stock.")])
+        .reply("Blue it is.")
+        .prevent_stray_prompts();
+    let (_, nano) = install(false).await?;
+    link(&nano).await?;
+
+    take(&app, &nano, slack.text(ADA, "Paint the door")).await?;
+    assert_eq!(
+        slack.texts(),
+        [
+            "Both are in stock.",
+            "Which \\<colour>?\n1. Red\n2. Blue\n\nPress an option, or answer in your own words.",
+        ]
+    );
+    let sent = slack.calls("chat.postMessage").pop().expect("a question");
+    assert_eq!(sent["text"], "Which &lt;colour&gt;?\n1. Red\n2. Blue");
+    assert_eq!(sent.get("markdown_text"), None);
+    let buttons = slack.buttons();
+    let labels: Vec<_> = buttons.iter().map(|button| button["text"]["text"].clone()).collect();
+    assert_eq!(labels, ["1. Red", "2. Blue"]);
+    assert_ne!(buttons[0]["action_id"], buttons[1]["action_id"]);
+
+    // Someone else's press does nothing, whether they're linked or not...
+    take(&app, &nano, slack.press(STRANGER, &buttons[1])).await?;
+    assert!(slack.last_text().contains("only answers people who linked"));
+    let stranger = User::factory().create().await?;
+    let theirs = add_nano(&stranger, "Bob", false).await?;
+    let mut account = create!(ChatAccount {
+        kind: ChatKind::Slack,
+        user_id: stranger.id,
+        sender: STRANGER,
+        chat: "DUSTRANGER",
+        name: "Eve",
+        nano_id: Some(theirs.id),
+        notices: true,
+        read_up_to: "",
+    })
+    .await?;
+    take(&app, &nano, slack.press(STRANGER, &buttons[1])).await?;
+    assert_eq!(slack.last_text(), "This question is for someone else.");
+    update!(account { nano_id: None::<u64> }).await?;
+    assert_eq!(asked().await?.status, QuestionStatus::Open);
+
+    let press = slack.press(ADA, &buttons[1]);
+    take(&app, &nano, press.clone()).await?;
+    assert_eq!(slack.last_text(), "Blue it is.");
+    assert_eq!(slack.closed_with().as_deref(), Some("You picked: Blue"));
+    let changed = &slack.calls("chat.update")[0];
+    assert_eq!(
+        (&changed["channel"], &changed["ts"], &changed["blocks"][0]),
+        (&json!("DUADA"), &json!("1766600000.000900"), &sent["blocks"][0])
+    );
+    let question = asked().await?;
+    assert_eq!((question.status, question.picked), (QuestionStatus::Answered, Some(1)));
+    let run = runs_of(&nano).await?.pop().expect("a run");
+    assert_eq!(
+        (run.trigger, run.prompt.as_str(), run.picked.as_deref(), run.question_id),
+        (Trigger::Message, "", Some("Blue"), Some(question.id))
+    );
+
+    // Neither Slack sending it again nor another press counts...
+    take(&app, &nano, press).await?;
+    assert_eq!(slack.last_text(), "Blue it is.");
+    take(&app, &nano, slack.press(ADA, &buttons[0])).await?;
+    assert_eq!(slack.last_text(), "This question is closed.");
+    assert_eq!(runs_of(&nano).await?.len(), 2);
+    assert_eq!(slack.calls("chat.update").len(), 1);
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn buttons_go_away_however_a_question_is_closed(app: Application) -> laravel::Result<()> {
+    let slack = Slack::start();
+    let _model = NanoAgent::fake()
+        .script([ask_for_a_colour(), Reply::text("Both are in stock.")])
+        .reply("Red it is.")
+        .script([ask_for_a_colour(), Reply::text("And the wall?")])
+        .reply("Green it is.")
+        .script([ask_for_a_colour(), Reply::text("And the roof?")])
+        .reply("Red again.")
+        .prevent_stray_prompts();
+    let (user, nano) = install(false).await?;
+    link(&nano).await?;
+    let click = async |question: &Question| {
+        app.post(format!("/questions/{}/answer", question.id))
+            .acting_as(&user)
+            .json(json!({ "option": 0 }))
+            .await
+            .assert_redirect();
+    };
+
+    take(&app, &nano, slack.text(ADA, "Paint the door")).await?;
+    click(&asked().await?).await;
+    settle(&nano).await?;
+    send_all(&app).await?;
+    assert_eq!(slack.closed_with().as_deref(), Some("You picked: Red"));
+
+    take(&app, &nano, slack.text(ADA, "Now the wall")).await?;
+    take(&app, &nano, slack.text(ADA, "Green")).await?;
+    assert_eq!(slack.closed_with().as_deref(), Some("You wrote something else"));
+    assert_eq!(asked().await?.status, QuestionStatus::PassedOver);
+
+    // One that's closed before it leaves never does...
+    receive(&slack.text(ADA, "Now the roof")).await?;
+    handle(&app).await?;
+    settle(&nano).await?;
+    click(&asked().await?).await;
+    send_all(&app).await?;
+    assert_eq!(slack.last_text(), "And the roof?");
+    assert_eq!(slack.calls("chat.update").len(), 2);
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_question_stays_text_where_buttons_would_not_work(app: Application) -> laravel::Result<()> {
+    let slack = Slack::start();
+    let asks = || [ask_for_a_colour(), Reply::text("Tell me.")];
+    let _model = NanoAgent::fake()
+        .script(asks())
+        .script(asks())
+        .script(asks())
+        .prevent_stray_prompts();
+    let (_, nano) = install(false).await?;
+    link(&nano).await?;
+    let in_words = "Which \\<colour>?\n1. Red\n2. Blue\n\nAnswer with a number, or in your own words.";
+
+    // Anyone in a channel could press one...
+    let mut mention = slack.text(ADA, "<@UBOT> paint the door");
+    mention["event"]["type"] = json!("app_mention");
+    mention["event"]["channel"] = json!("C1");
+    take(&app, &nano, mention).await?;
+    assert_eq!(slack.last_text(), format!("Tell me.\n\n{in_words}"));
+
+    // Slack doesn't take them...
+    slack.answer(
+        "chat.postMessage",
+        200,
+        json!({ "ok": true, "ts": "1766600000.000800" }),
+    );
+    slack.answer(
+        "chat.postMessage",
+        200,
+        json!({ "ok": false, "error": "invalid_blocks" }),
+    );
+    take(&app, &nano, slack.text(ADA, "Paint the wall")).await?;
+    assert_eq!(slack.last_text(), in_words);
+
+    // The app in Slack doesn't send presses, as one from before this...
+    let mut old = app_here().await?;
+    update!(old { buttons: false }).await?;
+    take(&app, &nano, slack.text(ADA, "Paint the roof")).await?;
+    assert_eq!(slack.last_text(), format!("Tell me.\n\n{in_words}"));
+    let last = slack.calls("chat.postMessage").pop().expect("a question");
+    assert!(last["blocks"].is_null());
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn news_about_a_question_has_buttons_unless_it_is_private(app: Application) -> laravel::Result<()> {
+    let slack = Slack::start();
+    let asks = || [ask_for_a_colour(), Reply::text("Tell me.")];
+    let _model = NanoAgent::fake()
+        .script(asks())
+        .script(asks())
+        .reply("Red it is.")
+        .prevent_stray_prompts();
+    let (mut user, ada) = install(false).await?;
+    let bo = add_nano(&user, "Bo", false).await?;
+    link(&ada).await?;
+    let ask = async |text: &str| -> laravel::Result<()> {
+        runs::enqueue(&bo, app::testing::owner(&bo).await?, Trigger::Message, text).await?;
+        settle(&bo).await?;
+        send_all(&app).await
+    };
+
+    ask("Paint the door").await?;
+    assert!(
+        slack.last_text().contains("A nano has a question for you."),
+        "{}",
+        slack.last_text()
+    );
+    assert!(slack.buttons().is_empty());
+
+    update!(user {
+        private_notifications: false
+    })
+    .await?;
+    ask("Paint the wall").await?;
+    let news = slack.last_text();
+    assert!(
+        news.starts_with(
+            "**Bo: has a question**\n\nWhich \\<colour>?\n1. Red\n2. Blue\n\nPress an option, or answer in your own \
+             words in the app:\n\n<http"
+        ),
+        "{news}"
+    );
+
+    // The nano that asked goes on, not the one they write to here...
+    take(&app, &bo, slack.press(ADA, &slack.buttons()[0])).await?;
+    assert_eq!(slack.last_text(), "**Bo**\n\nRed it is.");
+    assert!(runs_of(&ada).await?.is_empty());
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_press_does_not_wait_for_files(app: Application) -> laravel::Result<()> {
+    let slack = Slack::start();
+    let _model = NanoAgent::fake()
+        .script([ask_for_a_colour(), Reply::text("Tell me.")])
+        .reply("Red it is.")
+        .prevent_stray_prompts();
+    let (_, nano) = install(true).await?;
+    link(&nano).await?;
+    take(&app, &nano, slack.text(ADA, "Paint the door")).await?;
+
+    receive(&slack.message(
+        ADA,
+        "Read this",
+        json!({ "subtype": "file_share", "files": [
+            { "name": "a.txt", "url_private": "https://files.slack.com/a" },
+        ] }),
+    ))
+    .await?;
+    receive(&slack.press(ADA, &slack.buttons()[0])).await?;
+
+    // Only the tick that leaves files alone...
+    app.tick("handle-chat-apps").await?;
+    assert_eq!(asked().await?.status, QuestionStatus::Answered);
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_press_never_approves_anything(app: Application) -> laravel::Result<()> {
+    let slack = Slack::start();
+    let _model = NanoAgent::fake()
+        .script([ask_for_a_colour(), Reply::text("Tell me.")])
+        .script([Reply::call("run_command", json!({ "command": "rm -r paint" }))])
+        .prevent_stray_prompts();
+    let (_, nano) = install(false).await?;
+    link(&nano).await?;
+
+    take(&app, &nano, slack.text(ADA, "Paint the door")).await?;
+    let buttons = slack.buttons();
+    take(&app, &nano, slack.press(ADA, &buttons[0])).await?;
+    take(&app, &nano, slack.press(ADA, &buttons[0])).await?;
+
+    let asks = slack.texts().into_iter().any(|text| text.contains("/approvals?card="));
+    assert!(asks);
+    assert_eq!(runs_of(&nano).await?.pop().expect("a run").status, RunStatus::Waiting);
+    assert!(slack.calls("chat.postMessage").last().expect("sent")["blocks"].is_null());
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn whoever_set_it_up_turns_buttons_on(app: Application) -> laravel::Result<()> {
+    let slack = Slack::start();
+    let (user, _) = install(true).await?;
+    let choose = async |buttons: bool| {
+        app.patch("/settings/messaging/apps/slack")
+            .acting_as(&user)
+            .json(json!({ "buttons": buttons }))
+            .await
+            .assert_redirect_to("/settings/messaging");
+    };
+    let save = async || {
+        app.put("/settings/messaging/apps/slack")
+            .acting_as(&user)
+            .form(tokens())
+            .await
+            .assert_redirect_to("/settings/messaging");
+    };
+
+    // New tokens of the same app leave it as it is...
+    choose(false).await;
+    save().await;
+    assert!(!app_here().await?.buttons);
+    app.get("/settings/messaging")
+        .acting_as(&user)
+        .await
+        .assert_inertia()
+        .equals("slackApp.buttons", false);
+    choose(true).await;
+    assert!(app_here().await?.buttons);
+
+    // One that was made anew sends presses...
+    choose(false).await;
+    slack.answer("bots.info", 200, json!({ "ok": true, "bot": { "app_id": "A0002" } }));
+    slack.answer(
+        "apps.connections.open",
+        200,
+        json!({ "ok": true, "url": "wss://wss-primary.slack.com/link/?ticket=t&app_id=A0002" }),
+    );
+    save().await;
+    assert!(app_here().await?.buttons);
 
     Ok(())
 }

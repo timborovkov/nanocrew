@@ -369,6 +369,7 @@ async fn news_is_only_a_title_and_a_link(_app: Application) -> laravel::Result<(
         "What she found",
         "https://crew.test/nanos/1",
         &[],
+        None,
     )
     .await?;
     let waiting = ChatOutgoing::query().first_or_fail().await?;

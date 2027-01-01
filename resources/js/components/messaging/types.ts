@@ -18,6 +18,8 @@ export interface ChatApp {
     /** The phone company, for text messages. */
     carrier: Carrier | null;
     callback: Callback | null;
+    /** Whether questions have buttons there, for whoever set it up. */
+    buttons: boolean;
     /** Whether anything came from there yet, for whoever set it up. */
     heard: boolean;
     /** Why it doesn't work, for whoever set it up. */

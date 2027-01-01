@@ -481,7 +481,7 @@ async fn nothing_is_sent_after_a_day_of_silence(app: Application) -> laravel::Re
     let (user, nano) = install().await?;
     let mut account = link(&nano).await?;
     let notify = async || {
-        app::actions::chat_apps::replies::notify((&user).into(), Some(&nano), "Done", "All of it", "/", &[]).await
+        app::actions::chat_apps::replies::notify((&user).into(), Some(&nano), "Done", "All of it", "/", &[], None).await
     };
 
     notify().await?;

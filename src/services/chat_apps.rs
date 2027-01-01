@@ -56,6 +56,9 @@ pub struct Incoming {
     /// bot, and then `chat` is where to answer.
     #[serde(default)]
     pub among_others: bool,
+    /// What a button sent, if they pressed one instead of writing. There are no words then.
+    #[serde(default)]
+    pub pressed: Option<String>,
 }
 
 /// A file someone sent, which still has to be fetched.
