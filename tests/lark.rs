@@ -101,7 +101,17 @@ impl Lark {
                 } else if path.contains("contact/v3/users/") {
                     json!({ "code": 0, "data": { "user": { "name": "Ada L" } } })
                 } else if path.contains("container_id=") {
-                    json!({ "code": 0, "data": { "items": *past.lock().expect("lock") } })
+                    // One message a page, each named by its place...
+                    let past = past.lock().expect("lock");
+                    let page = path
+                        .split_once("page_token=")
+                        .map_or(0, |(_, page)| page.trim_end_matches('=').parse().expect("a page"));
+
+                    json!({ "code": 0, "data": {
+                        "items": past.get(page).into_iter().collect::<Vec<_>>(),
+                        "has_more": page + 1 < past.len(),
+                        "page_token": format!("{}==", page + 1),
+                    } })
                 } else {
                     json!({ "code": 0, "data": { "message_id": "om_x" } })
                 })
