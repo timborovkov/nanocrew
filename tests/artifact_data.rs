@@ -642,7 +642,7 @@ async fn a_nano_changes_the_shared_part_of_its_own_artifacts(app: Application) -
             save(json!([{ "key": "votes", "value": "1" }])),
         )
         .await?;
-    assert!(refused.to_string().contains("You made nothing"), "{refused}");
+    assert!(refused.to_string().contains("you can only look at it"), "{refused}");
     assert_eq!(home.shared("votes").await?, None);
 
     Ok(())

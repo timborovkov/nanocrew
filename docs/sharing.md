@@ -31,9 +31,9 @@ A nano can't share an artifact, only people can. In a shared space, that's whoev
 
 ### Guests
 
-Press **Create link** and send the link to whoever should join. You choose how many people it lets in and how long it works: one person within seven days, unless you pick something else. You see the link only once. Ending it keeps out whoever hasn't joined yet, and everyone who has stays.
+Under **Invite a guest**, pick what they may do, press **Create link** and send the link to whoever should join. You choose how many people it lets in and how long it works: one person within seven days, unless you press **Change**. You see the link only once. Ending it keeps out whoever hasn't joined yet, and everyone who has stays.
 
-You also choose what they may do. You can change that later for each guest:
+This is what each may do. You can change it later for each guest:
 
 | Guests who     | See it, and each change at once | Comment, and change what an HTML artifact saves | Write to the nano | Change the artifact and restore older versions | Invite others, decide what they may do, and delete it |
 | -------------- | ------------------------------- | ----------------------------------------------- | ----------------- | ---------------------------------------------- | ----------------------------------------------------- |
@@ -85,7 +85,7 @@ Guests who can use or edit an artifact can write to the nano that made it, and a
 - **You pay.** The nano answers with your model, and it counts towards your [limit on spending](costs.md#set-a-limit). "You" is whoever invited the guest, or let someone write who could only look before. Set a limit before you invite people.
 - **Each guest can write 30 times in 24 hours**, one message at a time, and all guests of an artifact together ten times as often. One message sets off a limited amount of work, and if something is left, the guest can write again. Change that under **Share**, or pick **None** and no guest can write. Whoever may share the artifact can change it, also for guests others pay for.
 - **The nano gets only this artifact.** It has no computer, memory, files, web, connected apps or saved logins there, and doesn't know its job or what it did for you. It can look at the artifact, change what it saves, and change the artifact itself for guests who can edit.
-- **Only you and the guest read what they write.** Each guest has a conversation of their own, and is told that you can read it. Press **Messages** beside their name. Nobody else in the space sees it, and it isn't in the nano's chat.
+- **Only you and the guest read what they write.** Each guest has a conversation of their own, and is told that you can read it. Pick **Read messages** in the menu beside their name. Nobody else in the space sees it, and it isn't in the nano's chat.
 - **You say yes or no**, never the guest. What they ask for goes ahead without asking, because it stays in this artifact, unless you have a rule that a tool asks first or is blocked. What waits for you is under Approvals, with the guest's name.
 - **A ChatGPT plan can't answer guests.** OpenAI doesn't allow one person's plan to be used for others. Use a model with an API key, or pick one as your backup.
 - When something fails, the guest only hears that it did. You see why.
@@ -94,7 +94,7 @@ Artifacts you shared with guests before this was possible have **None** until yo
 
 ### A public link
 
-The link shows the version you shared, until you share another one or choose to keep it up to date. Then whatever the nano saves is public at once, before you see it. Anyone who gets the link can read it, so turn it off when you're done.
+The link shows the version you shared, until you share another one or choose to keep it up to date. Then whatever the nano saves is public at once, before you see it. Anyone who gets the link can read it, so turn it off when you're done. It keeps working while the nano is archived.
 
 ### What stays in the space
 

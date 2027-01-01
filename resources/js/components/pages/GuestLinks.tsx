@@ -1,3 +1,6 @@
+import { LinkIcon } from 'lucide-react';
+
+import ShareRow from '@/components/pages/ShareRow';
 import { Button } from '@/components/ui/button';
 import { labelOf, leftOf } from '@/lib/guests';
 import type { GuestLink } from '@/lib/guests';
@@ -13,27 +16,29 @@ interface Props {
 export default function GuestLinks({ links, onEnd }: Props) {
     return (
         links.length > 0 && (
-            <ul aria-label="Links" className="divide-y rounded-xl border bg-card">
+            <ul aria-label="Links" className="space-y-2">
                 {links.map((link) => (
-                    <li key={link.id} className="flex items-center gap-2 px-3 py-2">
-                        <div className="min-w-0 flex-1">
-                            <p className="truncate text-body">
-                                Link from {reveal(link.inviter)}
-                                {link.by_guest && ', a guest'}, {shortTime(link.created_at)}
-                            </p>
-                            <p className="text-body-sm text-muted-foreground">
-                                {labelOf(link.role)}. {leftOf(link)}
-                            </p>
-                        </div>
-                        <Button
-                            variant="ghost"
-                            size="sm"
-                            aria-label={`End the link from ${shortTime(link.created_at)}`}
-                            onClick={() => onEnd(link.id)}
-                        >
-                            End
-                        </Button>
-                    </li>
+                    <ShareRow
+                        key={link.id}
+                        sign={
+                            <span className="flex size-8 shrink-0 items-center justify-center rounded-full bg-secondary text-muted-foreground">
+                                <LinkIcon className="size-4" />
+                            </span>
+                        }
+                        title={`Link from ${reveal(link.inviter)}${link.by_guest ? ', a guest' : ''}`}
+                        note={`${labelOf(link.role)}. ${leftOf(link)}`}
+                        actions={
+                            <Button
+                                variant="ghost"
+                                size="sm"
+                                className="text-muted-foreground"
+                                aria-label={`End the link from ${shortTime(link.created_at)}`}
+                                onClick={() => onEnd(link.id)}
+                            >
+                                End
+                            </Button>
+                        }
+                    />
                 ))}
             </ul>
         )

@@ -1,7 +1,7 @@
 import type { Kind } from '@/lib/artifacts';
 import type { FromOutside } from '@/lib/guests';
 import { reveal } from '@/lib/reveal';
-import type { ToolUse } from '@/lib/types';
+import type { Look, ToolUse } from '@/lib/types';
 
 export interface Series {
     name: string;
@@ -103,7 +103,7 @@ export interface OwnPage {
 
 export type NanoRole = 'viewer' | 'participant' | 'editor';
 
-export interface OtherNano {
+export interface OtherNano extends Look {
     id: number;
     name: string;
     role: NanoRole;

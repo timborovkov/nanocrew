@@ -16,6 +16,9 @@ use crate::models::{Nano, NanoRole, Page, PageNano};
 pub struct Card {
     id: u64,
     name: String,
+    glyph: u32,
+    color: String,
+    picture: Option<String>,
     role: NanoRole,
 }
 
@@ -24,7 +27,8 @@ pub async fn cards(page: &Page) -> laravel::Result<Vec<Card>> {
     let (page_id, maker) = (page.id, page.nano_id);
 
     db::query!(
-        "SELECT nanos.id, nanos.name, COALESCE(page_nanos.role, 'viewer') AS role FROM nanos
+        "SELECT nanos.id, nanos.name, nanos.glyph, nanos.color, nanos.picture,
+            COALESCE(page_nanos.role, 'viewer') AS role FROM nanos
         LEFT JOIN page_nanos ON page_nanos.nano_id = nanos.id AND page_nanos.page_id = {page_id}
         WHERE nanos.space_id = (SELECT space_id FROM nanos WHERE id = {maker}) AND nanos.id != {maker}
             AND nanos.archived_at IS NULL

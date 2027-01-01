@@ -79,7 +79,9 @@ export function meaningOf(role: GuestRole, nano: string, isApp: boolean): string
         : `They can also comment, and write to ${nano} about it.`;
 
     return {
-        viewer: 'They see it change and read the comments, and change nothing.',
+        viewer: isApp
+            ? 'They see it as it changes, with the comments and what it saved for everyone.'
+            : 'They see it as it changes, with the comments.',
         participant: uses,
         editor: `They can also have ${nano} change it, and go back to older versions. What they have it do runs for everyone who opens this, so only pick it for someone you trust.`,
         admin: 'They can also invite others, decide what guests may do, and delete this for everyone.',
@@ -92,7 +94,7 @@ const A_DAY = [0, 10, 30, 100, 500];
 export function limitsWith(now: number): { value: number; label: string }[] {
     return [...new Set([...A_DAY, now])]
         .sort((one, other) => one - other)
-        .map((value) => ({ value, label: value === 0 ? 'None' : String(value) }));
+        .map((value) => ({ value, label: value === 0 ? 'None' : `${value} a day` }));
 }
 
 /** How long a link works, in days, and for how many people. 0 is for no limit. */
@@ -116,8 +118,8 @@ export function leftOf({ most_uses: most, uses, expires_at: ends }: GuestLink): 
         most === null
             ? `${uses} joined`
             : most - uses === 1
-              ? 'For one more person'
-              : `For ${most - uses} more people`;
+              ? '1 more person'
+              : `${most - uses} more people`;
 
     return ends ? `${people}, until ${shortDate(ends)}` : people;
 }

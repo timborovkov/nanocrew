@@ -26,6 +26,7 @@ export function useGuestFeed(address: string): void {
                 'versions',
                 'guest',
                 'guestChat',
+                'managed',
                 'artifactData',
                 ...COMMENT_PROPS,
             ],

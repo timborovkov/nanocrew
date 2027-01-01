@@ -3,9 +3,11 @@ import { UsersIcon } from 'lucide-react';
 import { useState } from 'react';
 
 import ConfirmButton from '@/components/ConfirmButton';
+import Initial from '@/components/Initial';
 import GuestLinks from '@/components/pages/GuestLinks';
-import GuestRow from '@/components/pages/GuestRow';
+import GuestRow, { GUEST_SIGN } from '@/components/pages/GuestRow';
 import NewGuestLink from '@/components/pages/NewGuestLink';
+import ShareRow from '@/components/pages/ShareRow';
 import Problem from '@/components/Problem';
 import { Button } from '@/components/ui/button';
 import {
@@ -45,52 +47,15 @@ export default function ManageGuests({ page, isApp, nanoName, managed }: Props) 
             <DialogTrigger render={<Button variant="ghost" size="sm" />}>
                 <UsersIcon /> Guests
             </DialogTrigger>
-            <DialogContent>
-                <DialogHeader>
+            <DialogContent className="gap-5 sm:max-w-md sm:p-5">
+                <DialogHeader className="gap-1">
                     <DialogTitle>Guests</DialogTitle>
                     <DialogDescription>
-                        Everyone who joined with a link. The people who made this see them too.
+                        Invite people, and decide what they may do.
                     </DialogDescription>
                 </DialogHeader>
-                <ul className="divide-y rounded-xl border bg-card">
-                    {guests.map((guest) =>
-                        guest.role === 'admin' ? (
-                            <li key={guest.id} className="px-3 py-2">
-                                <p className="truncate text-body">{reveal(guest.name)}</p>
-                                <p className="text-body-sm text-muted-foreground">
-                                    {labelOf(guest.role)}
-                                    {guest.is_me && '. That’s you'}
-                                </p>
-                            </li>
-                        ) : (
-                            <GuestRow
-                                key={guest.id}
-                                guest={guest}
-                                roles={ROLES}
-                                isApp={isApp}
-                                hasLink={links.some(({ id }) => id === guest.link_id)}
-                                hasWritten={guest.role !== 'viewer'}
-                                onRole={(role) =>
-                                    router.patch(`${address}/guests/${guest.id}`, { role }, options)
-                                }
-                                onRemove={() =>
-                                    router.delete(`${address}/guests/${guest.id}`, options)
-                                }
-                            />
-                        ),
-                    )}
-                </ul>
-                <GuestLinks
-                    links={links}
-                    onEnd={(id) => router.delete(`${address}/links/${id}`, options)}
-                />
-                <Problem text={error} />
                 {payer ? (
                     <div className="space-y-3">
-                        <p className="text-body-sm text-muted-foreground">
-                            {payer} pays when those you invite write to {nanoName}, and can read
-                            what they write. They see {payer}’s name and yours before they join.
-                        </p>
                         <NewGuestLink
                             address={`${address}/links`}
                             only={['managed']}
@@ -98,6 +63,10 @@ export default function ManageGuests({ page, isApp, nanoName, managed }: Props) 
                             nanoName={nanoName}
                             open={links.map(({ id }) => id)}
                         />
+                        <p className="text-body-sm text-muted-foreground">
+                            They see {payer}’s name and yours before they join. {payer} pays when
+                            they write to {nanoName}, and can read that.
+                        </p>
                     </div>
                 ) : (
                     <p className="text-body-sm text-muted-foreground">
@@ -105,6 +74,46 @@ export default function ManageGuests({ page, isApp, nanoName, managed }: Props) 
                         write to the nano.
                     </p>
                 )}
+                <div className="space-y-2">
+                    <ul aria-label="Guests" className="space-y-2">
+                        {guests.map((guest) =>
+                            guest.role === 'admin' ? (
+                                <ShareRow
+                                    key={guest.id}
+                                    sign={
+                                        <Initial name={reveal(guest.name)} className={GUEST_SIGN} />
+                                    }
+                                    title={reveal(guest.name)}
+                                    note={`${labelOf(guest.role)}${guest.is_me ? '. That’s you' : ''}`}
+                                />
+                            ) : (
+                                <GuestRow
+                                    key={guest.id}
+                                    guest={guest}
+                                    roles={ROLES}
+                                    isApp={isApp}
+                                    hasLink={links.some(({ id }) => id === guest.link_id)}
+                                    hasWritten={guest.role !== 'viewer'}
+                                    onRole={(role) =>
+                                        router.patch(
+                                            `${address}/guests/${guest.id}`,
+                                            { role },
+                                            options,
+                                        )
+                                    }
+                                    onRemove={() =>
+                                        router.delete(`${address}/guests/${guest.id}`, options)
+                                    }
+                                />
+                            ),
+                        )}
+                    </ul>
+                    <GuestLinks
+                        links={links}
+                        onEnd={(id) => router.delete(`${address}/links/${id}`, options)}
+                    />
+                </div>
+                <Problem text={error} />
                 <div className="border-t pt-4">
                     <ConfirmButton
                         label="Delete this"

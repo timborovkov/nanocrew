@@ -3,8 +3,8 @@ import { useState } from 'react';
 import type { FormEvent } from 'react';
 
 import Choice from '@/components/Choice';
-import CopyLine from '@/components/CopyLine';
 import Field from '@/components/Field';
+import LinkLine from '@/components/pages/LinkLine';
 import Problem from '@/components/Problem';
 import { Button } from '@/components/ui/button';
 import { DAYS, meaningOf, ROLES, USES } from '@/lib/guests';
@@ -31,15 +31,18 @@ interface Props {
     open: number[];
     /** The props that list them. */
     only: string[];
+    /** Hears what the next link will give. */
+    onRole?: (role: GuestRole) => void;
 }
 
 /** A link only comes back from the request that makes it. */
-export default function NewGuestLink({ address, isApp, nanoName, open, only }: Props) {
+export default function NewGuestLink({ address, isApp, nanoName, open, only, onRole }: Props) {
     const { data, setData, transform, post, processing, errors, response } = useHttp<Terms, Made>({
         role: 'viewer',
         days: 7,
         most_uses: 1,
     });
+    const [hasTerms, setHasTerms] = useState(false);
     const [failure, setFailure] = useState<string>();
     // Once the new one is in the list, it's gone from there when it's used up or ended...
     const [listed, setListed] = useState<number>();
@@ -67,46 +70,65 @@ export default function NewGuestLink({ address, isApp, nanoName, open, only }: P
 
     return (
         <form onSubmit={make} className="space-y-3">
-            <div className="grid gap-3 sm:grid-cols-2">
-                <div className="sm:col-span-2">
-                    <Field label="They" hint={meaningOf(data.role, nanoName, isApp)}>
+            <div className="space-y-2">
+                <div className="flex items-center gap-2">
+                    <Choice
+                        aria-label="What they may do"
+                        className="min-w-0 flex-1"
+                        value={data.role}
+                        options={ROLES}
+                        onChange={(role) => {
+                            setData('role', role);
+                            onRole?.(role);
+                        }}
+                    />
+                    <Button type="submit" disabled={processing}>
+                        Create link
+                    </Button>
+                </div>
+                <p className="text-body-sm text-muted-foreground">
+                    {meaningOf(data.role, nanoName, isApp)}
+                </p>
+                {!hasTerms && (
+                    <p className="flex items-center gap-2 text-body-sm text-muted-foreground">
+                        One person can join, within 7 days.
+                        <button
+                            type="button"
+                            className="rounded-sm text-foreground underline underline-offset-3 outline-none focus-visible:ring-3 focus-visible:ring-ring/50 pointer-coarse:min-h-10"
+                            onClick={() => setHasTerms(true)}
+                        >
+                            Change
+                        </button>
+                    </p>
+                )}
+            </div>
+            {hasTerms && (
+                <div className="grid grid-cols-2 gap-3">
+                    <Field label="Who can join">
                         {(control) => (
                             <Choice
                                 {...control}
-                                value={data.role}
-                                options={ROLES}
-                                onChange={(role) => setData('role', role)}
+                                value={data.most_uses}
+                                options={USES}
+                                onChange={(uses) => setData('most_uses', uses)}
+                            />
+                        )}
+                    </Field>
+                    <Field label="The link works">
+                        {(control) => (
+                            <Choice
+                                {...control}
+                                value={data.days}
+                                options={DAYS}
+                                onChange={(days) => setData('days', days)}
                             />
                         )}
                     </Field>
                 </div>
-                <Field label="Who can join">
-                    {(control) => (
-                        <Choice
-                            {...control}
-                            value={data.most_uses}
-                            options={USES}
-                            onChange={(uses) => setData('most_uses', uses)}
-                        />
-                    )}
-                </Field>
-                <Field label="The link works">
-                    {(control) => (
-                        <Choice
-                            {...control}
-                            value={data.days}
-                            options={DAYS}
-                            onChange={(days) => setData('days', days)}
-                        />
-                    )}
-                </Field>
-            </div>
-            <Button type="submit" variant="secondary" size="sm" disabled={processing}>
-                Create link
-            </Button>
+            )}
             {isOpen && (
                 <div className="space-y-1.5">
-                    <CopyLine label="Link" text={response.link} />
+                    <LinkLine address={response.link} />
                     <p role="status" className="text-body-sm text-warning">
                         Copy it now. You can’t see the link again.
                     </p>

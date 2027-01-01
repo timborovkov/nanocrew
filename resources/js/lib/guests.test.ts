@@ -16,8 +16,8 @@ const LINK: GuestLink = {
 
 test('a link says how much is left of it', () => {
     expect(leftOf(LINK)).toBe('3 joined');
-    expect(leftOf({ ...LINK, most_uses: 5 })).toBe('For 2 more people');
+    expect(leftOf({ ...LINK, most_uses: 5 })).toBe('2 more people');
     expect(leftOf({ ...LINK, most_uses: 4, expires_at: '2027-02-08T10:00:00Z' })).toStartWith(
-        'For one more person, until ',
+        '1 more person, until ',
     );
 });
