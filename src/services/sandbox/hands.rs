@@ -20,8 +20,9 @@ pub const DESKTOP: &str = "The desktop";
 pub const SUBAGENTS_DESKTOP: &str = "A subagent's desktop";
 
 /// Looks at the screen, or does what's on its input first: lines of how many milliseconds to wait, and a
-/// message to the screen in hex. Then it waits until not much moves any more, and writes how long its JPEG is, in
-/// four bytes, and the JPEG.
+/// message to the screen in hex. The last line is `done`, because Docker sometimes never says that the input
+/// ended, and this would wait for that until it's cut off. Then it waits until not much moves any more, and
+/// writes how long its JPEG is, in four bytes, and the JPEG.
 ///
 /// `$1` is how many seconds something may take to appear at all, such as a program that starts.
 const LOOK: &str = "\
@@ -76,6 +77,8 @@ def differ(one, other, dots):
 
 before = look()
 for line in sys.stdin:
+    if line == 'done\\n':
+        break
     wait, message = line.split()
     screen.sendall(bytes.fromhex(message))
     time.sleep(int(wait) / 1000)
@@ -416,7 +419,7 @@ async fn look(docker: &Docker, name: &str, desk: Desk, appears: &str, told: &str
             &AS_SCREEN,
             TIME_LIMIT,
             (&is_there, &[appears, LOOK, WINDOWS]),
-            told.as_bytes(),
+            format!("{told}done\n").as_bytes(),
             MAX_PICTURE_BYTES + MAX_WINDOWS_BYTES,
         )
         .await?;

@@ -48,6 +48,7 @@ Fixed:
 - **Nanos know what to do with a file they can't read on the web.** Before, a picture, an archive and a video all got the same answer, so a nano often tried again. Now it hears what the file is, how large it is, and which of its own tools can use it, or that it can't get the file.
 - **The built-in search fails far less often.** A search showed as failed when Google had answered that there's nothing and only DuckDuckGo refused. Now it only fails when neither answers. DuckDuckGo is only asked when Google finds nothing, and never twice within five seconds, so it refuses less. When both refuse, nanos are told to stop searching for a while.
 - Nanos can read web pages that have a stray NUL character in them, such as in a script. Before, they took such a page for a file.
+- A nano that looked at its desktop, or did something there, sometimes waited a minute and then couldn’t see it.
 
 Security:
 
