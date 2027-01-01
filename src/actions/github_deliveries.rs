@@ -52,6 +52,8 @@ pub enum Answer {
     Unreadable,
     Paused,
     Skipped(Reason),
+    /// It's about something that no routine starts for, such as a workflow that only begins.
+    Passed,
 }
 
 /// One that waits.
@@ -98,7 +100,8 @@ pub async fn receive(github_id: &str, delivery: Delivery<'_>) -> laravel::Result
         return Ok(Answer::Refused);
     };
 
-    if !routine.active || nano.archived_at.is_some() || spending::hold_on(&nano, routine).await?.is_some() {
+    if !routine_runs::hears(routine) || nano.archived_at.is_some() || spending::hold_on(&nano, routine).await?.is_some()
+    {
         return Ok(Answer::Paused);
     }
 
@@ -113,7 +116,13 @@ pub async fn receive(github_id: &str, delivery: Delivery<'_>) -> laravel::Result
     let Some(said) = read(&delivery) else {
         return Ok(Answer::Unreadable);
     };
-    let text = github_payload::shorten(said).to_string();
+
+    // Each workflow would be listed as skipped twice before it's done, and that says nothing about the routine...
+    if event.only().is_some_and(|only| said["action"] != only) {
+        return Ok(Answer::Passed);
+    }
+
+    let text = github_payload::shorten(github_payload::news_first(said)).to_string();
 
     if !routine.only_when.fit(text.as_bytes()) {
         return skip(routine, Reason::Words, name).await;
@@ -297,7 +306,7 @@ async fn keep(
             return Ok(Kept::Known);
         }
 
-        if !latest.active {
+        if !routine_runs::hears(&latest) {
             return Ok(Kept::Off);
         }
 
@@ -345,7 +354,7 @@ async fn start_next(routine_id: u64) -> laravel::Result<Option<u64>> {
         };
 
         // Such as after a backup that was restored with its routines off...
-        if !routine.active {
+        if !routine_runs::hears(&routine) {
             forget(routine_id).await?;
 
             return Ok(None);

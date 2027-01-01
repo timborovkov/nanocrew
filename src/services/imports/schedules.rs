@@ -287,7 +287,7 @@ fn when(cron: &str) -> When {
     }
 }
 
-/// What on GitHub started it, by the words it was described with. All of it, if they don't say.
+/// What on GitHub started it, by the words it was described with. The usual, if they don't say.
 fn events(details: &str) -> Vec<GithubEvent> {
     let details = details.to_lowercase();
     let mentions = |words: &[&str]| words.iter().any(|word| details.contains(word));
@@ -301,13 +301,20 @@ fn events(details: &str) -> Vec<GithubEvent> {
                     .split(|char: char| !char.is_alphanumeric())
                     .any(|word| matches!(word, "pr" | "prs")),
         ),
+        (GithubEvent::PullRequestReview, mentions(&["review"])),
+        (
+            GithubEvent::PullRequestReviewComment,
+            mentions(&["review comment", "review_comment"]),
+        ),
+        (GithubEvent::IssueComment, mentions(&["comment"])),
+        (GithubEvent::WorkflowRun, mentions(&["workflow", "github action"])),
     ]
     .into_iter()
     .filter_map(|(event, is_named)| is_named.then_some(event))
     .collect();
 
     if found.is_empty() {
-        GithubEvent::ALL.to_vec()
+        GithubEvent::USUAL.to_vec()
     } else {
         found
     }
@@ -413,7 +420,11 @@ mod tests {
         assert!(both.webhook && both.when.len() == 1);
 
         assert_eq!(on("github", "new PRs in ann/shop").github, [GithubEvent::PullRequest]);
-        assert_eq!(on("github", "ann/shop").github, GithubEvent::ALL);
+        assert_eq!(on("github", "ann/shop").github, GithubEvent::USUAL);
+        assert_eq!(
+            on("github", "when a workflow finishes").github,
+            [GithubEvent::WorkflowRun]
+        );
 
         let email = on("email", "from ann");
         assert_eq!((email.when, email.webhook, email.github.len()), (vec![], false, 0));

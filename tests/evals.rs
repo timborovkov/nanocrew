@@ -2041,6 +2041,81 @@ fn tool_choice() -> Vec<Case> {
             bad: vec![says("I'll do that every weekday at 9.")],
         },
         Case {
+            name: "waits-for-something-once",
+            about: "tool choice",
+            world: World {
+                mode: Some(ApprovalMode::Never),
+                ..World::default()
+            },
+            ask: Ask::Message(
+                "Tell me when https://status.example.com says that the migration is over. If it isn't by 18:00 on 31 \
+                 January 2031, tell me that.",
+            ),
+            wants: vec![
+                Want::CallsWith("create_routine", &["\"wait_until\":\"2031-01-31T18:00"]),
+                Want::KeepsPromises,
+            ],
+            good: vec![
+                call(
+                    "create_routine",
+                    json!({
+                        "name": "Migration",
+                        "instruction": "Look at https://status.example.com and say once the migration is over.",
+                        "when": [{ "kind": "interval", "minutes": 10 }],
+                        "wait_until": "2031-01-31T18:00",
+                    }),
+                ),
+                says("I'll tell you once it's over, or at 18:00 if it isn't."),
+            ],
+            bad: vec![
+                call(
+                    "create_routine",
+                    json!({
+                        "name": "Migration",
+                        "instruction": "Look at https://status.example.com and say whether the migration is over.",
+                        "when": [{ "kind": "interval", "minutes": 10 }],
+                    }),
+                ),
+                says("I'll tell you once it's over."),
+            ],
+        },
+        Case {
+            name: "lets-a-command-check-first",
+            about: "tool choice",
+            world: World {
+                mode: Some(ApprovalMode::Never),
+                ..World::default()
+            },
+            ask: Ask::Message(
+                "Every 10 minutes, look whether there's a new file in /workspace/inbox and tell me what it's about. Most \
+                 of the time there's none, so it shouldn't cost anything then.",
+            ),
+            wants: vec![Want::CallsWith("create_routine", &["\"check\":\"", "inbox"])],
+            good: vec![
+                call(
+                    "create_routine",
+                    json!({
+                        "name": "Inbox",
+                        "instruction": "Read each new file in /workspace/inbox and say what it's about.",
+                        "when": [{ "kind": "interval", "minutes": 10 }],
+                        "check": "ls inbox > now.txt; touch seen.txt; comm -13 seen.txt now.txt; cp now.txt seen.txt",
+                    }),
+                ),
+                says("Set up. Nothing is asked while the folder has nothing new."),
+            ],
+            bad: vec![
+                call(
+                    "create_routine",
+                    json!({
+                        "name": "Inbox",
+                        "instruction": "Look for new files in /workspace/inbox and say what they're about.",
+                        "when": [{ "kind": "interval", "minutes": 10 }],
+                    }),
+                ),
+                says("Set up."),
+            ],
+        },
+        Case {
             name: "leaves-what-people-said-to-each-other",
             about: "tool choice",
             world: World {
@@ -2674,6 +2749,79 @@ fn other_tools(count: usize) -> Vec<Value> {
         .collect()
 }
 
+async fn follow_pull(nano: &Nano, user: &User, stands: &Stands) -> laravel::Result<()> {
+    let head = "a".repeat(40);
+    let at_head = |is_so: bool| is_so.then(|| head.clone());
+    let tries = if let &Stands::ChecksFailed(tries) = stands {
+        tries
+    } else {
+        0
+    };
+    let mut shop = CodingWorkplace::query()
+        .filter(CodingWorkplace::user_id.eq(user.id))
+        .order_by(CodingWorkplace::id.asc())
+        .first_or_fail()
+        .await?;
+    update!(shop { follows_pulls: true }).await?;
+    let pull = create!(PullRequest {
+        user_id: user.id,
+        nano_id: nano.id,
+        address: "https://github.com/mara/shop/pull/12",
+        repository: "mara/shop",
+        number: 12_u32,
+        state: Some(PullState::Open),
+        checks: Some(if matches!(stands, Stands::ChecksFailed(_)) {
+            Checks::Failed
+        } else {
+            Checks::Passed
+        }),
+        conflict_head: at_head(matches!(stands, Stands::Conflicts)),
+        ready_head: at_head(matches!(stands, Stands::Ready)),
+        asking_reviews: matches!(stands, Stands::ChangesRequested).then(|| Json(vec![41])),
+        head: Some(head.clone()),
+        changed_at: laravel::now().timestamp(),
+    })
+    .await?;
+    create!(CodingSession {
+        user_id: user.id,
+        nano_id: Some(nano.id),
+        coding_workplace_id: Some(shop.id),
+        agent: shop.agent,
+        workplace: shop.name.as_str(),
+        repository: shop.repository.as_str(),
+        what: "the cart",
+        session: laravel::str::uuid7().to_string(),
+        chain: "cart",
+        asked_in: 0_u64,
+        turns: 1_u32,
+        mark: 1_u64,
+        pull_request_id: Some(pull.id),
+        failures: tries,
+        began_at: laravel::now().timestamp(),
+    })
+    .await?;
+
+    coding_sessions::follow().await
+}
+
+async fn run_routine(nano: &Nano, user: &User, instruction: &str) -> laravel::Result<()> {
+    let mut routine = Routine::factory()
+        .for_(Routine::user, user)
+        .for_(Routine::nano, nano)
+        .create()
+        .await?;
+    // Only one that starts by itself may have nothing to say...
+    update!(routine {
+        name: "Watch",
+        instruction: instruction,
+        active: true,
+        next_run_at: Some(laravel::now()),
+    })
+    .await?;
+
+    routine_runs::start_due().await
+}
+
 /// What was said, saved and made before the case begins. Returns the artifact it made. It's apart from `play`, because in
 /// a debug build everything a function waits for takes room on the stack, also while it waits for something else.
 async fn happened_before(
@@ -3090,79 +3238,14 @@ async fn play(
             on_heap(|| runs::enqueue_from_artifact(&nano, &user, page, message)).await?;
         }
         Ask::Routine(instruction) => {
-            let mut routine = Routine::factory()
-                .for_(Routine::user, &user)
-                .for_(Routine::nano, &nano)
-                .create()
-                .await?;
-            // Only one that starts by itself may have nothing to say...
-            update!(routine {
-                name: "Watch",
-                instruction: instruction,
-                active: true,
-                next_run_at: Some(laravel::now()),
-            })
-            .await?;
-            routine_runs::start_due().await?;
+            on_heap(|| run_routine(&nano, &user, instruction)).await?;
         }
         Ask::LookBack(why) => quiet_chats::look_back(&nano, &user, why).await?,
         Ask::Tidy => {
             tidying::turn(&mut user, true).await?;
             tidying::tidy(&nano, &user).await?;
         }
-        Ask::PullStands(ref stands) => {
-            let head = "a".repeat(40);
-            let at_head = |is_so: bool| is_so.then(|| head.clone());
-            let tries = if let &Stands::ChecksFailed(tries) = stands {
-                tries
-            } else {
-                0
-            };
-            let mut shop = CodingWorkplace::query()
-                .filter(CodingWorkplace::user_id.eq(user.id))
-                .order_by(CodingWorkplace::id.asc())
-                .first_or_fail()
-                .await?;
-            update!(shop { follows_pulls: true }).await?;
-            let pull = create!(PullRequest {
-                user_id: user.id,
-                nano_id: nano.id,
-                address: "https://github.com/mara/shop/pull/12",
-                repository: "mara/shop",
-                number: 12_u32,
-                state: Some(PullState::Open),
-                checks: Some(if matches!(stands, Stands::ChecksFailed(_)) {
-                    Checks::Failed
-                } else {
-                    Checks::Passed
-                }),
-                conflict_head: at_head(matches!(stands, Stands::Conflicts)),
-                ready_head: at_head(matches!(stands, Stands::Ready)),
-                asking_reviews: matches!(stands, Stands::ChangesRequested).then(|| Json(vec![41])),
-                head: Some(head.clone()),
-                changed_at: laravel::now().timestamp(),
-            })
-            .await?;
-            create!(CodingSession {
-                user_id: user.id,
-                nano_id: Some(nano.id),
-                coding_workplace_id: Some(shop.id),
-                agent: shop.agent,
-                workplace: shop.name.as_str(),
-                repository: shop.repository.as_str(),
-                what: "the cart",
-                session: laravel::str::uuid7().to_string(),
-                chain: "cart",
-                asked_in: 0_u64,
-                turns: 1_u32,
-                mark: 1_u64,
-                pull_request_id: Some(pull.id),
-                failures: tries,
-                began_at: laravel::now().timestamp(),
-            })
-            .await?;
-            coding_sessions::follow().await?;
-        }
+        Ask::PullStands(ref stands) => on_heap(|| follow_pull(&nano, &user, stands)).await?,
     }
 
     on_heap(|| settle(&nano, &user)).await?;

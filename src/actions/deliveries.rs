@@ -219,6 +219,10 @@ impl Delivery {
         } else {
             words
         };
+        let words = match routine_runs::still_waits(run) {
+            Some(still) => format!("{words}\n\n{still}"),
+            None => words,
+        };
         // A routine's says when it started...
         let told = match routine_runs::told(run).await? {
             Some(told) if run.trigger == Trigger::Routine => told,

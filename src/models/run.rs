@@ -137,6 +137,13 @@ pub struct Run {
     pub webhook_cut: bool,
     /// What happened on GitHub, when it was GitHub that sent it.
     pub github_event: Option<GithubEvent>,
+    /// What its routine's check came to, before any model was asked. See `routine_checks`.
+    pub checked: Option<CheckResult>,
+    /// What that said, until the run ends. If it didn't work, that stays. Strangers can write it.
+    #[serde(skip)]
+    pub check_said: Option<String>,
+    /// Whether its routine waits for something that happens once.
+    pub wait: Option<Wait>,
     /// Whether its routine was due, instead of the owner or a webhook starting it. And if so, whether
     /// a run of a routine had set that time.
     #[default]
@@ -198,6 +205,11 @@ impl Run {
             && asked.all(|item| Declared::needs_their_hands(&item.tool) && !Declared::pays(&item.tool))
     }
 
+    /// Whether it ends without asking a model, because its routine's check found nothing to do.
+    pub fn is_skipped(&self) -> bool {
+        self.checked == Some(CheckResult::Nothing) && self.may_pass
+    }
+
     /// When the words from outside that it brought in were first read.
     pub fn outside_since(&self) -> Timestamp {
         self.outside_at.unwrap_or(self.created_at)
@@ -222,6 +234,27 @@ impl Run {
     pub fn conversation(&self) -> ChatId {
         self.subagent_id.map_or_else(|| self.chat(), ChatId::Subagent)
     }
+}
+
+/// What a routine's check came to.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Enum)]
+#[serde(rename_all = "snake_case")]
+pub enum CheckResult {
+    /// There's something to do.
+    Found,
+    Nothing,
+    /// The check itself doesn't work, so nobody knows.
+    Broken,
+}
+
+/// How long a routine waits for something that happens once.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Enum)]
+#[serde(rename_all = "snake_case")]
+pub enum Wait {
+    /// It goes on until this has happened.
+    Open,
+    /// The time for it is up, so this run is the last one.
+    Late,
 }
 
 /// Where a run's words are: the nano's own chat, its part in a group, or one of its subagents.

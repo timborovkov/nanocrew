@@ -127,8 +127,8 @@ pub use registered_app::{RegisteredApp, RegisteredAppPolicy};
 pub use reply::Reply;
 pub use routine::{OnBehalf, Routine, RoutinePolicy};
 pub use run::{
-    AskedComputer, AskedPayment, AskedWorkplace, ChatId, Entry, Finding, ListChange, NanoChange, NanoPart, PartName,
-    Reviewed, Run, RunStatus, SkillBefore, Trigger, YesToList,
+    AskedComputer, AskedPayment, AskedWorkplace, ChatId, CheckResult, Entry, Finding, ListChange, NanoChange, NanoPart,
+    PartName, Reviewed, Run, RunStatus, SkillBefore, Trigger, Wait, YesToList,
 };
 pub use saved_login::{SavedLogin, SavedLoginPolicy};
 pub use schedule::{BadSchedule, Kind, MIN_MINUTES, Schedule, When};
