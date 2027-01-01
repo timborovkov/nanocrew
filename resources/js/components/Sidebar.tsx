@@ -251,7 +251,9 @@ function Chats({ path }: { path: string }) {
                 )}
                 {isSearching && found.chats.length + found.archived.length === 0 && (
                     <li className="px-3 py-2 text-body text-muted-foreground">
-                        <span role="status">Nothing matches.</span>
+                        <span role="status">
+                            Nothing matches. This looks at names and roles, not at what was said.
+                        </span>
                     </li>
                 )}
             </ul>
