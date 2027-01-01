@@ -166,7 +166,7 @@ impl E2b {
     }
 
     async fn our_template(&self) -> Result<Option<Template>, Refused> {
-        let templates: Vec<Template> = self.ask(|api| api.get("templates")).await?;
+        let templates: Vec<Template> = self.list("v2/templates", &[]).await?;
 
         Ok(templates.into_iter().find(Template::is_ours))
     }
@@ -267,7 +267,7 @@ impl E2b {
     /// Whether any of these machines is in the key's account.
     pub async fn has_any(&self, names: &HashSet<String>) -> Result<bool, String> {
         let found = self
-            .list("app=nanocrew")
+            .machines_with("app=nanocrew")
             .await
             .map_err(|refused| refused.explain(&self.key))?;
 
@@ -374,7 +374,7 @@ impl E2b {
     pub async fn remove(&self, name: &str) -> laravel::Result<()> {
         let mut machine = self.machine(name).await;
         let found = self
-            .list(&mark(name))
+            .machines_with(&mark(name))
             .await
             .map_err(|refused| self.unavailable(&refused))?;
         let ids: HashSet<String> = found
@@ -545,7 +545,7 @@ impl E2b {
 
         // The oldest is the one that was used, if there are two...
         let listed = self
-            .list(&mark(name))
+            .machines_with(&mark(name))
             .await
             .map_err(|refused| self.unavailable(&refused))?;
 
@@ -569,24 +569,27 @@ impl E2b {
     }
 
     /// The machines with these marks, oldest first.
-    async fn list(&self, marks: &str) -> Result<Vec<Found>, Refused> {
+    async fn machines_with(&self, marks: &str) -> Result<Vec<Found>, Refused> {
+        let query = [("metadata", marks), ("state", "running,paused"), ("order", "asc")];
+
+        self.list("v2/sandboxes", &query).await
+    }
+
+    /// All pages of a list.
+    async fn list<T: DeserializeOwned>(&self, path: &str, wanted: &[(&str, &str)]) -> Result<Vec<T>, Refused> {
         let mut all = Vec::new();
         let mut next = None::<String>;
 
         loop {
-            let mut query = vec![
-                ("metadata", marks),
-                ("state", "running,paused"),
-                ("order", "asc"),
-                ("limit", "100"),
-            ];
+            let mut query = wanted.to_vec();
+            query.push(("limit", "100"));
             query.extend(next.as_deref().map(|next| ("nextToken", next)));
-            let response = self.request(|api| api.get("v2/sandboxes").query(&query)).await?;
+            let response = self.request(|api| api.get(path).query(&query)).await?;
             next = response
                 .header("x-next-token")
                 .filter(|token| !token.is_empty())
                 .map(str::to_owned);
-            all.extend(read::<Vec<Found>>(&response)?);
+            all.extend(read::<Vec<T>>(&response)?);
 
             if next.is_none() {
                 return Ok(all);

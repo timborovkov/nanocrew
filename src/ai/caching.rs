@@ -9,7 +9,7 @@
 //! only sent to those whose documentation says so (`fields_for`).
 
 use hmac::{Hmac, KeyInit, Mac};
-use laravel::ai::{Agent, Message, PendingPrompt, PendingStep, ProviderOptions, ReplayBlock, Role};
+use laravel::ai::{Agent, Message, PendingPrompt, PendingStep, ProviderOptions, ReplayBlock, Role, middleware_fn};
 use laravel::http::client::reqwest::Url;
 use serde_json::{Value, json};
 use sha2::Sha256;
@@ -81,28 +81,65 @@ fn fields_for(address: &str, model: &str) -> &'static [&'static str] {
         "api.together.xyz",
     ];
 
-    let address = Url::parse(address).ok();
-    let Some(host) = address.as_ref().and_then(Url::host_str) else {
-        return &[];
-    };
-    // Some have one for each region, such as `eu.api.openai.com`...
-    let is_at = |known: &str| {
-        host.strip_suffix(known)
-            .is_some_and(|region| region.is_empty() || region.ends_with('.'))
-    };
-
-    if is_at("openrouter.ai") {
+    if is_at(address, "openrouter.ai") {
         // It goes by this to stay with one provider for each conversation, and hands OpenAI the other one...
         if model.starts_with("openai/") {
             &["session_id", "prompt_cache_key"]
         } else {
             &["session_id"]
         }
-    } else if TAKE_ONE.into_iter().any(is_at) {
+    } else if TAKE_ONE.into_iter().any(|known| is_at(address, known)) {
         &["prompt_cache_key"]
     } else {
         &[]
     }
+}
+
+/// Some have a host for each region, such as `eu.api.openai.com`.
+fn is_at(address: &str, known: &str) -> bool {
+    Url::parse(address)
+        .ok()
+        .as_ref()
+        .and_then(Url::host_str)
+        .and_then(|host| host.strip_suffix(known))
+        .is_some_and(|region| region.is_empty() || region.ends_with('.'))
+}
+
+/// From GPT-6.2 on, OpenAI reads the `instructions` field after the whole conversation and never caches it. As a
+/// developer message at the start they're cached, for older models too:
+/// <https://developers.openai.com/api/docs/guides/prompt-caching#how-prefix-matching-works>.
+pub(super) fn first_message(instructions: &str) -> Value {
+    json!({
+        "type": "message",
+        "role": "developer",
+        "content": [{ "type": "input_text", "text": instructions }],
+    })
+}
+
+/// The framework only knows the field, but sends an answer's blocks from the provider on as they are.
+fn with_instructions_first(mut step: PendingStep) -> PendingStep {
+    let Some(instructions) = step.instructions.take().filter(|text| !text.is_empty()) else {
+        return step;
+    };
+    let mut first = Message::assistant("");
+    first.replay_blocks = vec![ReplayBlock::new(first_message(&instructions))];
+    let messages = std::iter::once(first).chain(step.messages().iter().cloned()).collect();
+
+    step.with_messages(messages)
+}
+
+/// Leave out thinking that a provider would have to look up by its ID. It only came whole with an answer that wasn't
+/// kept, and what was kept before is gone after 30 days.
+fn without_kept_thinking(step: PendingStep) -> PendingStep {
+    let mut messages = step.messages().to_vec();
+
+    for message in &mut messages {
+        message
+            .replay_blocks
+            .retain(|block| block.data["type"] != "reasoning" || block.data["encrypted_content"].is_string());
+    }
+
+    step.with_messages(messages)
 }
 
 /// Where a request goes, and the name that its options go by.
@@ -110,7 +147,16 @@ pub struct Destination {
     pub options: String,
     pub address: String,
     pub model: String,
+    /// Whether it's asked through OpenAI's newer API, which xAI has too.
+    pub is_responses: bool,
 }
+
+/// They keep whole answers and what was asked for 30 days, unless a request says no. Each step sends all it needs,
+/// so that's of no use here:
+///
+/// - <https://developers.openai.com/api/docs/guides/your-data>
+/// - <https://docs.grok.com/developers/rest-api-reference/inference/responses>
+const STORE: [&str; 3] = ["api.openai.com", "api.x.ai", "api.grok.com"];
 
 impl Destination {
     /// Say which conversation of whose it is, if that helps there.
@@ -127,6 +173,35 @@ impl Destination {
 
                 prompt.provider_options(ProviderOptions::new().set(&self.options, *field, key))
             })
+    }
+
+    /// Put the instructions where they're cached. This has to be the last thing that changes a step, or a trace
+    /// wouldn't have them.
+    pub fn instructions_first<A: Agent>(&self, prompt: PendingPrompt<A>) -> PendingPrompt<A> {
+        if !(self.is_responses && is_at(&self.address, "api.openai.com")) {
+            return prompt;
+        }
+
+        prompt.middleware(middleware_fn(|step, next| next.run(with_instructions_first(step))))
+    }
+
+    /// What a provider has to be told with every request, whatever it's for.
+    pub fn tell<A: Agent>(&self, prompt: PendingPrompt<A>) -> PendingPrompt<A> {
+        if self.is_responses && STORE.into_iter().any(|known| is_at(&self.address, known)) {
+            return prompt
+                .provider_options(ProviderOptions::new().set(&self.options, "store", json!(false)))
+                .middleware(middleware_fn(|step, next| next.run(without_kept_thinking(step))));
+        }
+
+        let (field, value) = if is_at(&self.address, "api.deepseek.com") {
+            // It refuses a request with tools that doesn't have all of its earlier thinking, which the framework
+            // drops: <https://api-docs.deepseek.com/guides/thinking_mode>...
+            ("thinking", json!({ "type": "disabled" }))
+        } else {
+            return prompt;
+        };
+
+        prompt.provider_options(ProviderOptions::new().set(&self.options, field, value))
     }
 }
 

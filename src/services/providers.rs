@@ -23,7 +23,7 @@ const MAX_MODELS: usize = 2_000;
 const MAX_MODEL_ID_CHARS: usize = 200;
 
 /// Parts of the names of models that can't hold a conversation. Providers list them with the rest.
-const NOT_FOR_CHAT: [&str; 14] = [
+const NOT_FOR_CHAT: [&str; 18] = [
     "embedding",
     "tts",
     "whisper",
@@ -34,6 +34,10 @@ const NOT_FOR_CHAT: [&str; 14] = [
     "video",
     "audio",
     "realtime",
+    "-live",
+    "voice",
+    "nano-banana",
+    "lyria",
     "dall-e",
     "sora",
     "babbage",

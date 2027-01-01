@@ -92,7 +92,7 @@ export default function Conversation(props: Props) {
     if (entries.length === 0 && chat.queued.length === 0 && !outgoing && !error) {
         return (
             <ChatStart face={<Face nano={nano} className="size-20" />} ideas={ideas}>
-                Say hello, or give {nano.name} something to do.
+                {beginning(nano)}
             </ChatStart>
         );
     }
@@ -206,4 +206,11 @@ function Thinking({ nano, shown, continues }: ThinkingProps) {
             </p>
         )
     );
+}
+
+/** What a chat without messages says. */
+function beginning({ name, archived_at }: Nano): string {
+    return archived_at
+        ? 'There are no messages here.'
+        : `Say hello, or give ${name} something to do.`;
 }

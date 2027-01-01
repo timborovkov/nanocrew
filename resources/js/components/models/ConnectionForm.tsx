@@ -7,6 +7,7 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { CLAUDE_CREDITS_GUIDE, PROVIDERS } from '@/lib/providers';
 import type { Connection, Provider } from '@/lib/types';
+import { takeFocus } from '@/lib/focus';
 
 interface Props {
     provider: Provider;
@@ -40,8 +41,14 @@ export default function ConnectionForm({ provider, connection, onClose }: Props)
     }
 
     return (
-        <form onSubmit={submit} className="space-y-4 rounded-xl border p-4">
-            <h3 className="text-body font-medium">
+        <form
+            ref={takeFocus}
+            tabIndex={-1}
+            aria-labelledby="connection"
+            onSubmit={submit}
+            className="space-y-4 rounded-xl border p-4 outline-none"
+        >
+            <h3 id="connection" className="text-body font-medium">
                 {connection ? `Change ${connection.label}` : `Connect ${name}`}
             </h3>
             {custom && (

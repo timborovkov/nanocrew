@@ -20,7 +20,9 @@ export default function SwitchField({ label, hint, error, checked, disabled, onC
     return (
         <div className="flex items-start justify-between gap-4">
             <div className="space-y-1">
-                <Label htmlFor={id}>{label}</Label>
+                <Label htmlFor={id} className="leading-snug">
+                    {label}
+                </Label>
                 <p
                     id={`${id}-note`}
                     role={error ? 'alert' : undefined}

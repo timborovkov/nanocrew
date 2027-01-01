@@ -35,6 +35,7 @@ import type {
     Provider,
     SharedProps,
 } from '@/lib/types';
+import { replace } from '@/lib/focus';
 
 interface PickedModel {
     connection_id: number;
@@ -69,6 +70,13 @@ export default function Models({
     const { mainModel } = usePage<SharedProps>().props;
     const [adding, setAdding] = useState<Provider | null>(null);
     const server = mainModel?.server;
+
+    function stopAdding() {
+        replace(
+            () => setAdding(null),
+            () => document.getElementById('add-provider'),
+        );
+    }
 
     return (
         <>
@@ -142,13 +150,9 @@ export default function Models({
                     </p>
                 )}
                 {adding === 'chat_gpt' ? (
-                    <ChatGptSignIn onClose={() => setAdding(null)} />
+                    <ChatGptSignIn onClose={stopAdding} />
                 ) : adding ? (
-                    <ConnectionForm
-                        key={adding}
-                        provider={adding}
-                        onClose={() => setAdding(null)}
-                    />
+                    <ConnectionForm key={adding} provider={adding} onClose={stopAdding} />
                 ) : (
                     <AddProvider onAdd={setAdding} />
                 )}
@@ -268,7 +272,7 @@ function saveEffort(effort: Effort | null) {
 function AddProvider({ onAdd }: { onAdd: (provider: Provider) => void }) {
     return (
         <DropdownMenu>
-            <DropdownMenuTrigger render={<Button variant="outline" />}>
+            <DropdownMenuTrigger render={<Button id="add-provider" variant="outline" />}>
                 <PlusIcon /> Add provider
             </DropdownMenuTrigger>
             <DropdownMenuContent className="w-60">

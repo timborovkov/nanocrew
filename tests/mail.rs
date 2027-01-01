@@ -2123,7 +2123,7 @@ async fn a_change_never_counts_for_another_answer(app: Application) -> laravel::
         text: "We open at nine.".into(),
     };
     let person = Person::from(&home.user);
-    assert!(runs::record_edited(&home.nano, person, message_id, &calls, Answer::Once, &[edit]).await?);
+    assert!(runs::record_filled(&home.nano, person, message_id, &calls, Answer::Once, &[edit], None).await?);
 
     // The server stopped before anything was done with it, too often to try once more. So it asks again...
     let run = runs_of(&home.nano).await?.remove(0);
@@ -2152,7 +2152,18 @@ async fn a_change_outlasts_a_restart_once(app: Application) -> laravel::Result<(
     };
     let message_id = card["message_id"].as_u64().expect("an ID");
     let person = Person::from(&home.user);
-    assert!(runs::record_edited(&home.nano, person, message_id, &[first(&card)], Answer::Once, &[edit]).await?);
+    assert!(
+        runs::record_filled(
+            &home.nano,
+            person,
+            message_id,
+            &[first(&card)],
+            Answer::Once,
+            &[edit],
+            None
+        )
+        .await?
+    );
 
     let run = runs_of(&home.nano).await?.remove(0);
     runs::recover(run, true).await?;

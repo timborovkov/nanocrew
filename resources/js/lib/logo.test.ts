@@ -23,6 +23,7 @@ test('the app draws the same logo as the files', async () => {
     expect(await read('resources/brand/source/word.svg')).toContain(WORD);
     expect(await read('public/icons/icon.svg')).toContain(MARK);
     expect(await read('public/sw.js')).toContain(MARK);
+    expect(await read('resources/views/app.html')).toContain(MARK);
 
     expect(await read('resources/brand/logo-black.svg')).toContain(MARK);
     expect(await read('resources/brand/logo.svg')).toContain(WORD);

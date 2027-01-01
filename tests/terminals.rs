@@ -313,6 +313,38 @@ async fn a_page_hears_why_it_ended_also_when_it_was_still_sending(_app: Applicat
 }
 
 #[laravel::test]
+async fn a_page_hears_all_of_why_it_ended(_app: Application) -> laravel::Result<()> {
+    let user = User::factory().create().await?;
+    let (mut socket, mut page) = connection(true).await;
+    let why = format!("To get the image, run: {}", "docker build ".repeat(12));
+    let closes = async {
+        close(&mut socket, Err(laravel::abort_with(422, why.clone())), &user).await;
+        drop(socket);
+    };
+    let reads = async {
+        let mut start = [0; 4];
+        page.read_exact(&mut start).await?;
+        let mut said = vec![0; u16::from_be_bytes([start[2], start[3]]).into()];
+        page.read_exact(&mut said).await?;
+        // Then as much as fits into what it's closed with...
+        let mut end = [0; 2 + 125];
+        page.read_exact(&mut end).await?;
+        page.write_all(&framed(CLOSE, &end[2..4])).await?;
+
+        Ok::<_, std::io::Error>((start, said, end))
+    };
+    let ((), heard) = timeout(SOON, async { tokio::join!(closes, reads) }).await?;
+    let (start, said, end) = heard?;
+
+    assert_eq!(start[..2], [0x80 | TEXT, 126]);
+    assert_eq!(String::from_utf8_lossy(&said), why);
+    assert_eq!(end[0], 0x80 | CLOSE);
+    assert_eq!(end[4..], why.as_bytes()[..123]);
+
+    Ok(())
+}
+
+#[laravel::test]
 async fn a_terminal_ends_when_nanos_get_their_computers_elsewhere(app: Application) -> laravel::Result<()> {
     let sandbox = app.swap(Sandbox::fake_with_browser());
     let (user, nano) = hired().await?;

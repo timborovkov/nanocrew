@@ -1066,15 +1066,37 @@ async fn every_route_says_who_it_is_for(app: Application) {
     assert_eq!(routes, table);
 }
 
+/// Every route takes a few worlds, and one after the other that takes minutes. So these four share them out.
+const PARTS: usize = 4;
+
 #[laravel::test]
-async fn nobody_gets_in_where_they_should_not(app: Application) -> laravel::Result<()> {
+async fn nobody_gets_in_at_the_first_part(app: Application) -> laravel::Result<()> {
+    try_routes(&app, 0).await
+}
+
+#[laravel::test]
+async fn nobody_gets_in_at_the_second_part(app: Application) -> laravel::Result<()> {
+    try_routes(&app, 1).await
+}
+
+#[laravel::test]
+async fn nobody_gets_in_at_the_third_part(app: Application) -> laravel::Result<()> {
+    try_routes(&app, 2).await
+}
+
+#[laravel::test]
+async fn nobody_gets_in_at_the_last_part(app: Application) -> laravel::Result<()> {
+    try_routes(&app, 3).await
+}
+
+async fn try_routes(app: &Application, part: usize) -> laravel::Result<()> {
     let _disk = storage::fake("local")?;
     storage::disk("local")?.put(FILE, "Hi").await?;
     let sandbox = app.swap(Sandbox::fake());
     let _fake = NanoAgent::fake().reply_with(|_| "Done.".to_owned());
     let mut wrong = Vec::new();
 
-    for (route, who) in ROUTES {
+    for (route, who) in ROUTES.iter().skip(part).step_by(PARTS) {
         let shut = World::new().await?;
 
         for visitor in VISITORS {
@@ -1089,7 +1111,7 @@ async fn nobody_gets_in_where_they_should_not(app: Application) -> laravel::Resu
             // Whoever gets in may change what the next one finds...
             let own = if inside { Some(World::new().await?) } else { None };
             sandbox.write_file("any", "a.txt", b"Hi").await?;
-            let answer = own.as_ref().unwrap_or(&shut).visit(&app, route, visitor).await;
+            let answer = own.as_ref().unwrap_or(&shut).visit(app, route, visitor).await;
             let status = answer.status().as_u16();
             let is_right = match visitor {
                 // Closed, or without what it takes. That's for everyone alike...

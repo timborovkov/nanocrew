@@ -24,6 +24,7 @@ import {
     SIGN_IN_OPTIONS,
 } from '@/lib/connections';
 import type { Access, App, Preset } from '@/lib/connections';
+import { takeFocus } from '@/lib/focus';
 import type { Registrar } from '@/lib/registrars';
 import type { Pickable, Server } from '@/lib/types';
 
@@ -66,7 +67,12 @@ export default function ServerForm(props: Props) {
     }
 
     return (
-        <section aria-labelledby="set-up" className="space-y-4 rounded-xl border p-4">
+        <section
+            ref={takeFocus}
+            tabIndex={-1}
+            aria-labelledby="set-up"
+            className="space-y-4 rounded-xl border p-4 outline-none"
+        >
             <h3 id="set-up" className="text-body font-medium">
                 Set up {preset.name}
             </h3>
@@ -126,8 +132,16 @@ function Connect(props: ConnectProps) {
     }
 
     return (
-        <form onSubmit={submit} className="space-y-4 rounded-xl border p-4">
-            <h3 className="text-body font-medium">{titleFor(app, isAnother)}</h3>
+        <form
+            ref={takeFocus}
+            tabIndex={-1}
+            aria-labelledby="connect"
+            onSubmit={submit}
+            className="space-y-4 rounded-xl border p-4 outline-none"
+        >
+            <h3 id="connect" className="text-body font-medium">
+                {titleFor(app, isAnother)}
+            </h3>
             {app && (
                 <p className="text-body-sm wrap-anywhere text-muted-foreground">
                     At {placeOf(app, form.data.sign_in, onlyRead)}

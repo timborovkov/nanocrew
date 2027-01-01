@@ -137,7 +137,11 @@ pub async fn has_been_shared(space_id: u64) -> laravel::Result<bool> {
 
 /// The space someone is looking at: the one they opened last, or else their first.
 pub async fn current(user: &User) -> laravel::Result<SpaceCard> {
-    let mut spaces = of(user).await?;
+    opened_last(user, of(user).await?)
+}
+
+/// The same, out of the ones they're in.
+pub fn opened_last(user: &User, mut spaces: Vec<SpaceCard>) -> laravel::Result<SpaceCard> {
     let opened = spaces.iter().position(|space| Some(space.id) == user.space_id);
 
     if spaces.is_empty() {

@@ -467,6 +467,7 @@ async fn own_before(nano: &Nano, run: &Run, end: u64) -> laravel::Result<Vec<Row
     .await
 }
 
+/// A long chat has tens of thousands, so the index `agent_messages_said` has what this asks for.
 async fn count_said(nano: &Nano, after: u64, end: u64) -> laravel::Result<u64> {
     let conversation_id = nano.conversation_id.as_str();
     let count = db::query!(

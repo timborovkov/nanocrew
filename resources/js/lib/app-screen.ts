@@ -10,6 +10,8 @@ export function useAppScreen(): void {
     useLayoutEffect(() => {
         const { dataset } = document.documentElement;
         dataset.appScreen = '';
+        // What `app.html` shows until now. With the same paint, so nothing blinks...
+        document.getElementById('first-paint')?.remove();
 
         return () => {
             delete dataset.appScreen;

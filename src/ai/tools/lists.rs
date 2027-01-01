@@ -125,7 +125,7 @@ pub async fn change_list(
     };
     let list = or_taken(agent, &sent, lists::change(&list, author, change).await?).await?;
 
-    Ok(about(&list, lists::records(&list).await?.len() as u64))
+    Ok(about(&list, lists::count(&list).await?))
 }
 
 /// See which lists there are, with their fields.

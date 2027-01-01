@@ -8,8 +8,8 @@ use subtle::ConstantTimeEq;
 use crate::actions::chat_apps::{inbox, outbox, setup};
 use crate::models::{ChatApp, ChatKind};
 use crate::services::chat_apps::Keys;
-use crate::services::whatsapp::Keys as WhatsappKeys;
 use crate::services::whatsapp::incoming::{self, News};
+use crate::services::whatsapp::{self, Keys as WhatsappKeys};
 
 /// The path without the `/api` in front.
 pub const ROUTE: &str = "/whatsapp";
@@ -93,6 +93,10 @@ pub async fn store(request: Request) -> laravel::Result<(StatusCode, Json<Value>
                     format!("WhatsApp couldn’t deliver a message: error {code}, {reason}"),
                 ));
                 outbox::link_instead(ChatKind::Whatsapp, &id).await?;
+
+                if let Some(problem) = whatsapp::problem(code) {
+                    setup::note(ChatKind::Whatsapp, Some(problem)).await?;
+                }
             }
         }
     }

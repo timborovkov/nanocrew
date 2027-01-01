@@ -213,7 +213,7 @@ pub async fn load(nano: &Nano, viewer: impl Into<Person>) -> laravel::Result<Cha
         entries,
         runs,
         cards,
-        teamwork: Teamwork::load(&[nano], None, transcript.exchange_ids(), viewer).await?,
+        teamwork: Teamwork::load(&[nano.id], None, transcript.exchange_ids(), viewer).await?,
         subagents: subagents::shown(transcript.subagent_calls(), vec![nano.id], None, viewer).await?,
         pulls: pull_requests::shown(viewer, transcript.every_run()).await?,
         pass: crate::actions::groups::PASS,

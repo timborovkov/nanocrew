@@ -61,10 +61,7 @@ impl SsoSetting {
 
     /// The same for as long as nobody enters another provider, client or secret.
     pub fn mark(&self) -> String {
-        hash(&format!(
-            "{:?}",
-            (&self.issuer, &self.client_id, &self.encrypted_secret)
-        ))
+        hash(format!("{:?}", (&self.issuer, &self.client_id, &self.encrypted_secret)))
     }
 }
 
@@ -114,7 +111,7 @@ pub async fn begin(
         purpose,
         issuer: setting.issuer.clone(),
         client_id: setting.client_id.clone(),
-        session: hash(&session.id()),
+        session: hash(session.id()),
         until: (laravel::now().timestamp() + MINUTES.minutes()).as_second(),
     };
     // Not in the session, because another request at the same time would overwrite it there...
@@ -177,7 +174,7 @@ async fn take(state: &str, session: &Session) -> laravel::Result<Option<Attempt>
         return Ok(None);
     };
     let attempt: Attempt = serde_json::from_str(&decrypt_string(&saved)?)?;
-    let is_theirs = attempt.session == hash(&session.id()) && attempt.secrets.state == state;
+    let is_theirs = attempt.session == hash(session.id()) && attempt.secrets.state == state;
 
     // Someone else who has the address can't use it up...
     if !is_theirs || attempt.until <= laravel::now().timestamp().as_second() {

@@ -36,10 +36,59 @@
             })();
         </script>
 
-        {{ vite_react_refresh() }} {{ vite("resources/js/app.tsx", "resources/js/pages/" ~
-        page.component ~ ".tsx") }} {{ inertia_head }}
+        {% set alone = page.component is startingwith("Auth/") or page.component in ["Error",
+        "Invite", "Pages/Shared"] %} {{ vite_react_refresh() }} {{ vite("resources/js/app.tsx",
+        "resources/js/pages/" ~ page.component ~ ".tsx") if alone else vite("resources/js/app.tsx",
+        "resources/js/layouts/index.ts", "resources/js/pages/" ~ page.component ~ ".tsx") }} {{
+        inertia_head }}
     </head>
     <body class="antialiased">
-        {{ inertia }}
+        {% if not alone and page.component not in ["Pages/Show", "Welcome"] %} {# What's sure to be
+        there once the app runs, in the same places as in `AppLayout`. `useAppScreen` takes it
+        away... #}
+        <div id="first-paint" aria-hidden="true" class="app-screen fixed inset-0 md:bg-sidebar">
+            <div class="app-body">
+                <div
+                    class="sidebar flex w-full shrink-0 flex-col pl-(--safe-left) transition-none! md:w-[calc(18rem+var(--safe-left))] {{ '' if page.component == 'Nanos/Index' else 'max-md:hidden' }}"
+                >
+                    <div
+                        class="flex items-center gap-2.5 px-5 pt-[calc(1rem+var(--safe-top))] text-heading3 font-semibold max-md:hidden pointer-coarse:pt-[calc(1.1875rem+var(--safe-top))]"
+                    >
+                        <svg viewBox="0 0 160 160" class="size-4 shrink-0 fill-foreground">
+                            <path
+                                d="M0 160V0h80a80 80 0 0 1 80 80v80h-40V80a40 40 0 0 0-40-40H40v120zM60 160V90h20a20 20 0 0 1 20 20v50z"
+                            />
+                        </svg>
+                        {{ page.props.appName }}
+                    </div>
+                    <div
+                        class="truncate pr-23 pl-5 pt-[calc(0.875rem+var(--safe-top))] text-title font-bold md:hidden"
+                    >
+                        {{ page.props.space.name }}
+                    </div>
+                </div>
+                <script nonce="{{ csp_nonce() }}">
+                    try {
+                        if (localStorage.getItem('sidebar') === 'folded') {
+                            document.currentScript.previousElementSibling.dataset.folded = '';
+                        }
+                    } catch {
+                        // Someone turned storage off...
+                    }
+                </script>
+                <div
+                    class="flex min-w-0 flex-1 flex-col justify-end bg-background md:my-2 md:mr-2 md:rounded-2xl md:border {{ 'max-md:hidden' if page.component == 'Nanos/Index' }}"
+                >
+                    {% if page.component in ["Nanos/Show", "Groups/Show"] %}
+                    <div class="chat-column pb-[calc(0.75rem+var(--safe-bottom))] md:pb-4">
+                        <div
+                            class="chat-box h-26 max-md:h-13.5 pointer-coarse:h-27 pointer-coarse:max-md:h-14.5"
+                        ></div>
+                    </div>
+                    {% endif %}
+                </div>
+            </div>
+        </div>
+        {% endif %} {{ inertia }}
     </body>
 </html>

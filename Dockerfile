@@ -11,8 +11,13 @@ RUN bun run build
 FROM rust:1.100-slim-trixie@sha256:ad7ede69a91f2774ba938f9beeb7971568f056854f269b7be7b27cfb4d72062e AS server
 WORKDIR /app
 RUN apt-get update && apt-get install --yes --no-install-recommends build-essential cmake pkg-config
+# The dependencies first, in a layer of their own, so building it again after a change only compiles Nanocrew.
+COPY Cargo.toml Cargo.lock ./
+COPY .cargo .cargo
+RUN mkdir src && touch src/lib.rs && echo 'fn main() {}' > src/main.rs && cargo build --release --locked
 COPY . .
-RUN cargo build --release --locked
+# Cargo goes by when a file changed, and these can be older than the empty ones.
+RUN touch src/lib.rs src/main.rs && cargo build --release --locked
 
 # SearXNG, for the search that works from the start. It's a program of its own under the AGPL, unchanged
 # but for its settings, so its licence and where it's from stay with it. docker/search/update.sh changes

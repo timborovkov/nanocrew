@@ -242,7 +242,12 @@ async fn keys_never_go_into_a_report(app: Application) -> laravel::Result<()> {
     let _fake = NanoAgent::fake().script([
         Reply::call(
             "report_work",
-            json!({ "title": "Set up", "text": format!("The token is {key} now.") }),
+            json!({
+                "title": "Set up",
+                "text": format!("The token is {key} now."),
+                // Nobody sees that there's something in the middle of it...
+                "subject": format!("Shop {}\u{200b}{}", &key[..10], &key[10..]),
+            }),
         ),
         Reply::text(NOTHING),
     ]);
@@ -250,7 +255,8 @@ async fn keys_never_go_into_a_report(app: Application) -> laravel::Result<()> {
     tick(&app, &nano).await?;
 
     let sent = server.calls("tools/call")[0].to_string();
-    assert!(sent.contains("The token is") && !sent.contains(&key), "{sent}");
+    let seen = sent.replace('\u{200b}', "");
+    assert!(seen.contains("The token is") && !seen.contains(&key), "{sent}");
 
     Ok(())
 }

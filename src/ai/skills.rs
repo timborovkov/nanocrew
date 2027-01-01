@@ -146,15 +146,13 @@ pub fn sent_with<'a>(said: &str, told: &'a str) -> Option<&'a str> {
 pub fn without<'a>(said: &str, told: &'a str) -> Cow<'a, str> {
     const END: &str = "\n</skill>";
 
-    if sent_with(said, told).is_none() {
+    let Some((before, rest)) = told.split_once(&format!("{said}{OPENING}")) else {
         return told.into();
-    }
-
+    };
     // The steps can't hold this themselves, so the first one is where they end...
-    let (words, rest) = told.split_at(said.len());
     let rest = rest.split_once(END).map_or("", |(_, rest)| rest);
 
-    format!("{words}{rest}").into()
+    format!("{before}{said}{rest}").into()
 }
 
 fn name_in(message: &str) -> Option<&str> {
@@ -206,5 +204,10 @@ mod tests {
             "/report May\n\nFiles sent with this message:\n- a"
         );
         assert_eq!(without("/other", "/other and more"), "/other and more");
+        // What others said in the group is longer than the message, and not all of it is ASCII...
+        assert_eq!(
+            without("/report May", &format!("(Für dich – é.)\n\n{told}")),
+            "(Für dich – é.)\n\n/report May\n\nFiles sent with this message:\n- a"
+        );
     }
 }

@@ -14,6 +14,7 @@ use serde_json::{Map, Value, json};
 use crate::actions::devices::Login;
 use crate::actions::{approvals, connections, groups};
 use crate::models::{HistoryService, McpServer, Nano, Person, Run, User, WorkHistory};
+use crate::services::hidden;
 use crate::services::imports::secrets;
 use crate::services::mcp::{Failure, Outcome};
 
@@ -213,6 +214,8 @@ pub async fn report(nano: &Nano, person: Person, mut report: Report) -> laravel:
         .into_iter()
         .flatten()
     {
+        // First, because a character nobody can see could keep a key from being found...
+        *text = hidden::strip(text);
         let found = secrets::leave_out(text, until).ok_or_else(|| refuse("That's too much. Make it shorter."))?;
         left_out += found.len();
     }

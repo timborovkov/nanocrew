@@ -385,6 +385,8 @@ async fn details_that_cannot_work_are_not_kept(app: Application) -> laravel::Res
 
     company.answers(401, json!({ "error": "invalid_client" }));
     register(&app, &user, false).await.assert_invalid(&["client_secret"]);
+    company.answers(200, json!({ "ok": false, "error": "bad_client_secret" }));
+    register(&app, &user, false).await.assert_invalid(&["client_secret"]);
 
     // Its sign-in moved, so whatever it says about this app is about another one...
     company.notes.change().issuer = Some("https://elsewhere.test".to_owned());
