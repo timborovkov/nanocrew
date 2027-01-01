@@ -587,6 +587,9 @@ describe('describeTool', () => {
             describeTool(use('make_artifact', { title: 'Tea\u202E', kind: 'drawing', source: 90 }))
                 .title,
         ).toBe('Make a drawing: Tea⟨U+202E⟩');
+        expect(describeTool(use('answer_comment', { comment: 1, text: 'Done.' })).title).toBe(
+            'Answer a comment on an artifact',
+        );
         expect(describeTool(use('change_artifact', { id: 1, revision: 2 })).title).toBe(
             'Change an artifact',
         );
@@ -764,6 +767,7 @@ describe('describeTool', () => {
             'list_routines',
             'make_page',
             'look_at_page',
+            'answer_comment',
             'read_artifact_data',
             'save_artifact_data',
             'save_picture',

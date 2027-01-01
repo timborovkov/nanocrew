@@ -78,7 +78,7 @@ pub enum Lasting {
 }
 
 /// Every tool a nano may have, for the list someone picks a rule from.
-const TOOLS: [&str; 112] = [
+const TOOLS: [&str; 113] = [
     "run_command",
     "check_command",
     "stop_command",
@@ -148,6 +148,7 @@ const TOOLS: [&str; 112] = [
     "change_artifact",
     "list_pages",
     "look_at_page",
+    "answer_comment",
     "read_artifact_data",
     "save_artifact_data",
     "save_picture",
@@ -269,7 +270,8 @@ impl Declared {
             "give_files" => Self::LOOKS,
             // An artifact is only for its owner's eyes until they share it, which no tool can do. The ones
             // that show one tell the gate when a stranger may have written some of it...
-            "make_page" | "change_page" | "make_artifact" | "change_artifact" | "list_pages" | "look_at_page" => {
+            "make_page" | "change_page" | "make_artifact" | "change_artifact" | "list_pages" | "look_at_page"
+            | "answer_comment" => {
                 Self::LOOKS
             }
             // Anyone in the space may have typed it there, and the artifact's own scripts write what they like...

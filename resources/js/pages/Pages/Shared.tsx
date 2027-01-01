@@ -36,7 +36,7 @@ export default function Shared({
 }: Props) {
     const { url } = usePage();
     // It scrolls by itself, and may fill whatever room there is...
-    const fills = kind === 'html';
+    const fills = kind === 'html' || kind === 'sheet';
 
     useTheme();
     useLightPrint();

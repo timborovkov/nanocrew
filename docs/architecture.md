@@ -193,6 +193,18 @@ Everything a nano makes to look at is an artifact, and the code calls all of the
 
 A nano gives an artifact's source itself, or the path of a file on its computer, which is copied. That saves it from writing out what a script or a subagent has already written. Known limit: someone who has a rule to be asked first only sees the path on the card, not what's in the file.
 
+### Spreadsheets
+
+A spreadsheet's source is JSON with each row on a line of its own, so a nano can read a long one in parts and change one row with an edit. What it writes is put into that form when it's saved, and a CSV file becomes one with a single sheet.
+
+The server only checks the shape, the limits and which functions a formula uses. What formulas come to is worked out in the browser each time, so a nano doesn't see it. Known limit: it has to work out a figure itself before it names it. Whoever changes cells keeps them in the browser until they press Save (`DRAFTS`), because each save is a version and only the last 50 are kept. If the nano saves one meanwhile, theirs can't be saved over it. Rows can't be put in between others there, because every formula that names a cell below would have to change.
+
+### Comments
+
+What people say about an artifact is in `artifact_comments`, each with the version they saw and the `Spot` it's about: words, a cell or a point of a drawing. Words are kept with a little of what's around them, not with a position, because a new version moves everything. The browser looks for them in what it shows (`findWords`), without counting spaces, and marks them with the CSS Custom Highlight API, so nothing we draw has to change for that. In HTML only the frame knows what's selected, so its script says so with `postMessage`. Known limit: words in HTML have no mark there, and clicking such a comment doesn't scroll to them.
+
+A nano hears of comments when it looks at the artifact, or when someone presses **Send to** it. That writes an ordinary message, which only has the artifact's number: a message counts as its sender's own words, and comments can be anyone's. `look_at_page` has the comments, and they count as outside content unless all are by the person the run is for. What's been shown to the artifact's own nano is marked as seen, so the button only offers what's new.
+
 ### HTML
 
 A nano may have read something from a stranger before it wrote HTML, so its scripts count as a stranger's, and may know private things. What they mustn't do is act as the person who looks, or send anything out.
@@ -495,10 +507,12 @@ The changed lines can be a lot, and are someone's code. So they're never saved, 
 
 Many people open Nanocrew on a plain `http` address at home. Browsers have no clipboard, no `crypto.subtle` and no `randomUUID` there. It's also why going back after someone else logged in is kept apart twice: by `encrypt_history` where the browser can encrypt, and by `lib/goingBack.ts` everywhere else.
 
-A long chat has a lot on it, and some people open it on an old phone. Eleven things keep that quick:
+A long chat has a lot on it, and some people open it on an old phone. Thirteen things keep that quick:
 
 - React Compiler, set up in `vite.config.ts`, has a component drawn again only when something it uses changed. It leaves out what it can't work with, such as a function that calls itself in a component, and React Doctor reports those. Something new made with every key, like the form from `useMessage`, still draws all that uses it, so give a list only what it needs.
 - The feed's connection is in a `SharedWorker` that all tabs join (`lib/feed-line.ts`), because browsers only make about six connections to a server without HTTP/2. Whoever joins one that's already open is told `connected`, so it reads everything again as after connecting itself. Browsers without shared workers, such as Chrome on Android, connect in each tab.
+- A draft has all of a step so far, and comes up to 16 times a second. So each connection to the feed gets it in full once, and then only what came to it (`Additions` in `services::feed`). `lib/whole-drafts.ts` puts them together in the worker, because a tab that joins later needs all of it. A page from before an update doesn't ask for that, and gets whole ones.
+- Most of a long chat is the same each time it's read again. So the page names the parts it has in a header, and `leave_out_known_parts` leaves those out of the answer. The names are keyed hashes of each part's text, with another key in each process. Otherwise someone could write two commands with the same name, and a card would show the one from before. After a restart no name fits, and the page gets everything once.
 - Drafts come more often than a slow device can draw them. `lib/feed.ts` shows the newest once per frame, or they would pile up and freeze the page. Where drawing one takes long, it then leaves the page alone for twice that time, and waits up to two seconds for someone to stop typing.
 - Extensions such as ad blockers look through the page each time something in it changes, and on a slow browser that takes longer than the time to the next letter, so letters pile up. So plain typing changes nothing but the box: `changeQuietly` in `lib/drafts.ts` puts a letter in the draft at once, and the page only hears of it, and it's kept for a reload, when they pause. An empty box, `/` and `@` change what's around it, so those are told at once (`isPlainTyping`). React doesn't hold the box's words, because it would write them into the page again with every letter. `fillBox` puts them in when they come from somewhere else.
 - What the feed says to read again waits until someone hasn't typed for 0.8 seconds, but no longer than four (`createReloader`). With nanos at work that's several times a second, and each answer draws part of the page. A shorter pause ends between two words, so the answer came right when they went on.

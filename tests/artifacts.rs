@@ -1109,3 +1109,94 @@ async fn sources_take_up_only_so_much_room(app: Application) -> laravel::Result<
 
     Ok(())
 }
+
+const COSTS: &str = r#"{"sheets":[{"name":"Costs","rows":[["What","Price"],["Tea",3.5],["Total","=SUM(B2:B2)"]]}]}"#;
+
+#[laravel::test]
+async fn a_nano_makes_a_spreadsheet_and_its_owner_changes_a_cell(app: Application) -> laravel::Result<()> {
+    let _sandbox = app.swap(Sandbox::fake());
+    let (user, nano) = nano().await?;
+    let made = call(
+        &nano,
+        "make_artifact",
+        json!({ "title": "Costs", "kind": "sheet", "source": COSTS }),
+    )
+    .await?;
+    let page = Page::find_or_fail(made["page"].as_u64().expect("an id")).await?;
+    assert_eq!(page.kind, PageKind::Sheet);
+
+    // Each row is on a line of its own, so the nano can change one...
+    let kept = source(&page).await?;
+    assert!(kept.contains("\n[\"Tea\",3.5],\n"), "{kept}");
+    let changed = call(
+        &nano,
+        "change_artifact",
+        json!({ "id": page.id, "revision": 1, "edits": [{ "find": "[\"Tea\",3.5]", "replace": "[\"Tea\",4]" }] }),
+    )
+    .await?;
+    assert_eq!(changed["revision"], 2);
+
+    let address = format!("/pages/{}/sheet", page.id);
+    let theirs = COSTS.replace("3.5", "5");
+    app.put(&address)
+        .acting_as(&user)
+        .json(json!({ "revision": 2, "source": theirs }))
+        .await
+        .assert_redirect();
+    assert!(source(&page).await?.contains("[\"Tea\",5]"));
+    assert_eq!(latest(&page).await?.number, 3);
+
+    // The nano sees that it's a new version...
+    let looked = call(&nano, "look_at_page", json!({ "id": page.id })).await?;
+    assert_eq!(looked["revision"], 3);
+
+    // Nothing is saved over a version they hadn't seen, or that can't be read...
+    for body in [
+        json!({ "revision": 2, "source": COSTS }),
+        json!({ "revision": 3, "source": "{\"sheets\":[]}" }),
+        json!({ "revision": 3, "source": COSTS.replace("SUM(", "WEBSERVICE(") }),
+    ] {
+        app.put(&address)
+            .acting_as(&user)
+            .json(body)
+            .await
+            .assert_invalid(&["source"]);
+    }
+
+    assert_eq!(latest(&page).await?.number, 3);
+
+    let letter = make(&nano, PageKind::Document, LETTER).await?;
+    app.put(format!("/pages/{}/sheet", letter.id))
+        .acting_as(&user)
+        .json(json!({ "revision": 1, "source": COSTS }))
+        .await
+        .assert_not_found();
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_spreadsheet_with_words_from_outside_stays_marked(app: Application) -> laravel::Result<()> {
+    let _sandbox = app.swap(Sandbox::fake());
+    let (user, nano) = nano().await?;
+    let page = pages::make_source(
+        &nano,
+        &Sandbox::fake(),
+        PageKind::Sheet,
+        None,
+        "Costs",
+        "What,Price\nTea,3.5\n".to_owned(),
+        true,
+    )
+    .await?;
+    assert!(source(&page).await?.contains("[\"Tea\",3.5]"));
+
+    app.put(format!("/pages/{}/sheet", page.id))
+        .acting_as(&user)
+        .json(json!({ "revision": 1, "source": COSTS }))
+        .await
+        .assert_redirect();
+    assert!(latest(&page).await?.outside);
+
+    Ok(())
+}

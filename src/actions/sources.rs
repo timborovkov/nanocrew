@@ -1,8 +1,8 @@
-//! What everything a nano makes is made of, unless it's a page: Markdown, code, SVG or HTML.
+//! What everything a nano makes is made of, unless it's a page: Markdown, code, SVG, HTML or the cells of a spreadsheet.
 
 use std::ops::Range;
 
-use crate::actions::drawings;
+use crate::actions::{drawings, sheets};
 use crate::models::{Block, PageKind};
 
 pub const MAX_BYTES: usize = 200 * 1024;
@@ -75,10 +75,13 @@ pub struct Replacement {
     pub replace: String,
 }
 
-/// Browsers show nothing of a drawing with a line break before its XML declaration.
+/// Browsers show nothing of a drawing with a line break before its XML declaration, and a spreadsheet has each row
+/// on a line.
 pub fn tidy(kind: PageKind, source: String) -> String {
     match kind {
         PageKind::Drawing => source.trim().to_owned(),
+        // What can't be read stays as it is, and `check` says why...
+        PageKind::Sheet => sheets::tidy(&source).unwrap_or(source),
         PageKind::Page | PageKind::Document | PageKind::Code | PageKind::Html => source,
     }
 }
@@ -102,6 +105,7 @@ pub fn check(kind: PageKind, source: &str) -> Result<(), String> {
 
     match kind {
         PageKind::Drawing => check_drawing(source),
+        PageKind::Sheet => sheets::check(source),
         PageKind::Page | PageKind::Document | PageKind::Code | PageKind::Html => Ok(()),
     }
 }
@@ -269,6 +273,7 @@ pub fn preview(kind: PageKind, source: &str) -> Vec<Block> {
         PageKind::Drawing => source.to_owned(),
         // It may run scripts, which waits until someone opens it, and its code tells people little...
         PageKind::Html => return Vec::new(),
+        PageKind::Sheet => return sheets::preview(source),
         PageKind::Page | PageKind::Document | PageKind::Code => source.chars().take(PREVIEW_CHARS).collect(),
     };
 

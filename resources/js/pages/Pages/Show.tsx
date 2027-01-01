@@ -4,6 +4,7 @@ import { useState } from 'react';
 
 import ArtifactBar from '@/components/artifacts/ArtifactBar';
 import ArtifactView from '@/components/artifacts/ArtifactView';
+import CommentsPane from '@/components/artifacts/CommentsPane';
 import OldVersion from '@/components/artifacts/OldVersion';
 import WentWrong from '@/components/artifacts/WentWrong';
 import BackCloses from '@/components/BackCloses';
@@ -16,6 +17,7 @@ import { fullScreen, listsOf } from '@/lib/artifacts';
 import type { Opened } from '@/lib/artifacts';
 import type { ArtifactData } from '@/lib/artifact-data';
 import { askToFix, dismiss, problemsOf } from '@/lib/artifact-problems';
+import type { ArtifactComments } from '@/lib/comments';
 import type { ArtifactProblems } from '@/lib/artifact-problems';
 import { useArtifactData, useListProps } from '@/lib/feed';
 import { printArtifact } from '@/lib/frames';
@@ -24,6 +26,7 @@ import { RECORD_PROPS } from '@/lib/records';
 import type { ListView } from '@/lib/records';
 import { reveal } from '@/lib/reveal';
 import type { Chat, Nano, Service } from '@/lib/types';
+import { useComments } from '@/lib/use-comments';
 import { cn } from '@/lib/utils';
 
 interface Props extends Opened {
@@ -33,6 +36,8 @@ interface Props extends Opened {
     artifactData: ArtifactData | null;
     /** What went wrong in it for whoever is looking, if it's HTML. */
     artifactProblems: ArtifactProblems | null;
+    /** What people say about it. */
+    artifactComments: ArtifactComments | null;
     nano: Nano;
     chat: Chat;
     services: Service[];
@@ -40,7 +45,8 @@ interface Props extends Opened {
 
 export default function Show(props: Props) {
     const { page, shown, versions, mayManage, views, artifactData, artifactProblems } = props;
-    const { nano, chat, services } = props;
+    const { nano, chat, services, artifactComments } = props;
+    const commenting = useComments(page.id, artifactComments);
     const [chatOpen, setChatOpen] = useState(false);
     const [asCode, setAsCode] = useState(false);
     const [error, setError] = useState<string>();
@@ -78,6 +84,7 @@ export default function Show(props: Props) {
                         onAsCode={setAsCode}
                         address={address}
                         onError={setError}
+                        comments={commenting}
                     >
                         <Button
                             variant="ghost"
@@ -115,6 +122,11 @@ export default function Show(props: Props) {
                         asCode={asCode}
                         pictures={`/pages/${page.id}/pictures/`}
                         lists={{ page: page.id, revision: shown.number, views }}
+                        editing={
+                            mayManage && shown.number === page.revision
+                                ? { page: page.id, revision: page.revision }
+                                : undefined
+                        }
                         memory={{
                             page: page.id,
                             revision: shown.number,
@@ -122,6 +134,7 @@ export default function Show(props: Props) {
                             canSave: shown.number === page.revision,
                             writesTo: nano.archived_at ? undefined : nano.name,
                         }}
+                        commenting={commenting.view}
                     />
                 </div>
                 <WentWrong
@@ -130,6 +143,12 @@ export default function Show(props: Props) {
                     nanoName={nano.name}
                     onAsk={nano.archived_at ? undefined : ask}
                     onDismiss={() => dismiss(page.id)}
+                />
+                <CommentsPane
+                    state={commenting}
+                    page={page.id}
+                    revision={shown.number}
+                    nano={nano}
                 />
             </div>
             <aside

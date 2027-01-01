@@ -23,6 +23,8 @@ pub enum PageKind {
     Drawing,
     /// A web page of its own, which is only ever shown in a frame that keeps it apart from everything.
     Html,
+    /// Cells with text, numbers and formulas, as JSON. See `actions::sheets`.
+    Sheet,
 }
 
 /// Something a nano made for people to look at, such as a report, a letter or a script. It belongs to its
