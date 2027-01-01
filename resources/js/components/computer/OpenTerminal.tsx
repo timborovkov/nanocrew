@@ -130,10 +130,11 @@ function TerminalSession({ path, title, about, starting, onClose }: SessionProps
                         </Button>
                     </div>
                 )}
+                {/* The terminal is black until it's drawn for the first time, also on a light page... */}
                 {!terminal && !ending && (
-                    <div className="absolute inset-0 flex flex-col items-center justify-center gap-3 p-4 text-center">
+                    <div className="absolute inset-0 flex flex-col items-center justify-center gap-3 bg-background p-4 text-center">
                         <Spinner aria-hidden />
-                        <p role="status" className="max-w-sm">
+                        <p role="status" className="max-w-sm text-muted-foreground">
                             {starting}
                         </p>
                     </div>
