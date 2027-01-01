@@ -129,7 +129,7 @@ export default function ModelPicker({
                             {modelGroups?.length === 0 && (
                                 <Link
                                     href="/settings/models#providers"
-                                    className="rounded-sm px-3 pb-3 text-body-sm text-link outline-none hover:underline focus-visible:ring-2 focus-visible:ring-ring"
+                                    className="rounded-sm px-3 pb-3 text-body-sm text-link outline-none pointer-coarse:py-2.5 hover:underline focus-visible:ring-2 focus-visible:ring-ring"
                                 >
                                     Connect a provider for more models
                                 </Link>
