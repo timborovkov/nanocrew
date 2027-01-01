@@ -48,6 +48,7 @@ pub fn read(call: &Value, tenant: &str) -> Option<Incoming> {
         moment: sent.as_second().to_string(),
         name: text(&call["from"]["name"]),
         among_others: name.is_some(),
+        pressed: None,
     })
 }
 

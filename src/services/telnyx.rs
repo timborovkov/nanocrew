@@ -295,6 +295,7 @@ pub fn incoming(event: &Value, number: &str) -> Option<Incoming> {
         words: words.to_owned(),
         forwarded: false,
         among_others: false,
+        pressed: None,
         // They aren't read, so whoever sent one hears that...
         files: has_pictures
             .then(|| Attached {

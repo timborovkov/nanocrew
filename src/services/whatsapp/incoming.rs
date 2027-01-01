@@ -102,6 +102,7 @@ fn message(message: &Value, people: &[Value]) -> Option<Incoming> {
         moment: text(&message["timestamp"]).unwrap_or_default(),
         name: person.and_then(|person| text(&person["profile"]["name"])),
         among_others: false,
+        pressed: None,
     })
 }
 
