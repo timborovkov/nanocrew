@@ -39,7 +39,7 @@ jobs:
               id: update
               run: |
                   changed=$(docker/search/update.sh)
-                  echo "${changed:-There's nothing new.}"
+                  echo "${changed:-Nothing is new.}"
                   read -r old new <<< "$changed" || true
                   echo "old=$old" >> "$GITHUB_OUTPUT"
                   echo "new=$new" >> "$GITHUB_OUTPUT"
