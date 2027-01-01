@@ -1,7 +1,7 @@
 // From shadcn/ui (https://github.com/shadcn-ui/ui), MIT. Changed for Nanocrew.
 import { Input as InputPrimitive } from '@base-ui/react/input';
 import { EyeIcon, EyeOffIcon } from 'lucide-react';
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import type { ComponentProps } from 'react';
 
 import { Button } from '@/components/ui/button';
@@ -18,12 +18,25 @@ function Input({ type, ...props }: Props) {
 /** Hides what's typed, with a button to check it. */
 function SecretInput({ className, disabled, ...props }: Props) {
     const [shown, setShown] = useState(false);
+    const wrapper = useRef<HTMLDivElement>(null);
+
+    // A browser offers to save a password, and would keep other text to suggest it later...
+    useEffect(() => {
+        const form = wrapper.current?.closest('form');
+        const hide = () => setShown(false);
+        form?.addEventListener('submit', hide);
+
+        return () => form?.removeEventListener('submit', hide);
+    }, []);
 
     return (
-        <div className="relative">
+        <div ref={wrapper} className="relative">
             <PlainInput
                 type={shown ? 'text' : 'password'}
                 disabled={disabled}
+                autoCapitalize="none"
+                // Checking the spelling can send it to whoever makes the browser...
+                spellCheck={false}
                 className={cn('pr-9 pointer-coarse:pr-11', className)}
                 {...props}
             />
@@ -31,8 +44,10 @@ function SecretInput({ className, disabled, ...props }: Props) {
                 variant="ghost"
                 size="icon-sm"
                 disabled={disabled}
-                aria-label={shown ? 'Hide what you typed' : 'Show what you typed'}
-                className="absolute inset-y-0 right-0.5 my-auto text-muted-foreground"
+                aria-label="Show what you typed"
+                aria-pressed={shown}
+                // As tall as the field, and a little more for a finger...
+                className="absolute inset-y-0 right-0.5 my-auto text-muted-foreground pointer-coarse:after:absolute pointer-coarse:after:-inset-0.5"
                 onClick={() => setShown(!shown)}
             >
                 {shown ? <EyeOffIcon /> : <EyeIcon />}
