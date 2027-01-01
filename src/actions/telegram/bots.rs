@@ -292,6 +292,8 @@ fn explain(refusal: &Refusal) -> &'static str {
             "Telegram doesn’t know this token. Copy it from BotFather again."
         }
         Refusal::TooFast { .. } => "Telegram wants a short break. Try again in a minute.",
-        Refusal::Taken | Refusal::Down => "Telegram can’t be reached right now. Try again in a minute.",
+        Refusal::Taken | Refusal::Moved { .. } | Refusal::Down => {
+            "Telegram can’t be reached right now. Try again in a minute."
+        }
     }
 }

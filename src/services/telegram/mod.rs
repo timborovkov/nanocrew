@@ -56,6 +56,10 @@ pub enum Refusal {
     Taken,
     /// The person blocked the bot, or their account is gone.
     Blocked,
+    /// The group became a bigger one, which has another id.
+    Moved {
+        to: i64,
+    },
     TooFast {
         seconds: u64,
     },
@@ -78,6 +82,7 @@ struct Answer {
 #[derive(Deserialize)]
 struct Parameters {
     retry_after: Option<u64>,
+    migrate_to_chat_id: Option<i64>,
 }
 
 #[derive(Deserialize)]
@@ -239,6 +244,10 @@ fn read<T: DeserializeOwned>(response: Result<Response, client::Error>) -> Resul
             return Err(Refusal::TooFast {
                 seconds: seconds.unwrap_or(5),
             });
+        }
+
+        if let Some(to) = answer.parameters.and_then(|parameters| parameters.migrate_to_chat_id) {
+            return Err(Refusal::Moved { to });
         }
 
         return Err(match status {
