@@ -51,6 +51,13 @@ To go back, run `git checkout` with that commit and `docker compose build` in pl
 
 To move from your own build to releases, take `COMPOSE_FILE` and `COMPOSE_PATH_SEPARATOR` out of `.env`, and update as above. Only do that when the latest release is newer than the last time you ran `git pull`. An older one doesn't know what your database already has.
 
+## From 0.3.3 to the next version
+
+Nanos can now [sort mail in Gmail](connections.md#files-from-your-apps), which needs a permission that earlier sign-ins don't have. It lets the connection change mail and move it to the trash. Until you do this, the rest of Gmail works as before:
+
+1. If several people sign in with your Google app, whoever registered it adds the scope `https://www.googleapis.com/auth/gmail.modify` at Google, under [Data Access](https://console.cloud.google.com/auth/scopes). A _personal_ app doesn't need that.
+2. Everyone who connected Gmail signs in to it again in Settings, under Apps.
+
 ## From 0.3.1 to 0.3.2
 
 Your nanos can now answer in [Telegram groups](telegram.md#in-a-group), [Slack channels](slack.md#in-a-channel), [Teams channels and group chats](teams.md#in-a-channel-or-group-chat) and [Lark groups](lark.md#in-a-group). Files they give you arrive in Telegram, Slack, WhatsApp and Lark too. Telegram and WhatsApp need nothing for that. If you set up one of the others before, do this once. Until then it works as before, in your own chat only and with links to files:
