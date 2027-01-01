@@ -47,7 +47,7 @@ function SecretInput({ className, disabled, ...props }: Props) {
                 aria-label="Show what you typed"
                 aria-pressed={shown}
                 // As tall as the field, and a little more for a finger...
-                className="absolute inset-y-0 right-0.5 my-auto text-muted-foreground pointer-coarse:after:absolute pointer-coarse:after:-inset-0.5"
+                className="absolute inset-y-0 right-0.5 my-auto text-muted-foreground pointer-coarse:after:absolute pointer-coarse:after:-inset-[3px]"
                 onClick={() => setShown(!shown)}
             >
                 {shown ? <EyeOffIcon /> : <EyeIcon />}
