@@ -58,6 +58,12 @@ function startsPassage({ tagName = '' }: Part, previous: Part | undefined): bool
     return (tagName === 'p' || HEADING.test(tagName)) && !HEADING.test(previous.tagName ?? '');
 }
 
+/** Some of a message, and where in it that begins. */
+interface Piece {
+    start: number;
+    text: string;
+}
+
 /** A new paragraph or heading, which ends any list or quote before it. */
 const STARTS_ANEW = /^(?:\p{L}|\*\*[\p{L}\p{N}]|#{1,6} )/u;
 /** A heading stays with what follows, and a line between two passages is dropped only where both are there. */
@@ -70,14 +76,14 @@ const MAY_GO_ON = /^ {0,3}(?:<|:-|-+:)|```|~~~|-:?[ \t]*\||\|[ \t]*:?-/;
  * The same passages as source, in pieces that are each read by themselves. What's in one but the last never
  * changes as more is written, so a long reply isn't read again from the start with every few words.
  */
-export function piecesOf(markdown: string): string[] {
+export function piecesOf(markdown: string): Piece[] {
     // The address of a link or the text of a footnote may be needed anywhere, and few still end a line with
     // only a return...
     if (/\]:|\r(?!\n)/.test(markdown)) {
-        return [markdown];
+        return [{ start: 0, text: markdown }];
     }
 
-    const pieces: string[] = [];
+    const pieces: Piece[] = [];
     let start = 0;
     let at = 0;
     let fence = '';
@@ -98,13 +104,13 @@ export function piecesOf(markdown: string): string[] {
             fence = marks;
         } else if (MAY_GO_ON.test(line)) {
             // That was the heading of a table, which stays with the words before it...
-            if (previousStart === start && pieces.length > 0) {
-                start -= pieces.pop()?.length ?? 0;
+            if (previousStart === start) {
+                start = pieces.pop()?.start ?? start;
             }
 
             break;
         } else if (isAfterGap && previous && !GOES_ON.test(previous) && STARTS_ANEW.test(line)) {
-            pieces.push(markdown.slice(start, at));
+            pieces.push({ start, text: markdown.slice(start, at) });
             start = at;
         }
 
@@ -114,5 +120,5 @@ export function piecesOf(markdown: string): string[] {
         at += line.length + 1;
     }
 
-    return [...pieces, markdown.slice(start)];
+    return [...pieces, { start, text: markdown.slice(start) }];
 }

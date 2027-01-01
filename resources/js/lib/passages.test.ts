@@ -65,6 +65,7 @@ describe('splitIntoPassages', () => {
 });
 
 describe('piecesOf', () => {
+    const textsOf = (markdown: string) => piecesOf(markdown).map(({ text }) => text);
     const html = (markdown: string) =>
         renderToStaticMarkup(
             createElement(
@@ -75,7 +76,7 @@ describe('piecesOf', () => {
         );
 
     test('leaves what was there alone as more is written', () => {
-        expect(piecesOf('One.\n\nTwo:\n\n- a\n\n**Three** is next.\n\nFo')).toEqual([
+        expect(textsOf('One.\n\nTwo:\n\n- a\n\n**Three** is next.\n\nFo')).toEqual([
             'One.\n\n',
             'Two:\n\n- a\n\n',
             '**Three** is next.\n\n',
@@ -105,8 +106,8 @@ describe('piecesOf', () => {
         for (let end = 1; end <= markdown.length; end++) {
             const text = markdown.slice(0, end);
 
-            expect(piecesOf(text).join('')).toBe(text);
-            expect(piecesOf(text).map(html).join('')).toBe(html(text));
+            expect(textsOf(text).join('')).toBe(text);
+            expect(textsOf(text).map(html).join('')).toBe(html(text));
         }
     });
 });

@@ -64,12 +64,11 @@ export default memo(function Markdown({ text, streaming = false, inPassages = fa
 function Passages({ text, streaming }: { text: string; streaming: boolean }) {
     const pieces = piecesOf(text);
 
-    return pieces.map((piece, index) => (
+    return pieces.map((piece) => (
         <Drawn
-            // More text only ever adds pieces at the end...
-            key={index}
-            text={piece}
-            streaming={streaming && index === pieces.length - 1}
+            key={piece.start}
+            text={piece.text}
+            streaming={streaming && piece === pieces.at(-1)}
             rehypePlugins={REHYPE}
         />
     ));
