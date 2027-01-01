@@ -14,7 +14,7 @@ Whoever leaves a space loses all of this. An artifact's public link still works 
 
 ## What nanos read in a group
 
-A group of nanos is for the people in the space too. When someone asks a nano there, it first reads what was said since its last turn, by people and by other nanos: the latest 30 messages, and the beginning of very long ones. It can search the chat for older ones.
+A group of nanos is for the people in the space too. When someone asks a nano there, it first reads what was said since its last turn, by people and by other nanos: the latest 30 messages, up to 30 more that were only for people, and the beginning of very long ones. It can search the chat for older ones.
 
 That includes messages [only for people](using.md#several-nanos). No nano starts because of one, but it isn't hidden from them: each reads it the next time someone asks it something in that group, and is told that it wasn't for a nano. It then goes to the AI provider of whoever asked. So write what no nano should know somewhere else.
 

@@ -977,11 +977,15 @@ async fn missed(run: &Run, nano: &Nano) -> laravel::Result<Missed> {
     };
 
     let read = read_before(group_id, nano.id, message_id).await?;
-    let latest = GroupMessage::query()
-        .filter(GroupMessage::group_id.eq(group_id))
-        .filter(GroupMessage::id.gt(read))
-        .filter(GroupMessage::id.lt(message_id))
-        .order_by(GroupMessage::id.desc())
+    let since = || {
+        GroupMessage::query()
+            .filter(GroupMessage::group_id.eq(group_id))
+            .filter(GroupMessage::id.gt(read))
+            .filter(GroupMessage::id.lt(message_id))
+            .order_by(GroupMessage::id.desc())
+    };
+    let latest = since()
+        .filter(GroupMessage::for_people.eq(false))
         // Enough for the most that these and the nano itself can have said, and one more...
         .limit((MAX_MISSED + 1) * (shared_files::MAX_FILES as u64 + 1) + 1)
         .get()
@@ -1015,7 +1019,20 @@ async fn missed(run: &Run, nano: &Nano) -> laravel::Result<Missed> {
         missed.messages.push(message);
     }
 
-    missed.messages.reverse();
+    // Counted on their own, or people who talk to each other push out what nanos said and gave...
+    let mut for_people = since()
+        .filter(GroupMessage::for_people.eq(true))
+        .limit(MAX_MISSED + 1)
+        .get()
+        .await?;
+
+    if for_people.len() as u64 > MAX_MISSED {
+        for_people.pop();
+        missed.has_older = true;
+    }
+
+    missed.messages.extend(for_people);
+    missed.messages.sort_by_key(|message| message.id);
 
     Ok(missed)
 }
