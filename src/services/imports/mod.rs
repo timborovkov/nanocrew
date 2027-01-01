@@ -21,6 +21,7 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
 pub use self::documents::MAX_BYTES;
+use crate::actions::invites::hash;
 use crate::actions::skills::{MAX_DESCRIPTION, MAX_NAME as MAX_SKILL_NAME, MAX_STEPS, read_name};
 use crate::models::{GithubEvent, PICTURES, When, Words};
 use crate::services::hidden;
@@ -234,10 +235,7 @@ impl Found {
     pub fn fingerprint(&self) -> String {
         let text = serde_json::json!(self).to_string();
 
-        Sha256::digest(text.as_bytes())
-            .iter()
-            .map(|byte| format!("{byte:02x}"))
-            .collect()
+        hash(&text)
     }
 }
 

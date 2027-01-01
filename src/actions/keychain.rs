@@ -343,7 +343,8 @@ pub async fn own_nanos(user_id: u64, nano_ids: &[u64]) -> laravel::Result<Vec<u6
         .collect())
 }
 
-async fn tell(user_id: u64) -> laravel::Result<()> {
+/// Have someone's open pages read again what they keep for their nanos. It waits for the transaction it's in.
+pub(super) async fn tell(user_id: u64) -> laravel::Result<()> {
     db::after_commit(async move || {
         let user = User::find_or_fail(user_id).await?;
         laravel::resolve::<Feed>().await?.person_changed(&user);
