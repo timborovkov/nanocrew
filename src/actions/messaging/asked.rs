@@ -352,6 +352,7 @@ pub fn name(question: &Question) -> String {
         "make_artifact" => "Make an artifact",
         "change_artifact" => "Change the artifact",
         "read_artifact_data" => "Read what an artifact remembers",
+        "answer_comment" => "Answer a comment on the artifact",
         "save_artifact_data" => "Change what the artifact remembers",
         "make_list" => "Make a list",
         "change_list" => "Change a list",

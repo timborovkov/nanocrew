@@ -46,6 +46,8 @@ pub enum FeedEvent {
     /// An HTML artifact saved something, or something went wrong in it. For what's only one person's, just they
     /// hear it.
     ArtifactDataChanged { page_id: u64 },
+    /// Someone commented on an artifact, or a comment there is done or gone.
+    CommentsChanged { page_id: u64 },
     /// Something on a space's board changed.
     TasksChanged { space_id: u64 },
     /// The spaces this person is in are others now.

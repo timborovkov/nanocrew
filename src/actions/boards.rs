@@ -536,7 +536,8 @@ pub async fn people(space_id: u64) -> laravel::Result<Vec<Someone>> {
     .await
 }
 
-async fn names(ids: &[u64]) -> laravel::Result<HashMap<u64, String>> {
+/// What these people are called, without those who are gone.
+pub async fn names(ids: &[u64]) -> laravel::Result<HashMap<u64, String>> {
     let ids = serde_json::to_string(ids)?;
     let people: Vec<Someone> =
         db::query!("SELECT id, name FROM users WHERE id IN (SELECT value FROM json_each({ids}))")

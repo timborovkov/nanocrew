@@ -311,6 +311,12 @@ pub async fn show(
                     None => None,
                 })
             }),
+            artifactComments => lazy(shown, async move |shown| {
+                Ok(match beside(&shown.user, &shown.nano, &open).await? {
+                    Some((page, _)) => Some(actions::artifact_comments::load(&page, &shown.user).await?),
+                    None => None,
+                })
+            }),
             options => lazy(shown, async move |shown| {
                 Ok(match beside(&shown.user, &shown.nano, &open).await? {
                     Some((page, _)) => page_lists::options(&page).await?,

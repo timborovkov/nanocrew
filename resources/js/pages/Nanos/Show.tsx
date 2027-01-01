@@ -7,6 +7,7 @@ import type { Beside } from '@/components/chat/BesideChat';
 import Chat from '@/components/chat/Chat';
 import SidePanel from '@/components/SidePanel';
 import type { ArtifactData } from '@/lib/artifact-data';
+import type { ArtifactComments } from '@/lib/comments';
 import type { ArtifactProblems } from '@/lib/artifact-problems';
 import type { Opened } from '@/lib/artifacts';
 import { useBeside } from '@/lib/use-beside';
@@ -33,10 +34,12 @@ interface Props extends Beside {
     artifactData: ArtifactData | null;
     /** What went wrong in it, if it's HTML. */
     artifactProblems: ArtifactProblems | null;
+    artifactComments: ArtifactComments | null;
 }
 
 export default function Show(props: Props) {
     const { nano, chat, services, pages, artifact, views, artifactData, artifactProblems } = props;
+    const { artifactComments } = props;
     const { subagent, openedCoding, openedFile, pull } = props;
     const [openPanel, setOpenPanel] = useState<string | null>(null);
     const [openedFirst] = useState(() =>
@@ -59,7 +62,7 @@ export default function Show(props: Props) {
             `/nanos/${nano.id}`,
             {},
             {
-                only: ['artifact', 'views', 'artifactData', 'artifactProblems'],
+                only: ['artifact', 'views', 'artifactData', 'artifactProblems', 'artifactComments'],
                 preserveState: true,
                 preserveScroll: true,
             },
@@ -95,6 +98,7 @@ export default function Show(props: Props) {
                     views={views}
                     artifactData={artifactData}
                     problems={artifactProblems}
+                    comments={artifactComments}
                     wasOpen={String(opened.page.id) === openedFirst}
                     onClose={closeArtifact}
                 />

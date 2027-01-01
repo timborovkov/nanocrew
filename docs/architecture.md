@@ -187,6 +187,18 @@ Everything a nano makes to look at is an artifact, and the code calls all of the
 
 A nano gives an artifact's source itself, or the path of a file on its computer, which is copied. That saves it from writing out what a script or a subagent has already written. Known limit: someone who has a rule to be asked first only sees the path on the card, not what's in the file.
 
+### Spreadsheets
+
+A spreadsheet's source is JSON with each row on a line of its own, so a nano can read a long one in parts and change one row with an edit. What it writes is put into that form when it's saved, and a CSV file becomes one with a single sheet.
+
+The server only checks the shape, the limits and which functions a formula uses. What formulas come to is worked out in the browser each time, so a nano doesn't see it. Known limit: it has to work out a figure itself before it names it. Whoever changes cells keeps them in the browser until they press Save (`DRAFTS`), because each save is a version and only the last 50 are kept. If the nano saves one meanwhile, theirs can't be saved over it. Rows can't be put in between others there, because every formula that names a cell below would have to change.
+
+### Comments
+
+What people say about an artifact is in `artifact_comments`, each with the version they saw and the `Spot` it's about: words, a cell or a point of a drawing. Words are kept with a little of what's around them, not with a position, because a new version moves everything. The browser looks for them in what it shows (`findWords`), without counting spaces, and marks them with the CSS Custom Highlight API, so nothing we draw has to change for that. In HTML only the frame knows what's selected, so its script says so with `postMessage`. Known limit: words in HTML have no mark there, and clicking such a comment doesn't scroll to them.
+
+A nano hears of comments when it looks at the artifact, or when someone presses **Send to** it. That writes an ordinary message, which only has the artifact's number: a message counts as its sender's own words, and comments can be anyone's. `look_at_page` has the comments, and they count as outside content unless all are by the person the run is for. What's been shown to the artifact's own nano is marked as seen, so the button only offers what's new.
+
 ### HTML
 
 A nano may have read something from a stranger before it wrote HTML, so its scripts count as a stranger's, and may know private things. What they mustn't do is act as the person who looks, or send anything out.

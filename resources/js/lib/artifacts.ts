@@ -2,7 +2,7 @@ import type { Block, OwnPage, Version } from '@/lib/pages';
 import type { ListView } from '@/lib/records';
 
 /** What a nano can make for someone to look at. Pages were there first, so the server calls all of them that. */
-export type Kind = 'page' | 'document' | 'code' | 'drawing' | 'html';
+export type Kind = 'page' | 'document' | 'code' | 'drawing' | 'html' | 'sheet';
 
 export const KINDS: Record<Kind, string> = {
     page: 'Page',
@@ -10,6 +10,7 @@ export const KINDS: Record<Kind, string> = {
     code: 'Code',
     drawing: 'Drawing',
     html: 'HTML',
+    sheet: 'Spreadsheet',
 };
 
 /** One version of an artifact. A page has blocks, and everything else has its source. */
@@ -46,7 +47,7 @@ export function withPictures(source: string, inlined: Record<string, string>): s
 
 /** Whether its source isn't what people came to see. */
 export function hasPreview(kind: Kind): boolean {
-    return kind === 'document' || kind === 'drawing' || kind === 'html';
+    return kind !== 'page' && kind !== 'code';
 }
 
 /** The kinds there are among some, to choose one of. */
@@ -109,6 +110,10 @@ const ENDINGS = new Map(
 function endingOf(kind: Kind, language: string | null): string {
     if (kind === 'html') {
         return 'html';
+    }
+
+    if (kind === 'sheet') {
+        return 'xlsx';
     }
 
     if (kind !== 'code') {
@@ -175,7 +180,7 @@ export function alone(source: string): string {
  * Save the source as a file. Its address is on our own site, so it never says what's in it: a browser that
  * opened a drawing there would run it as a part of the app.
  */
-export function download(name: string, source: string): void {
+export function download(name: string, source: string | Blob): void {
     const file = new Blob([source], { type: 'application/octet-stream' });
     const address = URL.createObjectURL(file);
     const link = document.createElement('a');
