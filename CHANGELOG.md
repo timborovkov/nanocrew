@@ -42,6 +42,7 @@ Changed:
 - **Nanos only promise what they can keep.** One says that it'll come back to you later only if something will wake it for that, such as a routine, a long command, a subagent or a coding agent.
 - **Subagents and coding agents get clearer tasks.** Nanos tell them the goal, the limits, what they may change and what proves that it's done.
 - **Nanos ask the nano that would know.** Before one says that it doesn't know something, it asks a nano that's more likely to, such as the one that looks after your analytics.
+- **The built-in search stops when nobody needs it.** After 15 minutes without a search, it gives back the 100 MB or so of memory it takes. The next search starts it again, which takes about a second. [How it works](https://github.com/timborovkov/nanocrew/blob/main/docs/web-search.md#the-built-in-search)
 
 Fixed:
 
