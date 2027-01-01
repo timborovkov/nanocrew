@@ -240,7 +240,8 @@ pub fn explain(carrier: Carrier, refusal: &Refusal) -> String {
             }
         }
         .to_owned(),
-        Refusal::TooFast { .. } => {
+        Refusal::Stuck(problem) => (*problem).to_owned(),
+        Refusal::TooFast { .. } | Refusal::ChatTooFast { .. } => {
             format!("{name} has too much to do for this account right now. Try again in a minute.")
         }
         Refusal::Rejected(why) => format!("{name} refused: {why}"),

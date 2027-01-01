@@ -283,7 +283,13 @@ fn read(response: Result<Response, client::Error>) -> Result<Value, Refusal> {
 
     let error = &answer["error"];
 
-    Err(match error["code"].as_i64().unwrap_or_default() {
+    let code = error["code"].as_i64().unwrap_or_default();
+
+    if let Some(problem) = problem(code) {
+        return Err(Refusal::Stuck(problem));
+    }
+
+    Err(match code {
         // The proof is made with the app's secret, so that's the one that's wrong...
         100 if error["message"]
             .as_str()
@@ -292,12 +298,22 @@ fn read(response: Result<Response, client::Error>) -> Result<Value, Refusal> {
             Refusal::BadToken
         }
         0 | 190 => Refusal::BadToken,
-        3 | 10 | 200..=299 => Refusal::NotAllowed,
+        3 | 10 | 200..=299 | 131_005 => Refusal::NotAllowed,
         // Too much for one person, who gets one message in six seconds...
-        131_056 => Refusal::TooFast { seconds: 6 },
+        131_056 => Refusal::ChatTooFast { seconds: 6 },
         4 | 80_007 | 130_429 | 131_048 => Refusal::TooFast { seconds: 60 },
-        1 | 2 | 131_000 | 131_016 | 133_004 => Refusal::Down,
+        1 | 2 | 131_000 | 131_016 | 131_057 | 133_004 => Refusal::Down,
         code => Refusal::Rejected(format!("error {code}")),
+    })
+}
+
+/// What keeps the number from writing to anyone, until whoever it belongs to puts it right at Meta.
+pub fn problem(code: i64) -> Option<&'static str> {
+    Some(match code {
+        33 | 131_045 => "This number isn’t registered at Meta any more. Register it again in WhatsApp Manager.",
+        368 | 131_031 => "Meta has restricted this WhatsApp account. WhatsApp Manager says why.",
+        131_042 => "Meta can’t charge for messages. Check the payment method in its Billing Hub.",
+        _ => return None,
     })
 }
 
