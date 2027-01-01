@@ -44,6 +44,7 @@ pub async fn shown(kind: ChatKind, manages: bool) -> laravel::Result<Option<Valu
         },
         "carrier": setup::keys(&app).as_ref().and_then(Keys::carrier),
         "callback": if manages { callback(&app) } else { None },
+        "buttons": manages && app.buttons,
         "heard": manages && app.heard_at.is_some(),
         "problem": app.problem.filter(|_| manages),
     })))
@@ -81,6 +82,21 @@ pub async fn slack(session: Session, Valid(input): Valid<SlackTokens>) -> larave
     if let Err(problem) = setup::save(&Login::of(&session), Keys::Slack(tokens)).await? {
         invalid!("bot_token" => problem);
     }
+
+    Ok(redirect!(telegram_accounts::index))
+}
+
+#[laravel::input]
+#[validate(authorize(InstallPolicy::manage))]
+pub struct SlackChoices {
+    pub buttons: bool,
+}
+
+pub async fn update_slack(Valid(input): Valid<SlackChoices>) -> laravel::Result<Redirect> {
+    let app = setup::current(ChatKind::Slack)
+        .await?
+        .ok_or_else(|| laravel::abort(404))?;
+    setup::use_buttons(app, input.buttons).await?;
 
     Ok(redirect!(telegram_accounts::index))
 }

@@ -78,7 +78,7 @@ pub async fn asked(run_id: u64, nano: &Nano) -> laravel::Result<()> {
 
     let title = title(&name_in(nano, run.group_id).await?, "needs your answer", is_private);
     let address = messaging::approval_address(&run);
-    chat_apps::replies::notify((&run).into(), Some(nano), &title, &body, &address, &told).await?;
+    chat_apps::replies::notify((&run).into(), Some(nano), &title, &body, &address, &told, None).await?;
 
     push::queue_with_path(
         &run,
@@ -560,7 +560,7 @@ async fn tell_about(
         notice.body = shorten(&notice.body);
     }
 
-    chat_apps::replies::notify(user.into(), None, &notice.title, &notice.body, address, &[]).await?;
+    chat_apps::replies::notify(user.into(), None, &notice.title, &notice.body, address, &[], None).await?;
 
     push::queue_for_page(user, path, &notice).await
 }
@@ -612,7 +612,8 @@ async fn tell(person: Person, nano: &Nano, account: Option<TelegramAccount>, don
         preview
     };
     let address = messaging::chat_address(done.chat);
-    chat_apps::replies::notify(person, Some(nano), &title, &body, &address, &[]).await?;
+    let question = done.question.as_ref().filter(|_| !is_private);
+    chat_apps::replies::notify(person, Some(nano), &title, &body, &address, &[], question).await?;
 
     push::queue(
         person,

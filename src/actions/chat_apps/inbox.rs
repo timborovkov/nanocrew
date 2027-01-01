@@ -6,13 +6,16 @@ use laravel::time::{SignedDuration, Timestamp};
 
 use super::{accounts, outbox, setup};
 use crate::actions::approvals::Sight;
+use crate::actions::messaging::answers::Origin;
+use crate::actions::messaging::buttons::Pressed;
 use crate::actions::messaging::codes::{CODE_CHARS, Linked};
 use crate::actions::messaging::incoming::{
     self, BAD_CODE, BATCH, FAILED, MAX_FILE_BYTES, MAX_ROUNDS, NO_ROOM, NOT_LINKED, ONLY_ALONE, TOO_LARGE, UNLINKED,
     WROTE_ALONE, is_early,
 };
 use crate::actions::messaging::written::escaped;
-use crate::actions::messaging::{self, pick, stops};
+use crate::actions::messaging::{self, buttons, pick, stops};
+use crate::actions::questions::go_on;
 use crate::actions::{runs, uploads};
 use crate::models::{ChatAccount, ChatApp, ChatKind, MessageRequest, Nano, Trigger};
 use crate::services::chat_apps::{Api, Incoming, Refusal};
@@ -139,6 +142,7 @@ pub async fn receive(app: &ChatApp, message: &Incoming) -> laravel::Result<()> {
 
         // Their private chat stays the one where they wrote alone...
         if !message.among_others
+            && message.pressed.is_none()
             && let Some(mut account) = accounts::by_sender(kind, &message.sender).await?
             && (account.chat == message.chat || matches!(kind, ChatKind::Whatsapp | ChatKind::Teams))
             && !is_later(&account.read_up_to, &message.moment)
@@ -224,7 +228,7 @@ async fn work_on(desk: &Desk<'_>, with_files: bool) -> laravel::Result<()> {
     let now = laravel::now().timestamp();
 
     if !with_files {
-        for row in stops_in(kind).await? {
+        for row in urgent_in(kind).await? {
             if is_early(row.not_before, now) {
                 continue;
             }
@@ -277,9 +281,9 @@ async fn next_of_each(kind: ChatKind, held: &HashSet<String>) -> laravel::Result
     .await
 }
 
-/// Stops that wait behind something else, such as a large file. One that follows a switch waits its turn,
-/// because it's for whoever answers from then on.
-async fn stops_in(kind: ChatKind) -> laravel::Result<Vec<Row>> {
+/// Stops and pressed options that wait behind something else, such as a large file. A stop that follows a switch waits
+/// its turn, because it's for whoever answers from then on.
+async fn urgent_in(kind: ChatKind) -> laravel::Result<Vec<Row>> {
     let waiting: Vec<Row> = db::query!(
         "SELECT id, sender, payload, attempts, not_before FROM chat_incoming WHERE NOT handled AND kind = {kind}
         ORDER BY id"
@@ -287,23 +291,28 @@ async fn stops_in(kind: ChatKind) -> laravel::Result<Vec<Row>> {
     .select_as()
     .await?;
     let mut switched = HashSet::new();
-    let mut stops = Vec::new();
+    let mut urgent = Vec::new();
 
     for row in waiting {
         let Some(message) = row.message() else {
             continue;
         };
 
+        if message.pressed.is_some() {
+            urgent.push(row);
+            continue;
+        }
+
         match order(kind, &message) {
             Some(Command::Switch(_)) => {
                 switched.insert(row.sender);
             }
-            Some(Command::Stop) if !switched.contains(&row.sender) => stops.push(row),
+            Some(Command::Stop) if !switched.contains(&row.sender) => urgent.push(row),
             _ => {}
         }
     }
 
-    Ok(stops)
+    Ok(urgent)
 }
 
 /// What someone wants done instead of telling their nano something. Only what they typed themselves can be
@@ -391,6 +400,10 @@ async fn take(desk: &Desk<'_>, row: &Row) -> laravel::Result<()> {
         return turn_away(desk, row, &message).await;
     };
 
+    if let Some(data) = &message.pressed {
+        return press(desk, row, &account, data).await;
+    }
+
     let place = place_of(&message, &account);
 
     if message.among_others {
@@ -431,6 +444,30 @@ async fn take(desk: &Desk<'_>, row: &Row) -> laravel::Result<()> {
             None => deliver(desk, row, &account, &message).await,
         },
         _ => deliver(desk, row, &account, &message).await,
+    }
+}
+
+/// Take an option someone pressed as their answer. It only ever answers a question, never a card.
+async fn press(desk: &Desk<'_>, row: &Row, account: &ChatAccount, data: &str) -> laravel::Result<()> {
+    let picked_for = db::transaction(async |_tx| {
+        if !mark(row).await? {
+            return Ok(None);
+        }
+
+        match buttons::press(Origin::Chat(account.id), account.into(), data).await? {
+            Pressed::Answered(nano) => Ok(Some(nano)),
+            Pressed::Refused(why) => {
+                tell(desk, &account.chat, why).await?;
+
+                Ok(None)
+            }
+        }
+    })
+    .await?;
+
+    match picked_for {
+        Some(nano) => go_on(&nano).await,
+        None => Ok(()),
     }
 }
 

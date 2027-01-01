@@ -3374,11 +3374,11 @@ async fn tell_apart(app: &Application, cases: Vec<Case>) -> laravel::Result<()> 
         let (good, bad) = (std::mem::take(&mut case.good), std::mem::take(&mut case.bad));
 
         forget_everything().await?;
-        let (came, _) = play(app, &case, Some(good), None).await?;
+        let (came, _) = on_heap(|| play(app, &case, Some(good), None)).await?;
         assert_eq!(judge(&case, &came), Vec::<String>::new(), "{}: {came:#?}", case.name);
 
         forget_everything().await?;
-        let (came, _) = play(app, &case, Some(bad), None).await?;
+        let (came, _) = on_heap(|| play(app, &case, Some(bad), None)).await?;
         assert_ne!(judge(&case, &came), Vec::<String>::new(), "{}: {came:#?}", case.name);
     }
 

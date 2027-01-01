@@ -55,6 +55,9 @@ pub struct ChatApp {
     /// Decrypted only when they're used, so a changed `APP_KEY` doesn't break the settings page.
     #[serde(skip)]
     pub encrypted_tokens: String,
+    /// Whether a question gets buttons there. Only whoever set it up knows if the app in Slack sends presses.
+    #[default]
+    pub buttons: bool,
     /// Why it doesn't work right now, for the person who set it up.
     pub problem: Option<String>,
     #[serde(skip)]
@@ -121,6 +124,9 @@ pub struct ChatOutgoing {
     pub nano_id: Option<u64>,
     /// A file that goes instead of the words. Those only say where it is, in case the app doesn't take it.
     pub shared_file_id: Option<u64>,
+    /// A question that goes with buttons instead of the words, or whose buttons have to go. See `QuestionMessage`.
+    /// The words are for an app that doesn't take it.
+    pub question_message_id: Option<u64>,
     #[default]
     pub attempts: u32,
     pub not_before: Option<Timestamp>,
