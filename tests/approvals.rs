@@ -1543,6 +1543,7 @@ async fn a_block_added_during_a_step_stops_every_tool_after_it(app: Application)
             "make_artifact" => json!({ "title": "Tea", "kind": "document", "source": "Tea" }),
             "change_artifact" => json!({ "id": 1, "revision": 1, "title": "Tea" }),
             "look_at_page" | "read_artifact_data" => json!({ "id": 1 }),
+            "answer_comment" => json!({ "artifact": 1, "comment": 1, "text": "Tea." }),
             "save_artifact_data" => json!({ "id": 1, "changes": [{ "key": "tea", "value": "1", "version": 1 }] }),
             "save_picture" | "save_linked_file" | "fetch_page" => json!({ "address": site }),
             "make_picture" => json!({ "prompt": "Oats" }),

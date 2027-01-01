@@ -1,10 +1,12 @@
+use std::collections::HashMap;
+
 use laravel::container::singleton;
 use serde::Serialize;
 use tokio::select;
 use tokio::sync::broadcast::error::RecvError;
 use tokio::sync::broadcast::{self, Receiver, Sender};
 
-use crate::actions::transcripts::Draft;
+use crate::actions::transcripts::{Draft, ToolUse};
 use crate::actions::{computers, spaces};
 use crate::models::{Nano, Person};
 use crate::services::sandbox::Sandbox;
@@ -46,6 +48,8 @@ pub enum FeedEvent {
     /// An HTML artifact saved something, or something went wrong in it. For what's only one person's, just they
     /// hear it.
     ArtifactDataChanged { page_id: u64 },
+    /// Someone commented on an artifact, or a comment there is done or gone.
+    CommentsChanged { page_id: u64 },
     /// Something on a space's board changed.
     TasksChanged { space_id: u64 },
     /// The spaces this person is in are others now.
@@ -61,6 +65,82 @@ pub enum FeedEvent {
         subagent_id: Option<u64>,
         draft: Draft,
     },
+    /// What came to the last one that was sent, for a page that puts them together.
+    DraftAdded {
+        nano_id: u64,
+        group_id: Option<u64>,
+        subagent_id: Option<u64>,
+        /// The version this adds to.
+        after: u64,
+        version: u64,
+        text: String,
+        /// The calls that are new or changed, by their place.
+        tools: Vec<(usize, ToolUse)>,
+    },
+}
+
+/// What one open page was sent of each draft. A draft has all of a step so far and comes many times a second, so
+/// after the first only what's new goes out.
+#[derive(Default)]
+pub struct Additions(HashMap<(u64, Option<u64>, Option<u64>), Sent>);
+
+struct Sent {
+    version: u64,
+    run_id: Option<u64>,
+    text: String,
+    tools: Vec<String>,
+}
+
+impl Additions {
+    pub fn shorten(&mut self, event: FeedEvent) -> laravel::Result<FeedEvent> {
+        let FeedEvent::Draft {
+            nano_id,
+            group_id,
+            subagent_id,
+            draft,
+        } = event
+        else {
+            return Ok(event);
+        };
+        let now = Sent {
+            version: draft.version,
+            run_id: draft.run_id,
+            text: draft.text.clone(),
+            tools: draft
+                .tools
+                .iter()
+                .map(serde_json::to_string)
+                .collect::<Result<_, _>>()?,
+        };
+        let added = self
+            .0
+            .get(&(nano_id, group_id, subagent_id))
+            .filter(|before| before.run_id == now.run_id && before.tools.len() <= now.tools.len())
+            .and_then(|before| Some((before, now.text.strip_prefix(before.text.as_str())?)))
+            .map(|(before, text)| FeedEvent::DraftAdded {
+                nano_id,
+                group_id,
+                subagent_id,
+                after: before.version,
+                version: now.version,
+                text: text.to_owned(),
+                tools: draft
+                    .tools
+                    .iter()
+                    .enumerate()
+                    .filter(|(place, _)| before.tools.get(*place) != now.tools.get(*place))
+                    .map(|(place, tool)| (place, tool.clone()))
+                    .collect(),
+            });
+        self.0.insert((nano_id, group_id, subagent_id), now);
+
+        Ok(added.unwrap_or(FeedEvent::Draft {
+            nano_id,
+            group_id,
+            subagent_id,
+            draft,
+        }))
+    }
 }
 
 impl Feed {

@@ -2,6 +2,7 @@
 
 use std::collections::BTreeSet;
 
+use app::actions::artifact_comments::{self, Said};
 use app::actions::nanos::open_conversation;
 use app::actions::tasks::Change;
 use app::actions::{groups, invites, lists, members, readings, spaces, tasks, voice};
@@ -179,6 +180,10 @@ const ROUTES: &[(&str, Who)] = &[
     ("POST /pages/{page}/problems", Members),
     ("DELETE /pages/{page}/problems", Members),
     ("POST /pages/{page}/messages", Members),
+    ("POST /pages/{page}/comments", Members),
+    ("POST /pages/{page}/comment-requests", Members),
+    ("PATCH /artifact-comments/{artifact_comment}", Members),
+    ("DELETE /artifact-comments/{artifact_comment}", MakerOrOwners),
     ("DELETE /pages/{page}/data", MakerOrOwners),
     ("GET /lists/{list}", Members),
     ("DELETE /lists/{list}", MakerOrOwners),
@@ -196,6 +201,7 @@ const ROUTES: &[(&str, Who)] = &[
     ("DELETE /comments/{task_comment}", MakerOrOwners),
     ("DELETE /moves/{task_change}", Members),
     ("POST /pages/{page}/versions", MakerOrOwners),
+    ("PUT /pages/{page}/sheet", MakerOrOwners),
     ("PUT /pages/{page}/link", MakerOrOwners),
     ("DELETE /pages/{page}/link", MakerOrOwners),
     ("GET /p/frame", Anyone),
@@ -685,6 +691,17 @@ impl World {
             .await?
             .expect("a task");
         let comment = tasks::comment(&task, &holder, "Hi", None).await?.expect("a comment");
+        let remark = artifact_comments::add(
+            &page,
+            &holder,
+            Said {
+                text: "A remark for everyone in the space",
+                revision: 1,
+                ..Said::default()
+            },
+        )
+        .await?
+        .expect("a comment");
         let moved = tasks::change(
             &task,
             &holder,
@@ -923,6 +940,7 @@ impl World {
                 ("{record}", records[0].id),
                 ("{task}", task.id),
                 ("{task_comment}", comment.id),
+                ("{artifact_comment}", remark.id),
                 ("{task_change}", moved.id),
                 ("{memory}", memory.id),
                 ("{tidying}", tidying.id),
