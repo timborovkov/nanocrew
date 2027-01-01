@@ -289,7 +289,9 @@ fn read(response: Result<Response, client::Error>) -> Result<Value, Refusal> {
         | "not_allowed_token_type" => Refusal::BadToken,
         "missing_scope" | "no_permission" | "messages_tab_disabled" => Refusal::NotAllowed,
         "ratelimited" | "rate_limited" => Refusal::TooFast { seconds: 5 },
-        "" | "internal_error" | "fatal_error" | "service_unavailable" | "request_timeout" | "accesslimited" => {
+        "" | "internal_error" | "fatal_error" | "service_unavailable" | "request_timeout" | "accesslimited"
+        // For a while, when a workspace joins an organization...
+        | "org_login_required" | "team_added_to_org" => {
             Refusal::Down
         }
         other => Refusal::Rejected(other.chars().take(80).collect()),
