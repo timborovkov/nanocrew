@@ -824,6 +824,44 @@ async fn providers_that_would_keep_an_answer_are_told_not_to(app: Application) -
     Ok(())
 }
 
+#[laravel::test]
+async fn thinking_a_provider_kept_for_a_while_is_left_out(app: Application) -> laravel::Result<()> {
+    let (user, nano) = nano(&app, Provider::OpenAi, "gpt-a").await?;
+    let (_provider, requests, _) = like_openai();
+    let mut answer = laravel::ai::Message::assistant("Noted.");
+    answer.replay_blocks = [
+        json!({ "type": "reasoning", "id": "rs_kept", "summary": [] }),
+        json!({ "type": "reasoning", "id": "rs_whole", "summary": [], "encrypted_content": "sealed" }),
+    ]
+    .map(laravel::ai::ReplayBlock::new)
+    .into();
+
+    for (role, message) in [
+        ("user", laravel::ai::Message::user("Remember this")),
+        ("assistant", answer),
+    ] {
+        db::table("agent_conversation_messages")
+            .insert(db::values! {
+                conversation_id: nano.conversation_id.as_str(),
+                agent: "NanoAgent",
+                role: role,
+                status: "completed",
+                content: "Hi",
+                payload: serde_json::to_string(&message)?,
+                created_at: laravel::now(),
+            })
+            .await?;
+    }
+    runs::enqueue(&nano, &user, Trigger::Message, "Go on").await?;
+    settle(&nano).await?;
+
+    let sent = requests.lock().expect("lock")[0]["input"].to_string();
+    assert!(sent.contains("rs_whole") && sent.contains("Noted."), "{sent}");
+    assert!(!sent.contains("rs_kept"), "{sent}");
+
+    Ok(())
+}
+
 fn on_demand() -> Application {
     app::testing::configure().with_env("TOOLS_ON_DEMAND", "true").create()
 }

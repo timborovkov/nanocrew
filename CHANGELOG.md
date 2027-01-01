@@ -41,6 +41,10 @@ Changed:
 - **Nanos only promise what they can keep.** One says that it'll come back to you later only if something will wake it for that, such as a routine, a long command, a subagent or a coding agent.
 - **Subagents and coding agents get clearer tasks.** Nanos tell them the goal, the limits, what they may change and what proves that it's done.
 - **Nanos ask the nano that would know.** Before one says that it doesn't know something, it asks a nano that's more likely to, such as the one that looks after your analytics.
+- **Chats open and switch faster.** A page starts with far fewer files, long chats and groups load and update sooner, most of all with nanos that have done a lot, and going back to your list on a phone is smoother. Lists that link to other lists open faster too.
+- **Less to read before you start.** Making an account asks for your password once. Approval modes say in a line what they do, and the rest when you open it. A new group no longer needs a name, and error pages say what happened in plain words.
+- **Long chats with OpenAI's newest models cost less.** From GPT-6.2 on, a nano's instructions were charged in full at each step. Now they're cached, also on a ChatGPT plan.
+- **Costs from OpenRouter and xAI are what they charged**, no longer an estimate.
 
 Fixed:
 
@@ -50,6 +54,20 @@ Fixed:
 - **Nanos know what to do with a file they can't read on the web.** Before, a picture, an archive and a video all got the same answer, so a nano often tried again. Now it hears what the file is, how large it is, and which of its own tools can use it, or that it can't get the file.
 - **The built-in search fails far less often.** A search showed as failed when Google had answered that there's nothing and only DuckDuckGo refused. Now it only fails when neither answers. DuckDuckGo is only asked when Google finds nothing, and never twice within five seconds, so it refuses less. When both refuse, nanos are told to stop searching for a while.
 - Nanos can read web pages that have a stray NUL character in them, such as in a script. Before, they took such a page for a file.
+- **Pausing your nanos ends what they left running.** A command that a nano was waiting for went on after you paused all your nanos or left a space, and could wake the nano again. Now it ends.
+- **One nano in trouble no longer holds up the others.** After a restart, work that couldn't be picked up again kept other nanos waiting too.
+- **Notes on tasks don't get lost.** When a nano adds a note without moving the task, it now hears that the note wasn't kept, and can write a comment instead.
+- **WhatsApp says why it's silent.** If Meta can't charge for messages, restricted the account or lost the number's registration, Settings tells you. Messages that it refuses for that wait instead of getting lost.
+- **Busy chats hold up nobody else.** A Telegram group or a WhatsApp chat that gets too much at once no longer stops your other chats.
+- **Telegram groups that grow keep their nano.** Messages on their way follow a group that Telegram gives a new ID.
+- **Lark catches up on what you wrote** while the server was down, up to 200 messages in a chat.
+- **Slack asks you to sign in again when it has to.** Before, an ended sign-in looked like a server that doesn't work. A wrong client ID or secret is now noticed when you enter it.
+- When you reach a spending limit at OpenAI, your nano says so instead of telling you to try again in a minute.
+- On a ChatGPT plan, you see what the model says when it declines something.
+- DeepSeek's own API works with tools. Its models answer there without thinking first.
+- A chat no longer shows its beginning for a moment before it jumps to the end.
+- Prices in Teams look like prices and not like a formula.
+- The text on a connecting terminal can be read in the light theme.
 
 Security:
 
@@ -59,6 +77,8 @@ Security:
 - A stranger who opens many connections can no longer keep [your own computers](https://github.com/timborovkov/nanocrew/blob/main/docs/computers.md#your-own-computer) from staying connected. Behind your own proxy, set [`TRUSTED_PROXIES`](https://github.com/timborovkov/nanocrew/blob/main/docs/server.md#your-own-proxy), so that each address only gets its share.
 - There’s a limit to how many connections for phone calls strangers can open.
 - With 46elks, once a connection has named its call, someone who shows a caller’s number as theirs can’t take over that caller’s connection.
+- **OpenAI and xAI are asked not to store your nanos' answers.** Before, both kept them in your account there for 30 days. They can still keep a copy for a while to look for abuse.
+- **Keys stay out of work reports.** A key with an invisible character in it could get into a report to your work history. It's now left out like any other.
 
 ## 0.3.3
 

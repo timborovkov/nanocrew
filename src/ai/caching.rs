@@ -128,6 +128,20 @@ fn with_instructions_first(mut step: PendingStep) -> PendingStep {
     step.with_messages(messages)
 }
 
+/// Leave out thinking that a provider would have to look up by its ID. It only came whole with an answer that wasn't
+/// kept, and what was kept before is gone after 30 days.
+fn without_kept_thinking(step: PendingStep) -> PendingStep {
+    let mut messages = step.messages().to_vec();
+
+    for message in &mut messages {
+        message
+            .replay_blocks
+            .retain(|block| block.data["type"] != "reasoning" || block.data["encrypted_content"].is_string());
+    }
+
+    step.with_messages(messages)
+}
+
 /// Where a request goes, and the name that its options go by.
 pub struct Destination {
     pub options: String,
@@ -173,9 +187,13 @@ impl Destination {
 
     /// What a provider has to be told with every request, whatever it's for.
     pub fn tell<A: Agent>(&self, prompt: PendingPrompt<A>) -> PendingPrompt<A> {
-        let (field, value) = if self.is_responses && STORE.into_iter().any(|known| is_at(&self.address, known)) {
-            ("store", json!(false))
-        } else if is_at(&self.address, "api.deepseek.com") {
+        if self.is_responses && STORE.into_iter().any(|known| is_at(&self.address, known)) {
+            return prompt
+                .provider_options(ProviderOptions::new().set(&self.options, "store", json!(false)))
+                .middleware(middleware_fn(|step, next| next.run(without_kept_thinking(step))));
+        }
+
+        let (field, value) = if is_at(&self.address, "api.deepseek.com") {
             // It refuses a request with tools that doesn't have all of its earlier thinking, which the framework
             // drops: <https://api-docs.deepseek.com/guides/thinking_mode>...
             ("thinking", json!({ "type": "disabled" }))
