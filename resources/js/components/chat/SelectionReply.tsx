@@ -2,7 +2,8 @@ import { ReplyIcon } from 'lucide-react';
 import { useRef } from 'react';
 
 import { Button } from '@/components/ui/button';
-import { holds, MAX_PART } from '@/lib/replies';
+import { MAX_PART } from '@/lib/replies';
+import { holds } from '@/lib/shown';
 import { useSelected } from '@/lib/selection';
 
 /** What the text is called that `MessageMenu` opens for a finger to select in. */

@@ -36,6 +36,25 @@ export function shownText(markdown: string): string | undefined {
     }
 }
 
+/**
+ * Whether these words are in a message as one piece. What's selected on the page has none of the marks or
+ * addresses between them. The server asks the same in `replies.rs`, and refuses what it can't find.
+ */
+export function holds(text: string, part: string, isMarkdown: boolean): boolean {
+    const words = onlyWords(part).trim();
+
+    return (
+        words !== '' &&
+        (onlyWords(text).includes(words) ||
+            (isMarkdown && onlyWords(shownText(text) ?? '').includes(words)))
+    );
+}
+
+/** Letters and digits, with one space for whatever is between them. */
+function onlyWords(text: string): string {
+    return text.replace(/[^\p{Alphabetic}\p{N}]+/gu, ' ');
+}
+
 function textIn({ value = '', properties = {}, children = [] }: Part): string {
     // The number of a footnote, the way back from it, and the heading above them all...
     if (
