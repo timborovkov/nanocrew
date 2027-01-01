@@ -6,8 +6,8 @@ use std::collections::HashSet;
 use laravel::task;
 use serde::Serialize;
 use serde_json::json;
-use sha2::{Digest, Sha256};
 
+use crate::actions::invites::hash;
 use crate::actions::{imports, memories, routines, skills, spaces};
 use crate::models::{Nano, PICTURES, Person, User};
 use crate::services::approvals::Site;
@@ -85,10 +85,7 @@ impl Offer {
     fn fingerprint(&self) -> String {
         let text = json!([self.cleaned.nano, self.left_out]).to_string();
 
-        Sha256::digest(text.as_bytes())
-            .iter()
-            .map(|byte| format!("{byte:02x}"))
-            .collect()
+        hash(&text)
     }
 }
 
