@@ -5,6 +5,7 @@ import type { ReactNode } from 'react';
 import AppNotice from '@/components/AppNotice';
 import Loading from '@/components/Loading';
 import Sidebar from '@/components/Sidebar';
+import SkipLink from '@/components/SkipLink';
 import TabBar from '@/components/TabBar';
 import Toasts from '@/components/Toasts';
 import { useAppScreen } from '@/lib/app-screen';
@@ -55,6 +56,7 @@ export default function AppLayout({ children }: { children: ReactNode }) {
             style={nano && tint(nano.color)}
             className={cn('app-screen md:bg-sidebar', nano && 'tinted')}
         >
+            <SkipLink />
             <AppNotice />
             <div {...stack.stage} className="app-body">
                 <Sidebar
@@ -65,7 +67,7 @@ export default function AppLayout({ children }: { children: ReactNode }) {
                 <main
                     onPointerDown={stack.pull}
                     className={cn(
-                        'app-page relative min-w-0 flex-1 bg-background pr-(--safe-right) pb-(--safe-bottom) max-md:pl-(--safe-left)',
+                        'app-page relative min-w-0 outline-none flex-1 bg-background pr-(--safe-right) pb-(--safe-bottom) max-md:pl-(--safe-left)',
                         // A sheet of its own, on the ground the sidebar is on...
                         'md:my-2 md:mr-2 md:overflow-hidden md:rounded-2xl md:border',
                     )}
