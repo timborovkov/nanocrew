@@ -195,7 +195,11 @@
             overflow-clip-margin: 0.5rem;
         }
 
-        [data-scroller]:not([data-jumping]) .chat-log > [data-from='nano'] .bubbles {
+        /* Not the last one. It's on the screen as a chat opens, which would move once its real height comes. */
+        [data-scroller]:not([data-jumping])
+            .chat-log
+            > [data-from='nano']:not(:last-child)
+            .bubbles {
             content-visibility: auto;
         }
     }
