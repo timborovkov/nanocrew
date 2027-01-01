@@ -59,6 +59,12 @@ GitHub sends an event once, so it waits while the routine is busy. Whoever calls
 
 A run that nobody asked for may end with `groups::PASS` when there's nothing to report. `routine_runs::settle_down` then sets `runs.quiet`, and `quiet` in the `meta` of its messages. A chat and a nano only get the last few runs of each routine, so without that, a check every hour would push out the one run that found something. Two partial indexes skip quiet runs, because there can be thousands in a row.
 
+A routine's check is a command that decides whether the model is asked at all. It runs inside the run, not before it: that way it takes its turn on the nano's computer, Stop ends it, a restart only does it again if it hadn't found anything, and the run history shows it without a list of its own. The price is a row for each look, as for every other quiet run.
+
+Waiting for something once is a routine with a deadline, not a thing of its own. So it can look by schedule, by event and with a check, and everything that holds for routines holds for it. Only the end differs: the first run that has something to say is the last, or else the one at the deadline. When another nano or a subagent looks for it, what the nano says to their answer counts (`routine_runs::waits_behind`).
+
+Reviews and comments from GitHub start a routine whoever wrote them, unlike for [coding agents](#pull-requests), where only a reviewer with write access counts. There a review is an order to an agent. Here it's only information, marked as from outside.
+
 ## Approvals
 
 The owner chooses Ask, Auto or Never ask, and rules for single tools and sites. `Standing::decide` puts them together.

@@ -66,6 +66,12 @@ export default function OthersRoutine({ nano, routine, owner, onClose }: Props) 
                 <h3 className="text-body font-medium">{reveal(routine.name)}</h3>
                 <p className="text-body-sm text-muted-foreground">{summarise(routine)}</p>
                 <p className="text-body whitespace-pre-wrap">{reveal(routine.instruction)}</p>
+                {routine.check && (
+                    <p className="text-body-sm whitespace-pre-wrap">
+                        This command looks first whether there’s anything to do:{' '}
+                        <code className="font-mono">{reveal(routine.check)}</code>
+                    </p>
+                )}
                 {routine.only_when.length > 0 && (
                     <p className="text-body-sm whitespace-pre-wrap">
                         Only when an event contains: {reveal(routine.only_when.join(', '))}

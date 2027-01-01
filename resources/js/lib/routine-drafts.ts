@@ -56,6 +56,14 @@ export function changes(before: RoutineForm, after: RoutineForm): Partial<Routin
         changed.only_when = words;
     }
 
+    if (after.check.trim() !== before.check) {
+        changed.check = after.check;
+    }
+
+    if (after.wait_until !== before.wait_until) {
+        changed.wait_until = after.wait_until;
+    }
+
     if (after.to_telegram !== before.to_telegram) {
         changed.to_telegram = after.to_telegram;
     }

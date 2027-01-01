@@ -7,7 +7,7 @@ use serde::Serialize;
 use crate::actions::routine_runs::MAX_FAILURES;
 use crate::actions::skipped_events::{self, Skipped};
 use crate::actions::{github_deliveries, groups, previews, routines};
-use crate::models::{GithubEvents, Nano, OnBehalf, Person, RunStatus, User, When, Words};
+use crate::models::{CheckResult, GithubEvents, Nano, OnBehalf, Person, RunStatus, User, When, Words};
 
 const MAX_RUNS: u64 = 10;
 
@@ -36,12 +36,16 @@ pub struct Card {
     when: Vec<When>,
     /// What an event has to hold to start it. One of these is enough.
     only_when: Words,
+    /// A command that says whether there's anything to do.
+    check: Option<String>,
+    /// Until when it waits for something that happens once, as its owner's local time.
+    wait_until: Option<String>,
     active: bool,
     to_telegram: bool,
     next_run_at: Option<Timestamp>,
     /// It was paused because it kept failing.
     gave_up: bool,
-    /// It had one time to run, and that has passed.
+    /// It had one time to run, and that has passed. Or it has nothing to wait for any more.
     over: bool,
     has_webhook: bool,
     has_github: bool,
@@ -76,6 +80,10 @@ pub struct Past {
     reached_limit: bool,
     /// It had nothing to report.
     quiet: bool,
+    /// Its check found nothing, so no model was asked.
+    skipped: bool,
+    /// What its check said, if that didn't work. Only for whoever it was for.
+    check_said: Option<String>,
     started_at: Timestamp,
     /// Whether a webhook started it.
     webhook: bool,
@@ -93,6 +101,9 @@ struct Row {
     expired: bool,
     reached_limit: bool,
     quiet: bool,
+    may_pass: bool,
+    checked: Option<String>,
+    check_said: Option<String>,
     webhook: bool,
     github_event: Option<String>,
     created_at: Timestamp,
@@ -128,11 +139,15 @@ pub async fn load(nano: &Nano, viewer: impl Into<Person>) -> laravel::Result<Vec
             (0, Vec::new())
         };
 
+        let zone = routines::zone(&routine).await?;
+
         cards.push(Card {
             has_webhook: routine.webhook_id.is_some(),
             has_github: routine.github_id.is_some(),
             by_nano: routine.written_by_nano,
-            when: routine.timers.written(&routines::zone(&routine).await?),
+            when: routine.timers.written(&zone),
+            wait_until: routines::written_wait(&routine, &zone),
+            check: routine.check_command.clone(),
             unchecked: routine.is_marked(),
             over: routine.is_over(now),
             skipped,
@@ -144,7 +159,7 @@ pub async fn load(nano: &Nano, viewer: impl Into<Person>) -> laravel::Result<Vec
             github_has_key: is_theirs && routine.encrypted_github_secret.is_some(),
             waiting,
             runs: history.remove(&routine.id).unwrap_or_default(),
-            gave_up: !routine.active && routine.failures >= MAX_FAILURES,
+            gave_up: routine.failures >= MAX_FAILURES,
             id: routine.id,
             name: routine.name,
             instruction: routine.instruction,
@@ -166,7 +181,7 @@ async fn history(nano: &Nano, viewer: Person) -> laravel::Result<HashMap<u64, Ve
     let (nano_id, conversation_id) = (nano.id, nano.conversation_id.as_str());
 
     let rows: Vec<Row> = db::query!(
-        "SELECT runs.id, routine_id, runs.user_id, status, error, expired, reached_limit, quiet,
+        "SELECT runs.id, routine_id, runs.user_id, status, error, expired, reached_limit, quiet, may_pass, checked, check_said,
             webhook_bytes IS NOT NULL AS webhook, github_event, runs.created_at
         FROM routines CROSS JOIN runs ON runs.id IN (
             SELECT id FROM runs WHERE routine_id = routines.id ORDER BY id DESC LIMIT {MAX_RUNS}
@@ -199,6 +214,10 @@ async fn history(nano: &Nano, viewer: Person) -> laravel::Result<HashMap<u64, Ve
         let reply = replies.remove(&row.id).filter(|reply| !groups::is_pass(reply));
         let reply = reply.map(|reply| shorten(&reply));
         let is_theirs = row.user_id == viewer.id();
+        let checked: Option<CheckResult> = row
+            .checked
+            .map(|checked| serde_json::from_value(checked.into()))
+            .transpose()?;
 
         history.entry(row.routine_id).or_default().push(Past {
             id: row.id,
@@ -213,6 +232,10 @@ async fn history(nano: &Nano, viewer: Person) -> laravel::Result<HashMap<u64, Ve
             expired: row.expired,
             reached_limit: row.reached_limit,
             quiet: row.quiet,
+            skipped: row.may_pass && checked == Some(CheckResult::Nothing),
+            check_said: row
+                .check_said
+                .filter(|_| is_theirs && checked == Some(CheckResult::Broken)),
             started_at: row.created_at,
             webhook: row.webhook,
             github_event: row.github_event,

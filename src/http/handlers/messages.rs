@@ -69,7 +69,7 @@ pub async fn store(
             invalid!("message" => "This nano keeps at something else already. End that first.");
         }
 
-        runs::enqueue_reply(&nano, &user, &written, &input.files, true).await?;
+        runs::on_heap(|| runs::enqueue_reply(&nano, &user, &written, &input.files, true)).await?;
     } else if input.queued == Some(true) {
         let words = Words {
             text: message,
@@ -84,7 +84,7 @@ pub async fn store(
     } else if input.spoken == Some(true) {
         runs::enqueue_spoken(&nano, &user, message).await?;
     } else {
-        runs::enqueue_reply(&nano, &user, &written, &input.files, false).await?;
+        runs::on_heap(|| runs::enqueue_reply(&nano, &user, &written, &input.files, false)).await?;
     }
 
     Ok(Redirect::back())
