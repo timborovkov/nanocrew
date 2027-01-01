@@ -241,6 +241,7 @@ pub(super) fn id(entry: &Value) -> Result<&str, Refusal> {
 
 fn read(response: Result<Response, client::Error>) -> Result<Value, Refusal> {
     let response = response.map_err(|_| Refusal::Down)?;
+    let wait = response.header("retry-after").and_then(|after| after.parse().ok());
     let answer = response.json::<Value>();
 
     if response.successful() {
@@ -259,8 +260,11 @@ fn read(response: Result<Response, client::Error>) -> Result<Value, Refusal> {
 
     Err(match status {
         401 => Refusal::BadToken,
-        429 => Refusal::TooFast { seconds: 10 },
-        403 => Refusal::NotAllowed,
+        429 => Refusal::TooFast {
+            seconds: wait.unwrap_or(10),
+        },
+        // They texted STOP, which is no trouble with the account...
+        403 if code != "40300" => Refusal::NotAllowed,
         500.. => Refusal::Down,
         _ => Refusal::Rejected(format!("error {code}")),
     })
@@ -337,6 +341,31 @@ mod tests {
         // Nobody can send it again later...
         let before = now - FRESH_FOR - 1;
         assert!(!keys.signed(b"{}", &before.to_string(), &sign(before, "{}")));
+    }
+
+    #[laravel::test(app = crate::testing::create)]
+    async fn someone_who_texted_stop_is_no_trouble_with_the_account(_app: Application) {
+        let _http = client::fake()
+            .with("api.telnyx.com/*", |request: &client::Request| {
+                let opted_out = request.json::<Value>().is_ok_and(|body| body["to"] == "+13125550001");
+                let code = if opted_out { "40300" } else { "40305" };
+
+                client::response()
+                    .status(403)
+                    .json(json!({ "errors": [{ "code": code }] }))
+            })
+            .prevent_stray_requests();
+        let api = Api::new(Keys {
+            api_key: "KEY0123456789abcdef".to_owned(),
+            public_key: String::new(),
+            number: "+15550783881".to_owned(),
+        });
+
+        assert_eq!(
+            api.say("+13125550001", "Hi").await,
+            Err(Refusal::Rejected("error 40300".to_owned()))
+        );
+        assert_eq!(api.say("+13125550002", "Hi").await, Err(Refusal::NotAllowed));
     }
 
     #[test]
