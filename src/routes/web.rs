@@ -27,7 +27,8 @@ use crate::http::handlers::{
     uploads, usage, videos, voice_settings, vouches, waiting_mails, watches, welcome, work_histories,
 };
 use crate::http::middleware::{
-    know_guest, limit_challenges, limit_confirmations, limit_pictures, limit_visits, refuse_nanos_browser,
+    know_guest, limit_challenges, limit_confirmations, limit_joins, limit_pictures, limit_visits, refuse_nanos_browser,
+    skip_joining,
 };
 use crate::services::chatgpt::CALLBACK_PATH;
 use crate::services::voice::listen::MAX_MEGABYTES;
@@ -564,15 +565,15 @@ pub fn routes(route: &mut Router) {
 
     // For someone who joined by a link, without an account. They have a session, but it says nothing about them:
     // `know_guest` goes by the cookie of this one artifact, and everyone else gets a 404...
-    route
-        .get("/guest/{page}/join", guest_invites::show)
-        .middleware(limit_visits);
-    route
-        .middleware(Throttle::per_minute(30).bucket("guest-invites"))
-        .group(|route| {
+    route.middleware(skip_joining).group(|route| {
+        route
+            .get("/guest/{page}/join", guest_invites::show)
+            .middleware(limit_visits);
+        route.middleware(limit_joins).group(|route| {
             route.post("/guest/{page}/join", guest_invites::store);
             route.post("/guest/{page}", guest_pages::store);
         });
+    });
     route.middleware(know_guest).group(|route| {
         route.get("/guest/{page}", guest_pages::show);
         route.delete("/guest/{page}", guest_pages::destroy);

@@ -96,21 +96,70 @@ pub async fn end_link(link: GuestLink) -> laravel::Result<()> {
     announce(page_id).await
 }
 
-/// What someone may do from now on, also where they have it open already.
+/// What someone may do from now on, also where they have it open already. If that's less, the link they came by
+/// ends too, or they could join with it again as what they were.
 pub async fn change_role(guest: &PageGuest, login: &Login, role: GuestRole) -> laravel::Result<()> {
     login
-        .transaction(async || update!(PageGuest::query().filter(PageGuest::id.eq(guest.id)) { role }).await)
+        .transaction(async || {
+            update!(PageGuest::query().filter(PageGuest::id.eq(guest.id)) { role }).await?;
+
+            if !role.may_change_data()
+                && let Some(link) = link_of(guest).await?
+                && link.role.may_change_data()
+            {
+                link.delete().await?;
+            }
+
+            Ok(())
+        })
         .await?;
 
     announce(guest.page_id).await
 }
 
-/// They're out at once, and what was only theirs is gone. What they changed for everyone stays. Also for
-/// someone who leaves by themselves.
+/// They're out at once, and what was only theirs is gone. What they changed for everyone stays. The link they came
+/// by ends too, or they could come back with it.
 pub async fn remove(guest: &PageGuest) -> laravel::Result<()> {
+    db::transaction(async |_tx| {
+        if let Some(link) = link_of(guest).await? {
+            link.delete().await?;
+        }
+
+        PageGuest::query().filter(PageGuest::id.eq(guest.id)).delete().await
+    })
+    .await?;
+
+    announce(guest.page_id).await
+}
+
+/// They go by themselves, which ends nothing for the others.
+pub async fn leave(guest: &PageGuest) -> laravel::Result<()> {
     PageGuest::query().filter(PageGuest::id.eq(guest.id)).delete().await?;
 
     announce(guest.page_id).await
+}
+
+async fn link_of(guest: &PageGuest) -> laravel::Result<Option<GuestLink>> {
+    match guest.link_id {
+        Some(id) => GuestLink::find(id).await,
+        None => Ok(None),
+    }
+}
+
+/// The artifacts of a nano that have guests, to tell those once it's gone.
+pub async fn shared_by(nano_id: u64) -> laravel::Result<Vec<u64>> {
+    #[derive(FromRow)]
+    struct Found {
+        page_id: u64,
+    }
+
+    let found: Vec<Found> = db::query!(
+        "SELECT DISTINCT page_id FROM page_guests JOIN pages ON pages.id = page_id WHERE pages.nano_id = {nano_id}"
+    )
+    .select_as()
+    .await?;
+
+    Ok(found.into_iter().map(|found| found.page_id).collect())
 }
 
 /// Someone left the space, in the same transaction. Their links end, and their guests stay.
@@ -172,6 +221,8 @@ struct GuestCard {
     name: String,
     role: GuestRole,
     last_seen_at: Timestamp,
+    /// What they came by, if it's still there.
+    link_id: Option<u64>,
 }
 
 /// A link that still works. It can't be shown again.
@@ -191,7 +242,7 @@ pub async fn shared(page_id: u64) -> laravel::Result<Shared> {
 
     Ok(Shared {
         guests: db::query!(
-            "SELECT id, name, role, last_seen_at FROM page_guests
+            "SELECT id, name, role, last_seen_at, link_id FROM page_guests
             WHERE page_id = {page_id} AND last_seen_at > {oldest} ORDER BY id"
         )
         .select_as()
@@ -290,6 +341,7 @@ pub async fn join(page_id: u64, token_hash: &str, name: &str) -> laravel::Result
             .await?;
         create!(PageGuest {
             page_id,
+            link_id: link.id,
             invited_by: Some(link.invited_by),
             name,
             role: link.role,
@@ -416,6 +468,7 @@ impl Following {
     /// The next event, or nothing once they may not be here any more.
     pub async fn next(&mut self) -> laravel::Result<Option<FeedEvent>> {
         loop {
+            let now = Instant::now();
             let event = match timeout_at(self.look_at, self.events.recv()).await {
                 Ok(Ok(envelope)) if !self.is_about(&envelope) => continue,
                 // Whoever it's about, this only looks at its own guest. And the space may be gone...
@@ -424,6 +477,9 @@ impl Following {
                     ..
                 }))
                 | Err(_) => None,
+                // This says nothing but to ask again, which looks who's asking. So it costs nothing here,
+                // however often something is saved...
+                Ok(Ok(Envelope { event, .. })) if now < self.look_at => return Ok(Some(event)),
                 Ok(Ok(Envelope { event, .. })) => Some(event),
                 Ok(Err(RecvError::Lagged(_))) => Some(FeedEvent::Connected),
                 Ok(Err(RecvError::Closed)) => return Ok(None),

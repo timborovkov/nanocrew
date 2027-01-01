@@ -47,6 +47,8 @@ pub struct GuestLink {
 pub struct PageGuest {
     pub id: u64,
     pub page_id: u64,
+    /// The link they came by, while that's there.
+    pub link_id: Option<u64>,
     /// Nobody once that person left the space.
     pub invited_by: Option<u64>,
     /// What they called themselves, so it may be anything.

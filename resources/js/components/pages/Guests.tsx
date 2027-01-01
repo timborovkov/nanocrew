@@ -47,6 +47,7 @@ export default function Guests({ page, nanoName, isApp, shared }: Props) {
                             key={guest.id}
                             guest={guest}
                             isApp={isApp}
+                            hasLink={shared.links.some(({ id }) => id === guest.link_id)}
                             onRole={(role) =>
                                 router.patch(`/guests/${guest.id}`, { role }, options)
                             }
@@ -89,11 +90,13 @@ export default function Guests({ page, nanoName, isApp, shared }: Props) {
 interface RowProps {
     guest: Guest;
     isApp: boolean;
+    /** Whether the link they came by still works, which ends with them. */
+    hasLink: boolean;
     onRole: (role: GuestRole) => void;
     onRemove: () => void;
 }
 
-function Row({ guest, isApp, onRole, onRemove }: RowProps) {
+function Row({ guest, isApp, hasLink, onRole, onRemove }: RowProps) {
     // It asks right here, because a second dialog would cover who it's about...
     const [isAsking, setIsAsking] = useState(false);
     const name = reveal(guest.name);
@@ -104,6 +107,7 @@ function Row({ guest, isApp, onRole, onRemove }: RowProps) {
                 <p className="text-body">
                     Remove {name}? They can’t open it from now on
                     {isApp && ', and what it saved only for them is deleted'}.
+                    {hasLink && ' The link they joined with ends too, for everyone.'}
                 </p>
                 <div className="flex gap-2">
                     <Button

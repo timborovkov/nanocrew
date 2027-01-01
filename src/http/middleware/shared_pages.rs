@@ -8,6 +8,7 @@ use crate::services::strangers;
 /// How often one address may open shared pages in a minute, which is plenty for people. Several of
 /// them may share it.
 const VISITS: u32 = 120;
+const JOINS: u32 = 30;
 
 /// Whether a request is for something that people without an account may see, or for what they no longer may.
 pub fn is_for_outsiders(path: &str) -> bool {
@@ -59,6 +60,12 @@ fn policy(nonce: &str) -> String {
 #[middleware]
 pub async fn limit_visits(request: Request, next: Next) -> laravel::Result<Response> {
     limit(Throttle::per_minute(VISITS).bucket("shared-pages"), request, next).await
+}
+
+/// Joining as a guest. No token can be guessed, so this only keeps one visitor from asking all the time.
+#[middleware]
+pub async fn limit_joins(request: Request, next: Next) -> laravel::Result<Response> {
+    limit(Throttle::per_minute(JOINS).bucket("guest-invites"), request, next).await
 }
 
 /// Counted apart, with enough for every visit to a page full of them.

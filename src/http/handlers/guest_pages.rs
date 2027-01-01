@@ -63,7 +63,13 @@ pub async fn store(
 /// The artifact, as a guest sees it. What isn't in here doesn't reach them: not its nano or its space, nor who
 /// else has it, nor that there are other versions.
 pub async fn show(Extension(visit): Extension<Visit>) -> laravel::Result<View> {
-    let shown = content(&visit.page, &visit.shown().await?).await?;
+    let mut shown = content(&visit.page, &visit.shown().await?).await?;
+
+    // It would say how many versions there were before...
+    if let Some(shown) = shown.as_object_mut() {
+        shown.remove("number");
+    }
+
     let Visit { page, guest } = visit;
 
     Ok(inertia::render(
@@ -84,7 +90,7 @@ pub async fn show(Extension(visit): Extension<Visit>) -> laravel::Result<View> {
 
 /// A guest leaves, so this browser is signed out and what was only theirs is gone.
 pub async fn destroy(Extension(visit): Extension<Visit>) -> laravel::Result<Response> {
-    guests::remove(&visit.guest).await?;
+    guests::leave(&visit.guest).await?;
 
     Ok(Redirect::to(format!("{}/join", address(visit.page.id)))
         .without_cookie(at_page(visit.page.id, String::new()))

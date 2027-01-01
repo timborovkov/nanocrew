@@ -205,9 +205,12 @@ People without an account can join one artifact (`actions::guests`). A guest is 
 
 - A link is `/guest/{page}/join#{token}`. The page sends the token, so no log or referrer has it, and only hashes are saved. Until they say their name, the session keeps the hash. `join` counts the use in the same statement that checks whether the link still works, so two people can't take its last one.
 - Joining makes a new secret, in a cookie whose path is that one artifact. So whoever sent the link doesn't know it, and a guest of one artifact is a stranger to the next.
-- `know_guest` is the only way into everything under `/guest/{page}`. It finds the guest by the cookie, and hands over a `Visit`. That's all those handlers work with, so they can't name another artifact or someone else's data. Anything else is a 404. Being signed in changes nothing there.
+- `know_guest` is the only way into everything under `/guest/{page}` but joining. It finds the guest by the cookie, and hands over a `Visit`. That's all those handlers work with, so they can't name another artifact or someone else's data. Anything else is a 404. Being signed in changes nothing there.
 - `Visit::save` reads the guest again in the transaction that saves, because they may have been removed or got another role while it was on its way.
-- A guest's page listens at `/guest/{page}/feed`, only while it can be seen. `guests::Following` lets through what's about their artifact and nothing else, and looks in the database before each event, and every few seconds without one. So access ends at once, also when a deleted artifact or space took the guest with it. The page then asks again, and gets the 404.
+- A guest's page listens at `/guest/{page}/feed`, only while it can be seen. `guests::Following` lets through what's about their artifact and nothing else, and looks in the database as soon as guests changed, and every few seconds besides. So access ends at once, also when a deleted artifact or space took the guest with it. The page then asks again, and gets the 404.
+- A guest has up to five open lines (`services::guest_lines`), and a sixth ends the oldest. An event that something was saved goes on without a look in the database, because it only has the page ask again.
+- Removing someone ends the link they came by, and so does taking away what they may change. Otherwise it would let them in again as what they were.
+- Known limit: an artifact that puts shared data into its page as HTML runs what a guest wrote, for everyone who opens it. The frame keeps that from the app, but not from the other person's own part of the same artifact. Nothing can check a script for it, so nanos are told to use `textContent`.
 - Known limit: what a guest's browser already has can't be taken back.
 - Known limit: who someone is rests on the cookie. Whoever copies it is them, until they're removed.
 

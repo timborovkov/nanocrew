@@ -8,10 +8,11 @@ use laravel::time::Timestamp;
 use crate::actions::delegation::Aftermath;
 use crate::actions::pictures::Redrawn;
 use crate::actions::{
-    delegation, groups, message_queue, pull_requests, routine_runs, routines, runs, steering, subagents, tasks,
+    delegation, groups, guests, message_queue, pull_requests, routine_runs, routines, runs, steering, subagents, tasks,
     uploads, waiting,
 };
 use crate::models::{ChatId, Computer, Memory, Nano, NanoPicture, Pause, Person, Run, RunStatus, UsageRecord, User};
+use crate::services::feed::Feed;
 use crate::services::sandbox::Sandbox;
 
 /// The participant type stored conversations are filed under.
@@ -326,6 +327,7 @@ pub async fn retire(nano: Nano, sandbox: &Sandbox, keep_memory: bool) -> laravel
     let (name, space_id) = (nano.sandbox.clone(), nano.space_id);
 
     let groups = groups::with(nano_id).await?;
+    let shared = guests::shared_by(nano_id).await?;
     let deleted = db::transaction(async |_tx| {
         if keep_memory {
             update!(Memory::query().filter(Memory::nano_id.eq(nano.id)) {
@@ -359,6 +361,11 @@ pub async fn retire(nano: Nano, sandbox: &Sandbox, keep_memory: bool) -> laravel
 
     deleted?.carry_out().await?;
     tasks::announce(space_id).await?;
+
+    // Guests with an artifact of it open are out at once...
+    for page_id in shared {
+        laravel::resolve::<Feed>().await?.guests_changed(space_id, page_id);
+    }
 
     for group_id in groups {
         message_queue::advance(ChatId::Group(group_id)).await?;

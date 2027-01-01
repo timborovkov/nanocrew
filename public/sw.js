@@ -10,7 +10,7 @@
 //     self.addEventListener('activate', (event) => event.waitUntil(self.registration.unregister()));
 
 /** Files, which a browser downloads by itself, and pages for people without an account. */
-const NOT_OURS = /^\/p\/|\/(uploads|files|screenshots|pictures|export|download)(\/|$)/;
+const NOT_OURS = /^\/(p|guest)\/|\/(uploads|files|screenshots|pictures|export|download)(\/|$)/;
 
 /**
  * What was shared, in order, until a page says that it's in a chat or not wanted. The pages show it, but

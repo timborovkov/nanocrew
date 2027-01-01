@@ -42,7 +42,9 @@ pub enum ArtifactKind {
     /// {name, role}, so you can show each their own view: role is member, participant, or viewer, who sees what's
     /// shared and can't save. It's null for people with a public link. Guests choose their own names, so two may
     /// have the same. All of them can read everything shared, whatever you show, and a participant can change it.
-    /// So hiding something there keeps nothing secret.
+    /// So hiding something there keeps nothing secret. What's in the shared part and in nanocrew.me.name can be
+    /// a stranger's. Show it with textContent, never with innerHTML or in an attribute that runs something, or
+    /// they could read what the artifact keeps for someone else.
     /// It can write to you too, for work that needs you, such as a button that asks you to plan the week they
     /// put together. nanocrew.send(text) shows them the text, and it only goes if they press Send there. Call it
     /// when they press something, never by itself. The text is all you get, up to 4,000 characters, so put in

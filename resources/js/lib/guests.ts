@@ -9,6 +9,8 @@ export interface Guest {
     name: string;
     role: GuestRole;
     last_seen_at: string;
+    /** What they came by, if it's still there. */
+    link_id: number | null;
 }
 
 /** A link that still lets people in. */

@@ -1,8 +1,8 @@
-use laravel::inertia::{self, props};
+use laravel::inertia::{self, Page as View, props};
 use laravel::prelude::*;
 use laravel::session::Session;
 
-use super::guest_pages::{COOKIE, address};
+use super::guest_pages::address;
 use crate::actions::{guests, invites};
 
 /// Where a session keeps which link someone opened, until they say what they're called. Only the hash, which
@@ -20,21 +20,13 @@ pub struct OpenGuestLink {
 /// address that never leaves the browser.
 ///
 /// A link that doesn't work looks the same whatever the reason, also if there's no such artifact.
-pub async fn show(Params(page_id): Params<u64>, session: Session, request: Request) -> laravel::Result<Response> {
-    if let Some(token) = request.cookie(COOKIE)
-        && guests::let_in(page_id, &token).await?.is_some()
-    {
-        forget(&session);
-
-        return Ok(Redirect::to(address(page_id)).into_response());
-    }
-
+pub async fn show(Params(page_id): Params<u64>, session: Session) -> laravel::Result<View> {
     let offer = match opened(&session, page_id) {
         Some(opened) => guests::offer(page_id, &opened).await?,
         None => None,
     };
 
-    Ok(inertia::render("Guests/Join", props! { pageId => page_id, offer }).into_response())
+    Ok(inertia::render("Guests/Join", props! { pageId => page_id, offer }))
 }
 
 pub async fn store(

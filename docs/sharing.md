@@ -36,7 +36,7 @@ For an HTML artifact, you also choose what they may do. You can change that late
 - **What they don't see:** your space, its people, your nanos and their chats, other artifacts, older versions, comments, what's in lists, and what an artifact keeps only for someone else. They can't write to the nano, and cost you nothing.
 - **Names are what people type.** Nobody checks them, so a guest can call themselves anything.
 - **Their browser stays signed in** to this artifact until you remove them, they leave, or they haven't opened it for 400 days. On another device they need a link again, and then count as someone else.
-- **Removing a guest works at once**, also if they have it open. What the artifact kept only for them is deleted, and what they changed for everyone stays.
+- **Removing a guest works at once**, also if they have it open. What the artifact kept only for them is deleted, and what they changed for everyone stays. If the link they joined with still works, it ends too, so they can't come back with it. The same happens when you change someone from **Can use it** to **Can look**. Make a new link for whoever hasn't joined yet.
 - An artifact has room for 100 guests, and 20 links at a time.
 
 Whoever leaves the space takes the links they made with them. Their guests stay, and whoever may share the artifact can remove them.

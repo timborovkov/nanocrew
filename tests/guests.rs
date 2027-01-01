@@ -1,5 +1,6 @@
 //! People from outside a space who join one artifact with a link.
 
+use std::collections::BTreeSet;
 use std::time::Duration;
 
 use app::actions::artifact_data::{self, Change, Part};
@@ -271,6 +272,18 @@ async fn a_guest_gets_nothing_but_the_artifact(app: Application) -> laravel::Res
         assert!(!text.contains(secret), "a guest sees {secret}");
     }
 
+    // Nor how many versions there were...
+    let shown: BTreeSet<_> = props["shown"].as_object().expect("an artifact").keys().collect();
+    let expected = [
+        "blocks",
+        "can_show",
+        "inlined",
+        "misses_libraries",
+        "saved_at",
+        "source",
+    ]
+    .map(str::to_owned);
+    assert!(shown.into_iter().eq(&expected), "{}", props["shown"]);
     assert_eq!(props["artifactData"]["shared"]["votes"]["value"], "3");
     assert_eq!(props["artifactData"]["mine"], json!({}));
 
@@ -416,6 +429,96 @@ async fn another_role_counts_at_once(app: Application) -> laravel::Result<()> {
         next(&mut his).await?,
         Some(FeedEvent::ArtifactDataChanged { .. })
     ));
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn nobody_comes_back_with_the_link_they_had(app: Application) -> laravel::Result<()> {
+    let home = Home::new(app).await?;
+    let id = home.page.id;
+    let works = async |token: &str| {
+        guests::offer(id, &invites::hash(token))
+            .await
+            .map(|offer| offer.is_some())
+    };
+    let join = async |link: &str, name: &str| {
+        let Joined::In(_) = guests::join(id, &invites::hash(link), name).await? else {
+            panic!("the link didn't work");
+        };
+
+        PageGuest::query()
+            .filter(PageGuest::name.eq(name))
+            .first_or_fail()
+            .await
+    };
+    let for_many = Terms {
+        role: GuestRole::Participant,
+        days: None,
+        most_uses: None,
+    };
+    let (removed, demoted, left) = (
+        home.link(for_many).await?,
+        home.link(for_many).await?,
+        home.link(for_many).await?,
+    );
+
+    guests::remove(&join(&removed, "Mia").await?).await?;
+    assert!(!works(&removed).await?);
+
+    let noah = join(&demoted, "Noah").await?;
+    guests::change_role(&noah, &login(), GuestRole::Participant).await?;
+    assert!(works(&demoted).await?);
+    guests::change_role(&noah, &login(), GuestRole::Viewer).await?;
+    assert!(!works(&demoted).await?);
+
+    // Whoever goes by themselves ends nothing for the others...
+    guests::leave(&join(&left, "Otto").await?).await?;
+    assert!(works(&left).await?);
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn one_browser_is_one_guest(app: Application) -> laravel::Result<()> {
+    let home = Home::new(app).await?;
+    let id = home.page.id;
+    let mia = home.joiner("Mia", GuestRole::Viewer).await?;
+    let link = home.link(for_one(GuestRole::Viewer)).await?;
+    let opened = home
+        .app
+        .post(format!("/guest/{id}/join"))
+        .json(json!({ "token": link }))
+        .await;
+
+    home.app
+        .post(format!("/guest/{id}"))
+        .with_cookies_from(&opened)
+        .cookie("guest", &mia.token)
+        .json(json!({ "name": "Mia again" }))
+        .await
+        .assert_redirect();
+
+    assert_eq!(PageGuest::query().count().await?, 1);
+    assert!(guests::offer(id, &invites::hash(&link)).await?.is_some());
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn deleting_a_nano_ends_it_for_the_guests_of_its_artifacts(app: Application) -> laravel::Result<()> {
+    let home = Home::new(app).await?;
+    let mia = home.joiner("Mia", GuestRole::Viewer).await?;
+    let mut events = home.follow(&mia).await?;
+    // It looks once as it starts, so what ends it below is what it hears...
+    tokio::time::timeout(Duration::from_millis(300), events.next())
+        .await
+        .ok();
+
+    app::actions::nanos::retire(home.nano.clone(), &Sandbox::fake(), false).await?;
+
+    let ended = tokio::time::timeout(Duration::from_secs(5), events.next()).await;
+    assert!(ended.expect("heard at once")?.is_none());
 
     Ok(())
 }

@@ -33,7 +33,8 @@ export interface Me {
 export interface Memory {
     page: number;
     /** Which version runs. */
-    revision: number;
+    /** Which version it is, which a guest doesn't hear. */
+    revision?: number;
     data?: ArtifactData;
     /** Not in an older version, which may not know what a newer one saved. */
     canSave: boolean;

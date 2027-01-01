@@ -20,7 +20,7 @@ import { cn } from '@/lib/utils';
 
 interface Props {
     page: { id: number; kind: Kind; language: string | null; title: string };
-    shown: Shown;
+    shown: Omit<Shown, 'number'>;
     guest: Me & { role: GuestRole };
     artifactData: ArtifactData | null;
 }
@@ -71,7 +71,6 @@ export default function Show({ page, shown, guest, artifactData }: Props) {
                     pictures={`${address}/pictures/`}
                     memory={{
                         page: page.id,
-                        revision: shown.number,
                         data: artifactData ?? undefined,
                         canSave: guest.role !== 'viewer',
                         me: guest,
