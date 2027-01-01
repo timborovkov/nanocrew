@@ -51,15 +51,17 @@
         bottom: max(0px, var(--tabs) - var(--keyboard));
     }
 
-    .app-body[data-shown='list'] > .app-page,
+    /* Not as a transition of `display`, or all that's in the one that leaves is styled anew as that begins. */
+    .app-body[data-shown='list']:not([data-moves]) > .app-page,
     .app-body[data-shown='tab'] > .sidebar,
-    .app-body[data-shown='top']:not([data-held]) > .app-under {
+    .app-body[data-shown='top']:not([data-held], [data-moves]) > .app-under {
         display: none;
     }
 
-    /* Only up and down scrolls there, so a finger can pull the page away... */
-    .app-body[data-shown='top'] > .app-page,
-    .app-body[data-shown='top'] > .app-page [data-scroller] {
+    /* Only up and down scrolls there, so a finger can pull the page away. Also as it leaves, because all that's
+       in it is styled again when this changes... */
+    .app-body:not([data-shown='tab']) > .app-page,
+    .app-body:not([data-shown='tab']) > .app-page [data-scroller] {
         touch-action: pan-y pinch-zoom;
     }
 }

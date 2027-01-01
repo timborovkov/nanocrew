@@ -10,7 +10,7 @@ import Attempt from '@/components/Attempt';
 import CopyButton from '@/components/chat/CopyButton';
 import CodeText from '@/components/CodeText';
 import { Button } from '@/components/ui/button';
-import { splitIntoPassages } from '@/lib/passages';
+import { piecesOf, splitIntoPassages } from '@/lib/passages';
 import SiteOf from '@/components/SiteOf';
 import { codeIn, imageHost, isTooMuch, refuseHuge, safeUrl, settleStreaming } from '@/lib/markdown';
 
@@ -51,7 +51,7 @@ export default memo(function Markdown({ text, streaming = false, inPassages = fa
     return (
         <Attempt of={text} otherwise={asWritten}>
             {inPassages ? (
-                <Drawn text={text} streaming={streaming} rehypePlugins={REHYPE} />
+                <Passages text={text} streaming={streaming} />
             ) : (
                 <div dir="auto" className="markdown">
                     <Drawn text={text} streaming={streaming} />
@@ -61,13 +61,26 @@ export default memo(function Markdown({ text, streaming = false, inPassages = fa
     );
 });
 
+function Passages({ text, streaming }: { text: string; streaming: boolean }) {
+    const pieces = piecesOf(text);
+
+    return pieces.map((piece) => (
+        <Drawn
+            key={piece.start}
+            text={piece.text}
+            streaming={streaming && piece === pieces.at(-1)}
+            rehypePlugins={REHYPE}
+        />
+    ));
+}
+
 interface DrawnProps {
     text: string;
     streaming: boolean;
     rehypePlugins?: typeof REHYPE;
 }
 
-function Drawn({ text, streaming, rehypePlugins }: DrawnProps) {
+const Drawn = memo(function Drawn({ text, streaming, rehypePlugins }: DrawnProps) {
     const settled = streaming ? settleStreaming(text) : text;
 
     return (
@@ -82,7 +95,7 @@ function Drawn({ text, streaming, rehypePlugins }: DrawnProps) {
             </ReactMarkdown>
         </EndSoFar>
     );
-}
+});
 
 const PARTS = { a: SafeLink, img: ImageOnRequest, pre: Code };
 

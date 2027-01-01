@@ -20,10 +20,11 @@ import type { SharedProps } from '@/lib/types';
 import { useStack, WayBack } from '@/lib/use-stack';
 import { cn } from '@/lib/utils';
 import { useVisiting } from '@/lib/visiting';
+import { useWarmPlaces } from '@/lib/warm';
 
 /**
- * The sidebar and the page beside it. On a phone, the home page is the sidebar, and a chat lies on top. With a nano's page open,
- * what someone says there is in that nano's colour, as soon as they go there.
+ * The sidebar and the page beside it. On a phone, the home page is the sidebar, and a chat lies on top. A nano's page is in its
+ * colour, and nothing around it: everything that inherits one is styled again with it, and a press has to wait for that.
  */
 export default function AppLayout({ children }: { children: ReactNode }) {
     const { url, props } = usePage<SharedProps>();
@@ -31,7 +32,10 @@ export default function AppLayout({ children }: { children: ReactNode }) {
     const here = url.split('?')[0] ?? '';
     const path = visiting?.path ?? here;
     const stack = useStack(here, visiting);
-    const nano = [...props.crew, ...props.archived].find(({ id }) => path === `/nanos/${id}`);
+    const nanoAt = (address: string) =>
+        [...props.crew, ...props.archived].find(({ id }) => address === `/nanos/${id}`);
+    const nano = nanoAt(path);
+    const shown = nanoAt(here);
     const group = props.groups.find(({ id }) => path === `/groups/${id}`);
     // The settings keep their own tabs...
     const isWithinSettings = isSettings(path) && isSettings(here);
@@ -42,7 +46,8 @@ export default function AppLayout({ children }: { children: ReactNode }) {
 
     useFeed();
     useTheme();
-    useBar(nano?.color);
+    useBar();
+    useWarmPlaces();
     useNoStrayDrops();
     useDetectedTimezone();
     useAppScreen();
@@ -51,10 +56,7 @@ export default function AppLayout({ children }: { children: ReactNode }) {
     useKeptFocus(isCovered);
 
     return (
-        <div
-            style={nano && tint(nano.color)}
-            className={cn('app-screen md:bg-sidebar', nano && 'tinted')}
-        >
+        <div className="app-screen md:bg-sidebar">
             <AppNotice />
             <div {...stack.stage} className="app-body">
                 <Sidebar
@@ -72,7 +74,11 @@ export default function AppLayout({ children }: { children: ReactNode }) {
                 >
                     {/* Or Enter could still send a message to the nano they're leaving... */}
                     <WayBack value={stack.leave}>
-                        <div inert={isCovered} className="contents">
+                        <div
+                            inert={isCovered}
+                            style={shown && tint(shown.color)}
+                            className={cn('contents', shown && 'tinted')}
+                        >
                             {children}
                         </div>
                         {isCovered && (
