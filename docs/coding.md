@@ -35,7 +35,7 @@ Or press **New code workplace** on the same page:
 - **What nanos should know:** what's in it, and when to use it. They read this in every chat.
 - **Who may use it:** all your nanos, unless you pick some.
 - **Ask me each time:** on by default. You see each task and say yes before the agent starts, in every [mode](using.md). With it off, nanos only ask once they've read something from outside, and on Never ask they don't then either.
-- **Fix failed checks:** off by default. With it on, your nano hears when GitHub Actions fails on a pull request the agent opened, and has the agent fix it. [How that goes](#when-checks-fail)
+- **Follow pull requests:** off by default. With it on, your nano has the agent fix what's in the way of the pull requests it opened, and tells you when one is ready to merge. [How that goes](#follow-pull-requests)
 
 Through Composio, nanos can use GitHub, but agents can't, and you type the repository yourself. So for a private repository, or to have it push and open pull requests, [connect GitHub](connections.md#github), let those nanos use it, and turn on **Sign in git and gh with this token**. The agent then gets that token while it works. The token's permissions say what it may do on GitHub.
 
@@ -82,16 +82,24 @@ The square on an agent's line, or at the top of its panel, stops only that one, 
 
 Your nano doesn't write to you about that, but it knows with your next message. To have the agent go on, ask your nano.
 
-### When checks fail
+### Follow pull requests
 
-With **Fix failed checks** on, you don't have to watch the pull requests an agent opens there. When GitHub Actions fails on one, the nano that sent the agent off sends it back to find out why and fix it, in the same session.
+With **Follow pull requests** on, you don't have to watch the pull requests an agent opens there. The nano that sent the agent off sends it back, in the same session, when:
 
-- It tries up to three times in a row. If the checks still fail then, the nano tells you and waits for you.
+- GitHub Actions fails.
+- It has conflicts with the branch it goes into.
+- A reviewer asks for changes. That only counts in a review, not in a comment, and only from someone who may write to the repository.
+
+Once nothing is in the way any more, the nano tells you that it's ready to merge. It says so once, and again only after the agent worked on it once more. It never merges by itself.
+
+- It tries up to three times in a row, whatever is in the way. If that isn't enough, the nano tells you and waits for you. The count starts again once checks pass, there are no conflicts and nobody asks for changes any more.
 - Each try counts as one of the five [rounds for that task](#how-many-at-once-and-how-often), and towards your plan with the agent's company.
 - With **Ask me each time** on, or in the mode Ask, you still say yes before each try. On Auto, a model checks it first.
 - It's for pull requests that agents open or work on after you turned it on, not for those a nano opened itself.
 - **Stop** in the chat, or pausing your nanos, ends it for the pull requests there are. It starts again once an agent works on one again.
-- Nanocrew has to see the checks, so [connect GitHub](connections.md#github) with a token that may read Actions, and let that nano use it.
+- Ready means that GitHub would let it be merged now. So a draft isn't, nor one that still needs an approval or has another check that fails. The nano doesn't send the agent off for those.
+- What a reviewer wrote counts as [content from outside](security.md#when-nanos-ask-you), so your nano doesn't read it. The agent does, and is told to do only what's about that pull request.
+- Nanocrew has to see all that, so [connect GitHub](connections.md#github) with a token that may read pull requests and Actions, and let that nano use it. If GitHub doesn't say whether a reviewer may write there, their review leads to nothing, and the nano doesn't call the pull request ready.
 
 ## Use its terminal
 

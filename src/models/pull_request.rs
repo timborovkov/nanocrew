@@ -1,3 +1,4 @@
+use laravel::db::Json;
 use laravel::model::model;
 use laravel::prelude::*;
 use laravel::time::Timestamp;
@@ -36,6 +37,13 @@ pub struct PullRequest {
     pub files: u32,
     /// The commit it was at.
     pub head: Option<String>,
+    /// The commit GitHub last found conflicts at. `conflicts` can be from an older one, while GitHub works it out.
+    pub conflict_head: Option<String>,
+    /// The commit at which nothing was in the way of merging it.
+    pub ready_head: Option<String>,
+    /// The reviews that still ask for changes, by their IDs on GitHub, and only those of people who may write there.
+    /// Nobody looks for them, or for `ready_head`, unless a nano follows it.
+    pub asking_reviews: Option<Json<Vec<u64>>>,
     #[default]
     pub branch: String,
     #[default]
