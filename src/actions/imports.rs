@@ -440,6 +440,7 @@ async fn bring_routine(
         only_when: routine.only_when.clone(),
         webhook: routine.webhook,
         github: routine.github.clone(),
+        ..Starts::default()
     };
     // Under the names they have here...
     let (used, missing): (Vec<&String>, Vec<&String>) = routine

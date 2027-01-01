@@ -25,13 +25,13 @@ RUN touch src/lib.rs src/main.rs && cargo build --release --locked
 # It would ask git for its version, which isn't there, so the version is written down.
 FROM debian:trixie-slim@sha256:faa19aad47c2bab02ff384beff2e98af8a452d6a089015a639b502e123d48979 AS search
 RUN apt-get update && apt-get install --yes --no-install-recommends python3 python3-venv
-ADD https://github.com/searxng/searxng.git#83df62b08fba75f8bc54de31e44a105291cbd125 /source
+ADD https://github.com/searxng/searxng.git#34c191342322802232b0769e07c3bf5c48e22a93 /source
 COPY docker/search/requirements.txt /
 RUN mkdir /opt/searxng \
     && cd /opt/searxng \
     && cp --recursive /source/searx /source/LICENSE /source/AUTHORS.rst . \
-    && echo "https://github.com/searxng/searxng/tree/83df62b08fba75f8bc54de31e44a105291cbd125" > SOURCE \
-    && printf '%s = "2026.12.23+83df62b08"\n' VERSION_STRING VERSION_TAG DOCKER_TAG > searx/version_frozen.py \
+    && echo "https://github.com/searxng/searxng/tree/34c191342322802232b0769e07c3bf5c48e22a93" > SOURCE \
+    && printf '%s = "2026.12.26+34c191342"\n' VERSION_STRING VERSION_TAG DOCKER_TAG > searx/version_frozen.py \
     && printf 'GIT_URL = "https://github.com/searxng/searxng"\nGIT_BRANCH = "master"\n' >> searx/version_frozen.py \
     && python3 -m venv .venv \
     && .venv/bin/pip install --no-cache-dir --require-hashes --only-binary :all: --requirement /requirements.txt \

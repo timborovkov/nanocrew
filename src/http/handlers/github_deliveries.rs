@@ -43,6 +43,10 @@ pub async fn store(Params(github): Params<String>, request: Request) -> laravel:
         }
         Answer::Unreadable => (StatusCode::UNPROCESSABLE_ENTITY, "This is not an event from GitHub."),
         Answer::Paused => (StatusCode::CONFLICT, "This routine is paused."),
+        Answer::Passed => (
+            StatusCode::OK,
+            "Nothing to do. Only finished workflows, and new reviews and comments, start a routine.",
+        ),
         Answer::Skipped(Reason::Event) => (StatusCode::OK, "Skipped, because this routine doesn't use this event."),
         Answer::Skipped(Reason::Words) => (
             StatusCode::OK,

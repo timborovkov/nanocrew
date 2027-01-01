@@ -6,7 +6,7 @@ use serde_json::Value;
 
 use crate::actions::devices::Login;
 use crate::actions::routine_runs;
-use crate::actions::routines::{self, Author, Change, MAX_ROUTINES, Saved};
+use crate::actions::routines::{self, Author, Change, MAX_ROUTINES, Saved, Starts};
 use crate::models::{GithubEvent, Nano, NanoPolicy, Routine, RoutinePolicy, User, Whens};
 
 /// How many letters of an instruction name a routine, at most.
@@ -22,6 +22,9 @@ pub struct NewRoutine {
     pub instruction: String,
     /// `Whens`, which a form's field can't be.
     pub when: Value,
+    /// A command that says whether there's anything to do.
+    #[validate(max_length(10000))]
+    pub check: Option<String>,
     pub to_telegram: Option<bool>,
 }
 
@@ -39,6 +42,11 @@ pub struct EditRoutine {
     /// What has to happen on GitHub. `None` would turn that off, which has a route of its own.
     #[validate(min_items(1))]
     pub github: Sometimes<Vec<GithubEvent>>,
+    /// An empty one takes it away.
+    #[validate(max_length(10000))]
+    pub check: Sometimes<Option<String>>,
+    /// Until when it waits for something that happens once. An empty one makes it go on for good.
+    pub wait_until: Sometimes<Option<String>>,
     pub active: Sometimes<bool>,
     pub to_telegram: Sometimes<bool>,
 }
@@ -50,11 +58,16 @@ pub async fn store(
     Valid(input): Valid<NewRoutine>,
 ) -> laravel::Result<Redirect> {
     let when = schedules(&input.when)?;
+    let starts = || Starts {
+        when: when.clone(),
+        check: input.check.clone(),
+        ..Starts::default()
+    };
     let name = input.name.as_deref().map(str::trim).filter(|name| !name.is_empty());
     let name = name.map_or_else(|| beginning(&input.instruction), str::to_owned);
     let saved = Login::of(&session)
         .transaction(async || {
-            let saved = routines::add(&nano, &user, &name, &input.instruction, when, Author::Owner).await?;
+            let saved = routines::add(&nano, &user, &name, &input.instruction, starts(), Author::Owner).await?;
 
             // A nano can't choose this, so it isn't part of adding one...
             if let (Saved::Done(routine), Some(true)) = (&saved, input.to_telegram) {
@@ -86,6 +99,11 @@ pub async fn update(
         only_when: input.only_when.present().cloned(),
         webhook: None,
         github: input.github.present().cloned(),
+        check: input.check.present().map(|check| check.clone().unwrap_or_default()),
+        wait_until: input
+            .wait_until
+            .present()
+            .map(|until| until.clone().unwrap_or_default()),
         active: input.active.present().copied(),
         to_telegram: input.to_telegram.present().copied(),
     };

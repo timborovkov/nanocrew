@@ -144,7 +144,7 @@ function clock(time: unknown, locale?: string): string {
 }
 
 /** A date and time without a zone, as it's written, whatever zone this browser is in. */
-function moment(at: unknown, locale?: string): string {
+export function moment(at: unknown, locale?: string): string {
     const date = new Date(show(at));
 
     return Number.isNaN(date.getTime())

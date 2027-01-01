@@ -29,7 +29,8 @@ use crate::actions::tries::{Next, Tries, With};
 use crate::actions::waiting::{self, Step};
 use crate::actions::{
     awaited_commands, chat_reads, coding_sessions, computers, connections, delegation, goals, groups, guest_chats,
-    message_queue, own_commands, pull_requests, questions, quiet_chats, subagents, unread_tools, uploads,
+    message_queue, own_commands, pull_requests, questions, quiet_chats, routine_checks, subagents, unread_tools,
+    uploads,
 };
 use crate::ai::memory::Shown;
 use crate::ai::nano_agent::ANSWER_TIME;
@@ -39,7 +40,7 @@ use crate::ai::summary::Summarizer;
 use crate::ai::thinking::Thinking;
 use crate::ai::{ChosenModel, Connections, NanoAgent, RunFailure};
 use crate::models::{
-    ChatId, Group, Nano, Page, Pause, Person, Purpose, Reply, Reviewed, Run, RunStatus, Trigger, User,
+    ChatId, Group, Nano, Page, Pause, Person, Purpose, Reply, Reviewed, Run, RunStatus, Trigger, User, Wait,
 };
 use crate::services::approvals::{Declared, Versions};
 use crate::services::feed::Feed;
@@ -225,6 +226,8 @@ enum Outcome {
         ending: Ending,
     },
     NeedsApproval,
+    /// It didn't get to its model, for this reason.
+    Broken(String),
 }
 
 /// The owner's answer to a request.
@@ -439,7 +442,7 @@ pub async fn save(nano: &Nano, work: &Work<'_>, kept: &[uploads::Kept]) -> larav
 
 async fn queue(nano: &Nano, work: &Work<'_>, files: &[UploadedFile]) -> laravel::Result<Run> {
     let kept = uploads::keep(nano.id, files).await?;
-    let queued = db::transaction(async |_tx| save(nano, work, &kept).await).await;
+    let queued = db::transaction(async |_tx| on_heap(|| save(nano, work, &kept)).await).await;
 
     if queued.is_err() {
         uploads::discard(&kept).await;
@@ -491,9 +494,13 @@ pub async fn add(
             .exists()
             .await?;
 
+    // What it goes on with after a routine's run may be what that waits for...
+    let waits = is_own && routine_runs::waits_behind(nano.id, &chain).await?.is_some();
+
     create!(Run {
         nano: nano,
         user_id: person.id(),
+        wait: waits.then_some(Wait::Open),
         among_others: among_others,
         trigger: trigger,
         status: RunStatus::Queued,
@@ -1105,7 +1112,7 @@ pub async fn execute(mut run: Run, nano: Nano, progress: &Progress) -> laravel::
 
     let started = Instant::now();
     let outcome = task::select! {
-        outcome = on_heap(|| converse(&mut run, nano.clone(), progress)) => Some(outcome),
+        outcome = on_heap(|| work(&mut run, &nano, progress)) => Some(outcome),
         () = progress.stopped() => None,
     };
 
@@ -1171,6 +1178,9 @@ pub async fn execute(mut run: Run, nano: Nano, progress: &Progress) -> laravel::
                 on_heap(|| finish(&run, &nano, RunStatus::Stopped, Ending::default())).await?;
             }
         }
+        Some(Ok(Outcome::Broken(reason))) => {
+            on_heap(|| finish(&run, &nano, RunStatus::Failed, Ending::failed(reason))).await?;
+        }
         Some(Err(error)) => {
             let reason = RunFailure::reason(&error).to_owned();
             let ending = Ending {
@@ -1201,6 +1211,15 @@ pub async fn execute(mut run: Run, nano: Nano, progress: &Progress) -> laravel::
 #[inline(never)]
 pub fn on_heap<F: Future>(work: impl FnOnce() -> F) -> Pin<Box<F>> {
     Box::pin(work())
+}
+
+/// A routine may have a check, and then only what that finds gets to a model.
+async fn work(run: &mut Run, nano: &Nano, progress: &Progress) -> laravel::Result<Outcome> {
+    match on_heap(|| routine_checks::look(run, nano)).await? {
+        routine_checks::Next::Work => on_heap(|| converse(run, nano.clone(), progress)).await,
+        routine_checks::Next::Skip => Ok(Outcome::Finished(String::new())),
+        routine_checks::Next::Fail(reason) => Ok(Outcome::Broken(reason)),
+    }
 }
 
 async fn converse(run: &mut Run, nano: Nano, progress: &Progress) -> laravel::Result<Outcome> {
