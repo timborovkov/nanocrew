@@ -3002,7 +3002,7 @@ async fn happened_before(
                 before: String::new(),
                 after: String::new(),
             }),
-            form_key: None,
+            ..Said::default()
         };
         artifact_comments::add(page, user, said)
             .await?
