@@ -2,7 +2,7 @@ import { expect, test } from 'bun:test';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
-import { FUNCTION_NAMES, toText, workOut } from '@/lib/formulas';
+import { FUNCTION_NAMES, toText, workOut, Wrong } from '@/lib/formulas';
 import type { Cell } from '@/lib/sheets';
 
 /** What a formula comes to beside a few cells, as text. */
@@ -135,4 +135,18 @@ test('nothing in it takes the browser long', () => {
     expect(comesTo('=COUNTIF(Costs!A1,"*a*a*a*a*a*a*a*b")', [['a'.repeat(5000)]])).toBe('0');
     comesTo('=Costs!A1', stacked);
     expect(performance.now() - start).toBeLessThan(5000);
+});
+
+test('what is left over from counting in binary makes no difference', () => {
+    const book = { sheets: [{ name: 'A', rows: [['=0.1+0.2=0.3', '=0.1+0.2>0.3', '=1=2']] }] };
+
+    expect(workOut(book)[0]).toEqual([[true, false, false]]);
+});
+
+test('only what people write as a number counts as one', () => {
+    const rows = [['=" 1.5e2 "+1', '="0x10"+1', '=""+1']];
+    const [[row] = []] = workOut({ sheets: [{ name: 'A', rows }] });
+
+    expect(row?.[0]).toBe(151);
+    expect(row?.slice(1).map((value) => value instanceof Wrong)).toEqual([true, true]);
 });

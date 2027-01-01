@@ -2,7 +2,7 @@ import { router } from '@inertiajs/react';
 import { useEffect, useState } from 'react';
 
 import { orSay } from '@/lib/saves';
-import { DRAFTS } from '@/lib/sheets';
+import { draftAfter, DRAFTS } from '@/lib/sheets';
 import type { Book, Draft, Editing } from '@/lib/sheets';
 
 /** What someone changed. It's only saved once they say so, all together as one version. */
@@ -45,15 +45,16 @@ export function useSheetDraft(editing: Editing | undefined) {
             return;
         }
 
+        const sent = draft;
         setSaving(true);
         router.put(
             `/pages/${editing.page}/sheet`,
-            { revision: draft.revision, source: JSON.stringify(draft.book) },
+            { revision: sent.revision, source: JSON.stringify(sent.book) },
             {
                 ...orSay(setProblem),
                 preserveState: true,
                 preserveScroll: true,
-                onSuccess: () => keep(undefined),
+                onSuccess: () => keep(draftAfter(sent, DRAFTS.get(editing.page))),
                 onError: ({ source }) => setProblem(source),
                 onFinish: () => setSaving(false),
             },

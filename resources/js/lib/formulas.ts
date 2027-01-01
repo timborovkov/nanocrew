@@ -505,7 +505,8 @@ function whole(value: Value): Value {
 
 function toNumber(value: Value): number | Wrong {
     if (typeof value === 'string') {
-        const number = value.trim() ? Number(value) : NaN;
+        // JavaScript takes 0x10 for 16, and no spreadsheet does...
+        const number = /^\s*[-+]?[\d.]+(e[-+]?\d+)?\s*$/i.test(value) ? Number(value) : NaN;
 
         return Number.isFinite(number) ? number : NO_VALUE;
     }
@@ -605,7 +606,8 @@ function compare(left: Good, right: Good): number {
         return one < other ? -1 : one > other ? 1 : 0;
     }
 
-    return Number(a) - Number(b);
+    // Without what's left over from counting in binary, or 0.1+0.2 isn't 0.3...
+    return Number(Number(a).toPrecision(15)) - Number(Number(b).toPrecision(15));
 }
 
 function emptyLike(value: Good): Good {

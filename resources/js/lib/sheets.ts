@@ -112,36 +112,93 @@ export function withCell(book: Book, { sheet, row, column }: Place, cell: Cell):
             }
 
             cells[column] = cell;
-            rows[row] = cells.slice(0, cells.findLastIndex((value) => value !== null) + 1);
+            rows[row] = cells;
 
-            return {
-                ...one,
-                rows: rows.slice(0, rows.findLastIndex(({ length }) => length > 0) + 1),
-            };
+            return { ...one, rows: trimmed(rows) };
         }),
     };
 }
 
 /** The same spreadsheet with what was copied from another one, from this cell on. */
 export function withPasted(book: Book, at: Place, text: string): Book {
-    const lines = text.replace(/\r?\n$/, '').split(/\r?\n/);
+    const pasted = pastedRows(text).slice(0, MAX_ROWS - at.row);
+    const sheet = book.sheets[at.sheet];
 
-    return lines.slice(0, MAX_ROWS - at.row).reduce(
-        (all, line, row) =>
-            line
-                .split('\t')
-                .slice(0, MAX_COLUMNS - at.column)
-                .reduce(
-                    (one, typed, column) =>
-                        withCell(
-                            one,
-                            { ...at, row: at.row + row, column: at.column + column },
-                            cellOf(typed),
-                        ),
-                    all,
-                ),
-        book,
+    if (!sheet) {
+        return book;
+    }
+
+    const rows = [...sheet.rows];
+
+    for (const [index, typed] of pasted.entries()) {
+        const row = at.row + index;
+
+        while (rows.length <= row) {
+            rows.push([]);
+        }
+
+        const cells = [...(rows[row] ?? [])];
+
+        for (const [column, one] of typed.slice(0, MAX_COLUMNS - at.column).entries()) {
+            while (cells.length < at.column + column) {
+                cells.push(null);
+            }
+
+            cells[at.column + column] = cellOf(one);
+        }
+
+        rows[row] = cells;
+    }
+
+    return {
+        sheets: book.sheets.map((one, index) =>
+            index === at.sheet ? { ...one, rows: trimmed(rows) } : one,
+        ),
+    };
+}
+
+/** What's empty at the end of a row or a sheet goes. */
+function trimmed(rows: Cell[][]): Cell[][] {
+    const short = rows.map((cells) =>
+        cells.at(-1) === null
+            ? cells.slice(0, cells.findLastIndex((value) => value !== null) + 1)
+            : cells,
     );
+
+    return short.slice(0, short.findLastIndex(({ length }) => length > 0) + 1);
+}
+
+/** Tabs between cells and a line for each row. A cell with a line break in it is in quotes. */
+function pastedRows(text: string): string[][] {
+    const rows: string[][] = [];
+    const cell = /(?:"((?:[^"]|"")*)"(?=[\t\r\n]|$)|([^\t\r\n]*))(\t|\r\n|\r|\n|$)/y;
+    let row: string[] = [];
+
+    while (cell.lastIndex < text.length) {
+        const [, quoted, plain = '', end] = cell.exec(text) ?? [];
+        row.push(quoted?.replaceAll('""', '"') ?? plain);
+
+        if (end === '\t') {
+            // Nothing after the last tab is an empty cell too...
+            if (cell.lastIndex === text.length) {
+                row.push('');
+            }
+
+            continue;
+        }
+
+        rows.push(row);
+        row = [];
+    }
+
+    return row.length > 0 ? [...rows, row] : rows;
+}
+
+/** What's left to save once a draft was: what they changed while that took, on top of the new version. */
+export function draftAfter(sent: Draft, now: Draft | undefined): Draft | undefined {
+    return now && now.book !== sent.book
+        ? { revision: sent.revision + 1, book: now.book }
+        : undefined;
 }
 
 /** What a cell shows, given what it comes to and how its column looks. */

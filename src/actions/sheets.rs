@@ -171,6 +171,14 @@ fn check_sheet(sheet: &Sheet) -> Result<(), String> {
         }
 
         for cell in row {
+            if let Cell::Number(written) = cell
+                && written.as_f64().is_none_or(|written| written.abs() > MAX_NUMBER)
+            {
+                return Err(format!(
+                    "A number in row {number} has too many digits to keep them all. Write it as text, such as \"{written}\"."
+                ));
+            }
+
             let Cell::Text(text) = cell else { continue };
 
             if text.len() > MAX_CELL {
@@ -272,6 +280,8 @@ fn from_csv(text: String) -> Cell {
         {
             Cell::Number(number)
         }
+        // One apostrophe in front only says that it's text, so a name like 't Hooft needs another...
+        _ if text.starts_with('\'') && !text.starts_with("'=") => Cell::Text(format!("'{text}")),
         _ => Cell::Text(text),
     }
 }
@@ -382,6 +392,9 @@ mod tests {
         // JavaScript would show another number...
         assert!(kept.contains("[\"Cy\",\"12345678901234567\",null]"), "{kept}");
         assert_eq!(check(&kept), Ok(()));
+
+        let kept = tidy("Name;Sum\n't Hooft;'=A1\n").expect("rows");
+        assert!(kept.contains("[\"''t Hooft\",\"'=A1\"]"), "{kept}");
     }
 
     #[test]
@@ -394,6 +407,7 @@ mod tests {
             (book("[[[1]]]"), "a cell is text"),
             (book(&wide), "101 cells"),
             (book(&long), "5000 rows"),
+            (book("[[12345678901234567]]"), "too many digits"),
             (book(&many), "20001 cells"),
             (book(&format!("[[\"{}\"]]", "a".repeat(MAX_CELL + 1))), "too long"),
             (

@@ -62,3 +62,21 @@ test('characters that XML has no way to write are left out', async () => {
 
     expect(parts['xl/worksheets/sheet1.xml']).toContain('>ab\uFFFD\tc<');
 });
+
+test('only a column with decimals shows them', async () => {
+    const parts = await partsOf({
+        sheets: [
+            {
+                name: 'A',
+                formats: { A: 'percent', B: 'percent', C: 'number' },
+                rows: [
+                    ['a', 'b', 'c'],
+                    [0.2, 0.125, 1200],
+                ],
+            },
+        ],
+    });
+    const codes = [...(parts['xl/styles.xml'] ?? '').matchAll(/formatCode="([^"]*)"/g)];
+
+    expect(codes.map(([, code]) => code)).toEqual(['0%', '0.00%', '#,##0']);
+});

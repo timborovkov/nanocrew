@@ -5,6 +5,7 @@ import {
     asPasted,
     cellOf,
     columnName,
+    draftAfter,
     linkIn,
     readBook,
     shownCell,
@@ -18,7 +19,7 @@ import type { Cell } from '@/lib/sheets';
 const bookOf = (rows: Cell[][]) => ({ sheets: [{ name: 'Costs', rows }] });
 
 test('columns are called what they are everywhere', () => {
-    expect([0, 25, 26, 51, 52, 99].map(columnName)).toEqual(['A', 'Z', 'AA', 'AZ', 'BA', 'CV']);
+    expect([0, 25, 26, 51, 53, 99].map(columnName)).toEqual(['A', 'Z', 'AA', 'AZ', 'BB', 'CV']);
 });
 
 test('what someone types is a number only if nothing gets lost', () => {
@@ -103,4 +104,34 @@ test('a source that is no spreadsheet shows nothing', () => {
     expect([readBook('null'), readBook('{'), readBook('{"sheets":1}')]).toEqual(
         Array.from({ length: 3 }, () => ({ sheets: [] })),
     );
+});
+
+test('a cell with a line break in it is pasted as one', () => {
+    const at = { sheet: 0, row: 0, column: 0 };
+
+    expect(withPasted(bookOf([]), at, '"Tea\nand ""milk"""\t2\n5" pipe\t"x\n')).toEqual(
+        bookOf([
+            ['Tea\nand "milk"', 2],
+            ['5" pipe', '"x'],
+        ]),
+    );
+    expect(withPasted(bookOf([['a', 'b', 'c']]), at, '\t')).toEqual(bookOf([[null, null, 'c']]));
+});
+
+test('pasting a lot takes no time', () => {
+    const text = Array.from({ length: 5000 }, (_, row) => `${row}\ta\tb\tc`).join('\n');
+    const start = performance.now();
+    const { sheets } = withPasted(bookOf([]), { sheet: 0, row: 0, column: 0 }, text);
+
+    expect(sheets[0]?.rows).toHaveLength(5000);
+    expect(performance.now() - start).toBeLessThan(1000);
+});
+
+test('what someone changes while a save takes is still there after it', () => {
+    const sent = { revision: 2, book: bookOf([['Tea']]) };
+    const later = { revision: 2, book: bookOf([['Coffee']]) };
+
+    expect(draftAfter(sent, sent)).toBeUndefined();
+    expect(draftAfter(sent, undefined)).toBeUndefined();
+    expect(draftAfter(sent, later)).toEqual({ revision: 3, book: later.book });
 });
