@@ -5,6 +5,7 @@ use laravel::prelude::*;
 use serde::Serialize;
 use tokio::sync::OnceCell;
 
+use crate::actions::models::MainModel;
 use crate::actions::spaces::{self, SpaceCard};
 use crate::actions::{approval_queue, crew, groups, models, push, spending, telemetry, voice, welcome};
 use crate::models::{Group, Nano, User};
@@ -40,6 +41,9 @@ impl inertia::Middleware for HandleInertiaRequests {
                 user,
                 about: About::of(request),
                 space: OnceCell::new(),
+                spaces: OnceCell::new(),
+                main_model: OnceCell::new(),
+                runs_install: OnceCell::new(),
             })
         });
 
@@ -52,22 +56,22 @@ impl inertia::Middleware for HandleInertiaRequests {
             timezone => timezone,
             status => status,
             space => prop(&shell, async move |shell: Arc<Shell>| shell.space().await.cloned().map(Some)),
-            spaces => prop(&shell, async move |shell: Arc<Shell>| spaces::of(&shell.user).await),
+            spaces => prop(&shell, async move |shell: Arc<Shell>| shell.spaces().await.cloned()),
             crew => prop(&shell, async move |shell: Arc<Shell>| crew::load(shell.space().await?.id, &shell.user).await),
             groups => prop(&shell, async move |shell: Arc<Shell>| groups::list(shell.space().await?.id, &shell.user).await),
             archived => prop(&shell, async move |shell: Arc<Shell>| crew::archived(shell.space().await?.id).await),
             toApprove => prop(&shell, async move |shell: Arc<Shell>| approval_queue::count(&shell.user).await),
-            mainModel => prop(&shell, async move |shell: Arc<Shell>| models::main_model(&shell.user).await.map(Some)),
+            mainModel => prop(&shell, async move |shell: Arc<Shell>| shell.main_model().await.cloned().map(Some)),
             voice => prop(&shell, async move |shell: Arc<Shell>| voice::card(&shell.user).await.map(Some)),
             onHold => prop(&shell, async move |shell: Arc<Shell>| spending::on_hold(&shell.user).await),
-            runsInstall => prop(&shell, async move |shell: Arc<Shell>| User::runs_install(shell.user.id).await),
-            telemetryNotice => prop(&shell, async move |shell: Arc<Shell>| match User::runs_install(shell.user.id).await? {
+            runsInstall => prop(&shell, async move |shell: Arc<Shell>| shell.runs_install().await),
+            telemetryNotice => prop(&shell, async move |shell: Arc<Shell>| match shell.runs_install().await? {
                 true => telemetry::notice().await,
                 false => Ok(None),
             }),
             wasAnswered => prop(&shell, async move |shell: Arc<Shell>| welcome::was_answered(&shell.user).await),
             setup => prop(&shell, async move |shell: Arc<Shell>| {
-                let has_model = models::main_model(&shell.user).await?.name().is_some();
+                let has_model = shell.main_model().await?.name().is_some();
                 let has_nano = crew::has_any(shell.space().await?.id).await?;
 
                 welcome::setup(&shell.user, has_model, has_nano).await
@@ -85,14 +89,32 @@ impl inertia::Middleware for HandleInertiaRequests {
     }
 }
 
-/// What the parts around a page are read for.
+/// What the parts around a page are read for, and what several of them need, read once.
 struct Shell {
     user: User,
     about: About,
     space: OnceCell<SpaceCard>,
+    spaces: OnceCell<Vec<SpaceCard>>,
+    main_model: OnceCell<MainModel>,
+    runs_install: OnceCell<bool>,
 }
 
 impl Shell {
+    async fn spaces(&self) -> laravel::Result<&Vec<SpaceCard>> {
+        self.spaces.get_or_try_init(|| spaces::of(&self.user)).await
+    }
+
+    async fn main_model(&self) -> laravel::Result<&MainModel> {
+        self.main_model.get_or_try_init(|| models::main_model(&self.user)).await
+    }
+
+    async fn runs_install(&self) -> laravel::Result<bool> {
+        self.runs_install
+            .get_or_try_init(|| User::runs_install(self.user.id))
+            .await
+            .copied()
+    }
+
     /// The space a page is about: the one its nano or group is in, the one in its address, or the one they opened
     /// last.
     async fn space(&self) -> laravel::Result<&SpaceCard> {
@@ -106,16 +128,12 @@ impl Shell {
                     About::Nothing => None,
                 };
 
-                if let Some(space_id) = space_id
-                    && let Some(space) = spaces::of(&self.user)
-                        .await?
-                        .into_iter()
-                        .find(|space| space.id == space_id)
-                {
-                    return Ok(space);
-                }
+                let spaces = self.spaces().await?;
 
-                spaces::current(&self.user).await
+                match spaces.iter().find(|space| Some(space.id) == space_id) {
+                    Some(space) => Ok(space.clone()),
+                    None => spaces::opened_last(&self.user, spaces.clone()),
+                }
             })
             .await
     }

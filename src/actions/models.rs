@@ -37,7 +37,7 @@ pub struct ModelGroup {
 }
 
 /// A model someone picked for all of their nanos.
-#[derive(Serialize)]
+#[derive(Clone, Serialize)]
 pub struct MainModel {
     connection_id: Option<u64>,
     /// Its ID, or the one in `.env` if there's no connection. Empty when nothing is set up.
