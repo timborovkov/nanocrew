@@ -20,7 +20,7 @@ use crate::actions::{
 use crate::config::services::{Proxies, RailwayConfig, Sentry, TrustedProxies};
 use crate::http::middleware::{
     HandleInertiaRequests, encrypt_history, guard_shared_pages, keep_built_files, keep_new_cookies, know_device,
-    limit_permissions, refuse_nanos_browser, text_compression,
+    leave_out_known_parts, limit_permissions, refuse_nanos_browser, text_compression,
 };
 use crate::models::User;
 use crate::routes;
@@ -309,6 +309,7 @@ pub fn configure() -> ApplicationBuilder {
                 web.append(limit_permissions);
                 web.append(guard_shared_pages);
                 web.append(know_device);
+                web.append(leave_out_known_parts);
                 web.append(inertia::middleware(HandleInertiaRequests));
                 web.append(encrypt_history);
             });

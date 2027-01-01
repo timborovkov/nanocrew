@@ -42,6 +42,7 @@ Changed:
 - **Nanos only promise what they can keep.** One says that it'll come back to you later only if something will wake it for that, such as a routine, a long command, a subagent or a coding agent.
 - **Subagents and coding agents get clearer tasks.** Nanos tell them the goal, the limits, what they may change and what proves that it's done.
 - **Nanos ask the nano that would know.** Before one says that it doesn't know something, it asks a nano that's more likely to, such as the one that looks after your analytics.
+- **Open chats use much less data.** While a nano writes, your browser only gets the new words, and when something in a long chat changes, only what's new. Before, both came in full each time. That helps most on a phone, and on a server where you pay for traffic.
 
 Fixed:
 
