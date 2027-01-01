@@ -1,4 +1,5 @@
 pub mod approval_rule;
+pub mod artifact_comment;
 pub mod artifact_entry;
 pub mod artifact_problem;
 pub mod artifact_setting;
@@ -69,6 +70,7 @@ pub mod voice_choice;
 pub mod words;
 
 pub use approval_rule::{ApprovalMode, ApprovalRule, ApprovalRulePolicy, Effect, RuleKind};
+pub use artifact_comment::{ArtifactComment, ArtifactCommentPolicy, Spot};
 pub use artifact_entry::ArtifactEntry;
 pub use artifact_problem::{ArtifactProblem, ProblemKind};
 pub use artifact_setting::ArtifactSetting;

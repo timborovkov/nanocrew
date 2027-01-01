@@ -7,7 +7,7 @@ use serde_json::{Value, json};
 use super::images::inline;
 use crate::actions::drawings;
 use crate::actions::{
-    self, artifact_data, artifact_problems, guests, libraries, page_links, page_lists, pages, spaces,
+    self, artifact_comments, artifact_data, artifact_problems, guests, libraries, page_links, page_lists, pages, spaces,
 };
 use crate::models::{Nano, Page, PageKind, PagePicture, PagePolicy, PageRevision, User};
 
@@ -128,6 +128,7 @@ pub async fn show(
     let with_forms = page.clone();
     let (remembering, rememberer) = (page.clone(), user.clone());
     let (failing, looking) = (page.clone(), user.clone());
+    let (said_of, reading) = (page.clone(), user.clone());
 
     Ok(inertia::render(
         "Pages/Show",
@@ -141,6 +142,7 @@ pub async fn show(
             .when(is_part, |views| views.merge().match_on("block")),
             artifactData => inertia::lazy(async move || artifact_data::load(&remembering, &rememberer).await),
             artifactProblems => inertia::lazy(async move || artifact_problems::load(&failing, &looking).await),
+            artifactComments => inertia::lazy(async move || artifact_comments::load(&said_of, &reading).await),
             options => inertia::optional(async move || page_lists::options(&with_forms).await),
             versions => versions,
             nano => &nano,

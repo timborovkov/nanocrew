@@ -237,6 +237,14 @@ async fn a_guest_gets_nothing_but_the_artifact(app: Application) -> laravel::Res
         .await?
         .expect("saved");
 
+    home.app
+        .post(format!("/pages/{}/comments", home.page.id))
+        .acting_as(&home.ben)
+        .json(json!({ "text": "Too dear, ask Ben", "revision": 1 }))
+        .await
+        .assert_redirect();
+    assert_eq!(app::models::ArtifactComment::query().count().await?, 1);
+
     let response = home.open(&mia).await;
     response.assert_ok();
     let (text, props) = (response.text(), props(&response.text()));
@@ -258,6 +266,7 @@ async fn a_guest_gets_nothing_but_the_artifact(app: Application) -> laravel::Res
         "Ann's own",
         "Otto",
         "Salaries",
+        "Too dear",
     ] {
         assert!(!text.contains(secret), "a guest sees {secret}");
     }

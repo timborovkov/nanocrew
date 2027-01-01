@@ -30,8 +30,10 @@ export default function Show({ page, shown, guest, artifactData }: Props) {
     const address = `/guest/${page.id}`;
     const isOld = useIsOld();
     const [error, setError] = useState<string>();
+    // Only HTML has something to use, and not only to read...
+    const isApp = page.kind === 'html';
     // It scrolls by itself, and may fill whatever room there is...
-    const fills = page.kind === 'html';
+    const fills = isApp || page.kind === 'sheet';
 
     useGuestFeed(address);
     useTheme();
@@ -85,7 +87,7 @@ export default function Show({ page, shown, guest, artifactData }: Props) {
             >
                 <p className="min-w-0 flex-1 break-words">
                     You’re here as {reveal(guest.name)}
-                    {fills && guest.role === 'viewer' && ', and can only look'}
+                    {isApp && guest.role === 'viewer' && ', and can only look'}
                 </p>
                 <Button variant="ghost" size="sm" onClick={printArtifact}>
                     <PrinterIcon /> Print
@@ -99,7 +101,7 @@ export default function Show({ page, shown, guest, artifactData }: Props) {
                     onConfirm={() => router.delete(address, { ...orSay(setError) })}
                 >
                     This browser can’t open it any more
-                    {fills && ', and what it saved only for you is deleted'}. To come back, you need
+                    {isApp && ', and what it saved only for you is deleted'}. To come back, you need
                     a link that still works.
                 </ConfirmButton>
             </footer>

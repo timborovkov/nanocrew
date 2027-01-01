@@ -77,6 +77,8 @@ A backup from an older version works too. Its database is updated when Nanocrew 
 
 It has the same key and the same connections, so it goes on where the backup was made: routines run on schedule, webhooks work once your domain points there, and a nano that was busy starts on that task again. If the old Nanocrew still runs, both do all of that, with the same accounts.
 
+A backup also has the [guests of your artifacts](sharing.md#guests). Restoring one from before you removed someone lets them in again, and links you ended since may work again. Look through **Share** on those artifacts afterwards.
+
 To look around first, add `--pause-routines` to `restore`. It switches every routine off, and you turn on the ones you want. Work that wasn't finished still goes on.
 
 Automatic backups stay on if they were, also with `--pause-routines`. They only write to this machine, and it's worse to believe you have some. They go on at the next time you chose, and don't make up for what was missed. Backups are never inside a backup, so the new machine starts without any. The automatic ones that are in the folder when you restore are never deleted by themselves after that, because you may still need one of them. `restore` says where they are, and you delete them on the page.

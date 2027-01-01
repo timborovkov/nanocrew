@@ -1,6 +1,8 @@
 import type { ReloadOptions } from '@inertiajs/core';
 import { useEffect, useSyncExternalStore } from 'react';
 
+import { COMMENT_PROPS } from '@/lib/comments';
+import type { ArtifactComments } from '@/lib/comments';
 import { DATA_PROPS } from '@/lib/artifact-data';
 import type { ArtifactData } from '@/lib/artifact-data';
 import type { Kind } from '@/lib/artifacts';
@@ -50,6 +52,8 @@ interface Watch {
     remembered?: number;
     /** The artifact whose guests they say. */
     shared?: number;
+    /** The artifact whose comments they are. */
+    commented?: number;
 }
 
 const watches = new Set<Watch>();
@@ -101,6 +105,14 @@ function openFeed(): () => void {
         if (event.type === 'guests_changed') {
             [...watches]
                 .filter(({ shared }) => shared === event.page_id)
+                .forEach(({ props }) => live.request(props));
+
+            return;
+        }
+
+        if (event.type === 'comments_changed') {
+            [...watches]
+                .filter(({ commented }) => commented === event.page_id)
                 .forEach(({ props }) => live.request(props));
 
             return;
@@ -344,6 +356,31 @@ export function useArtifactData(
     return own;
 }
 
+/** The comments on the artifact that's open, in the same way. */
+export function useArtifactComments(
+    page: number,
+    comments: ArtifactComments | null,
+): ArtifactComments | undefined {
+    const own = comments?.page === page ? comments : undefined;
+    const isMissing = !own;
+
+    useEffect(() => {
+        const watch = { props: COMMENT_PROPS, lists: [], commented: page };
+        watches.add(watch);
+
+        return () => {
+            watches.delete(watch);
+        };
+    }, [page]);
+    useEffect(() => {
+        if (isMissing) {
+            live.request(COMMENT_PROPS);
+        }
+    }, [isMissing, comments]);
+
+    return own;
+}
+
 /** Load a prop that only comes when it's asked for, and again once one of these lists changes. */
 export function useOptionalListProp(props: readonly string[], lists: readonly number[]): void {
     const isNeeded = lists.length > 0;
@@ -381,7 +418,7 @@ function notify(): void {
 /** An artifact that's open, on its own or beside the chat. */
 const GUEST_PROPS = ['page', 'artifact'];
 
-const BESIDE_CHAT = ['artifact', 'views', 'openedFile', ...DATA_PROPS];
+const BESIDE_CHAT = ['artifact', 'views', 'openedFile', ...DATA_PROPS, ...COMMENT_PROPS];
 
 const LIVE_PROPS = [
     'space',

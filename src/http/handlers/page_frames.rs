@@ -675,6 +675,45 @@ const FRAME: &str = r#"<!doctype html>
                     say.apply(console, given);
                 };
 
+                // What they select in here can have a comment, and only the page around this one can take that. The
+                // limits are in lib/comments.ts too...
+                const AROUND = 60;
+                let isPicking = 0;
+                let hasPicked = false;
+                const picked = () => {
+                    clearTimeout(isPicking);
+                    isPicking = setTimeout(
+                        quietly(() => {
+                            const selection = getSelection();
+                            const quote = `${selection ?? ''}`.trim().slice(0, 1000);
+
+                            if (quote && document.body) {
+                                const range = selection.getRangeAt(0);
+                                const before = document.createRange();
+                                before.selectNodeContents(document.body);
+                                const after = before.cloneRange();
+                                before.setEnd(range.startContainer, range.startOffset);
+                                after.setStart(range.endContainer, range.endOffset);
+                                app.postMessage(
+                                    {
+                                        picked: {
+                                            quote,
+                                            before: `${before}`.slice(-AROUND),
+                                            after: `${after}`.slice(0, AROUND),
+                                        },
+                                    },
+                                    '*',
+                                );
+                            } else if (hasPicked) {
+                                app.postMessage({ picked: null }, '*');
+                            }
+
+                            hasPicked = quote !== '';
+                        }),
+                        300,
+                    );
+                };
+
                 addEventListener('message', (event) => {
                     if (!isFromApp(event) || typeof event.data?.source !== 'string') {
                         return;
@@ -692,6 +731,7 @@ const FRAME: &str = r#"<!doctype html>
                     addEventListener('message', print);
                     addEventListener('message', hold);
                     addEventListener('message', hear);
+                    addEventListener('selectionchange', picked, true);
                     // What fails to load says so only on its way down...
                     addEventListener('error', failed, true);
                     addEventListener('unhandledrejection', broken);

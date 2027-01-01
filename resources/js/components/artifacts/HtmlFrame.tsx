@@ -1,4 +1,4 @@
-import { ExternalLinkIcon, XIcon } from 'lucide-react';
+import { ExternalLinkIcon, MessageSquarePlusIcon, XIcon } from 'lucide-react';
 import { useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from 'react';
 
 import OfferBar from '@/components/artifacts/OfferBar';
@@ -9,6 +9,8 @@ import { createSaves, putAsGuest } from '@/lib/artifact-data';
 import type { Memory } from '@/lib/artifact-data';
 import { sendOffer } from '@/lib/artifact-messages';
 import type { Offer } from '@/lib/artifact-messages';
+import { nameOf } from '@/lib/comments';
+import type { Spot } from '@/lib/comments';
 import { createFound, createReports } from '@/lib/artifact-problems';
 import { FRAME, mayHaveFrozen, readFrame, SANDBOX, whileRunning } from '@/lib/frames';
 import { coversChat } from '@/lib/media';
@@ -21,6 +23,8 @@ interface Props {
     source: string;
     title: string;
     memory?: Memory;
+    /** Start a comment about what they selected in there. */
+    onPick?: (spot: Spot) => void;
 }
 
 /** HTML that a nano made, running where it can't get to anything of ours. */
@@ -44,7 +48,8 @@ export default function HtmlFrame(props: Props) {
     return <Running {...props} />;
 }
 
-function Running({ id, source, title, memory }: Props) {
+function Running({ id, source, title, memory, onPick }: Props) {
+    const [picked, setPicked] = useState<Spot>();
     const frame = useRef<HTMLIFrameElement>(null);
     const [link, setLink] = useState<string>();
     const [problem, setProblem] = useState<string>();
@@ -97,7 +102,9 @@ function Running({ id, source, title, memory }: Props) {
 
             const said = readFrame(event.data, window.location.origin);
 
-            if (said?.kind === 'ready') {
+            if (said?.kind === 'picked') {
+                setPicked(said.spot);
+            } else if (said?.kind === 'ready') {
                 start();
             } else if (said?.kind === 'save' && canSave) {
                 saves.current?.add(said.save);
@@ -196,15 +203,31 @@ function Running({ id, source, title, memory }: Props) {
 
     return (
         <div className="flex h-full min-h-0 flex-1 flex-col">
-            <iframe
-                ref={frame}
-                data-artifact
-                data-theme="light"
-                src={FRAME}
-                sandbox={SANDBOX}
-                title={reveal(title)}
-                className="min-h-0 w-full flex-1 bg-background"
-            />
+            <div className="relative flex min-h-0 flex-1 flex-col">
+                <iframe
+                    ref={frame}
+                    data-artifact
+                    data-theme="light"
+                    src={FRAME}
+                    sandbox={SANDBOX}
+                    title={reveal(title)}
+                    className="min-h-0 w-full flex-1 bg-background"
+                />
+                {picked && onPick && (
+                    <Button
+                        variant="ghost"
+                        size="sm"
+                        className="absolute bottom-3 left-1/2 max-w-[calc(100%-1.5rem)] -translate-x-1/2 bg-popover text-popover-foreground shadow-md ring-1 ring-foreground/10 print:hidden"
+                        onClick={() => {
+                            setPicked(undefined);
+                            onPick(picked);
+                        }}
+                    >
+                        <MessageSquarePlusIcon />
+                        <span className="truncate">Comment on “{nameOf(picked)}”</span>
+                    </Button>
+                )}
+            </div>
             <Problem text={problem} className="shrink-0 border-t px-5 py-2 print:hidden" />
             {/* It stays when no more can be sent, or the artifact would wait for an answer forever. */}
             {offer && (

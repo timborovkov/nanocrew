@@ -146,7 +146,7 @@ fn listed(page: Page, carded: &HashSet<u64>) -> Listed {
     let preview = carded.contains(&page.id).then(|| match page.kind {
         PageKind::Page => Block::preview(&page.preview.0),
         // A source was cut to size when it was saved...
-        PageKind::Document | PageKind::Code => page.preview.0,
+        PageKind::Document | PageKind::Code | PageKind::Sheet => page.preview.0,
         // It may have come from a backup, and nobody asked for it yet...
         PageKind::Drawing => match page.preview.0.as_slice() {
             [Block::Text { text }] => sources::preview(page.kind, text),
@@ -359,6 +359,25 @@ pub async fn change_source(
     };
 
     amend(page, seen, title, body, outside).await
+}
+
+/// Save the cells that a person changed in a spreadsheet, as its newest revision. What stays was written by whoever
+/// wrote it, so it's from outside if it was before.
+pub async fn change_cells(page: &Page, seen: u32, source: String) -> laravel::Result<()> {
+    let old = seen_last(page, seen).await?;
+    let source = sources::tidy(page.kind, source);
+    sources::check(page.kind, &source).map_err(refused)?;
+
+    amend(
+        page,
+        seen,
+        None,
+        Some((Body::Source(source, HashMap::new()), old.outside)),
+        false,
+    )
+    .await?;
+
+    Ok(())
 }
 
 /// The newest revision, if that's the one its nano read.

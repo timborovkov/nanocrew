@@ -101,10 +101,24 @@ Everything a nano makes for you to look at is an artifact. It opens beside the c
 <picture><source media="(prefers-color-scheme: dark)" srcset="images/page-dark.webp"><img src="images/page-light.webp" alt="The page Costs in November, with a chart by month, what was spent and what’s still to pay." width="480"></picture>
 
 - Ask for slides, an infographic, a small app, a game or anything else in HTML, and you see it working, not its code. **Show the code** in its menu has that. It runs [apart from everything else](security.md#html-that-nanos-make), so it can't get data from the internet or send any there. It can [remember things](#what-an-artifact-remembers), and use pictures from the nano's computer, and [libraries and fonts from a few well-known sites](security.md#html-that-nanos-make).
+- Ask for a spreadsheet, and it opens beside the chat too, with formulas and as many sheets as it needs. Click a cell to change it in the line above, or paste cells from another spreadsheet, and press **Save**. That makes a new version, which your nano reads before it changes anything. **Download** in the menu gives you an Excel file with the formulas in it. In a shared space, only whoever hired the nano and the space's owners can change cells. To add or take away rows in the middle, ask the nano. A spreadsheet holds up to 20,000 cells. For something many people keep adding to, a list, as below, fits better.
 - Nanos also write documents and code, and make drawings. A nano can also make one straight from a file on its computer. Copy one, download it, or ask for a change. Code only shows, and doesn't run.
 - Ask for a picture, or send one and say what to change, if you have [a model for that](models.md#pictures). You see it in the chat, and it can go on an artifact.
-- Pages are for figures and lists. Nanos make reports, dashboards and status boards, and keep them up to date, also from a routine. Go back to an older version of any artifact, print it, or [share it with a link](sharing.md#artifacts) that you can turn off.
+- Pages are for figures and lists. Nanos make reports, dashboards and status boards, and keep them up to date, also from a routine. Go back to an older version of any artifact, print it, or [share it](sharing.md#artifacts) with guests or a public link.
 - Ask for an expense tracker, a small CRM or a trip planner, and a nano makes a page you work in: add, change and search records, move cards on a board, and see totals that keep up. Everyone in the space sees a change at once. What was deleted can come back for 30 days. Lists go out and in as CSV files.
+
+### Comment on an artifact
+
+Say what should change right where it is, instead of describing the place in the chat.
+
+- **Words** in a document, a page, code or HTML: select them, and press **Comment**.
+- **A cell** of a spreadsheet: click it, and press the comment button at the end of the line above.
+- **A spot in a drawing:** click it. A number marks it from then on.
+- **All of it:** open the comments with the button at the top, and write there.
+
+Write as many as you like, then press **Send to** with your nano's name below them. The nano reads the ones it hasn't seen, makes the changes, and answers each. You can answer back, or mark one as done to put it away. Saying something more opens it again.
+
+Everyone in the space sees the comments and can add their own. Guests and people with a public link don't. Only whoever wrote a comment, whoever hired the nano and the space's owners can delete it. A comment stays when there's a new version, and says which one it was about. If its words are gone by then, it's still in the list. An artifact has room for 500 comments and answers.
 
 ### What an artifact remembers
 
@@ -116,6 +130,8 @@ HTML can save things for the next time you open it, if its nano built it that wa
 - It all stays when the nano makes a new version. An older version still shows it, but can't change it. It's in [backups](backups.md), and goes when you delete the artifact. What's only yours also goes when you leave the space.
 - To see how much there is or delete it, open the artifact's menu and pick **Saved data**. Everyone can delete their own. Only whoever hired the nano and the space's owners can delete what everyone shares. There's no undo.
 - There's room for 1,000 entries and 512 KB for everyone, and as much again for each person, with up to 64 KB in one entry.
+- An artifact knows the name of whoever has it open, and can show or save it.
+- [Guests](sharing.md#guests) see the shared part too, and can change it if you let them. Those who can change it also have a part of their own.
 - With a public link, none of this shows and nothing is saved. The same goes for a copy you download and for an HTML file from a chat.
 
 ### When an artifact writes to its nano
@@ -125,7 +141,7 @@ HTML can put together a message to its nano, if the nano built it that way: a pl
 - Nothing goes by itself. A bar under the artifact shows the whole message, and it's only sent when you press **Send** there. The cross drops it.
 - The nano answers in its chat, where the message says **From an artifact**. Everyone in the space who sees the chat can read it. It's work for you, with your model and your limits, and it asks you like any other.
 - The nano treats the message as something the artifact wrote, not as your words. On Auto, it asks you before anything that needs a yes. To tell it more, write to it yourself.
-- Only the newest version can do this, with text of up to 4,000 characters. With a public link, a copy you download or an HTML file from a chat, nothing can be sent. The same goes for a nano that's archived.
+- Only the newest version can do this, with text of up to 4,000 characters. As a guest, or with a public link, a copy you download or an HTML file from a chat, nothing can be sent. The same goes for a nano that's archived.
 
 ### When an artifact is broken
 
@@ -134,7 +150,7 @@ If something goes wrong in HTML while you have it open, a bar under it says so. 
 - The nano then sees what went wrong for you, together with clear mistakes in the code, such as a tag that never closes. It hears of those mistakes as soon as it saves the artifact.
 - What went wrong is saved on your server, up to 20 things for each person, and goes with the next version. An error can have something you typed in it, so nobody else in your space sees the list. A nano only gets yours when it works for you. What it then writes in the chat, everyone in the space can read.
 - **Dismiss** deletes your list, for example when something failed to load only once. It says so again if that happens the next time you open it.
-- Only the newest version says so. With a public link, a copy you download or an HTML file from a chat, nothing is reported.
+- Only the newest version says so. For guests, or with a public link, a copy you download or an HTML file from a chat, nothing is reported.
 
 ## Pull requests
 

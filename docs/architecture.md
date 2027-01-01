@@ -187,6 +187,30 @@ Everything a nano makes to look at is an artifact, and the code calls all of the
 
 A nano gives an artifact's source itself, or the path of a file on its computer, which is copied. That saves it from writing out what a script or a subagent has already written. Known limit: someone who has a rule to be asked first only sees the path on the card, not what's in the file.
 
+### Spreadsheets
+
+A spreadsheet's source is JSON with each row on a line of its own, so a nano can read a long one in parts and change one row with an edit. What it writes is put into that form when it's saved, and a CSV file becomes one with a single sheet.
+
+The server only checks the shape, the limits and which functions a formula uses. What formulas come to is worked out in the browser each time, so a nano doesn't see it. Known limit: it has to work out a figure itself before it names it. Whoever changes cells keeps them in the browser until they press Save (`DRAFTS`), because each save is a version and only the last 50 are kept. If the nano saves one meanwhile, theirs can't be saved over it. Rows can't be put in between others there, because every formula that names a cell below would have to change.
+
+### Comments
+
+What people say about an artifact is in `artifact_comments`, each with the version they saw and the `Spot` it's about: words, a cell or a point of a drawing. Words are kept with a little of what's around them, not with a position, because a new version moves everything. The browser looks for them in what it shows (`findWords`), without counting spaces, and marks them with the CSS Custom Highlight API, so nothing we draw has to change for that. In HTML only the frame knows what's selected, so its script says so with `postMessage`. Known limit: words in HTML have no mark there, and clicking such a comment doesn't scroll to them.
+
+A nano hears of comments when it looks at the artifact, or when someone presses **Send to** it. That writes an ordinary message, which only has the artifact's number: a message counts as its sender's own words, and comments can be anyone's. `look_at_page` has the comments, and they count as outside content unless all are by the person the run is for. What's been shown to the artifact's own nano is marked as seen, so the button only offers what's new.
+
+### Guests
+
+People without an account can join one artifact (`actions::guests`). A guest is a `PageGuest` and never a `Person`: no policy lets one in, and nothing runs for them. What they may do is their `GuestRole`.
+
+- A link is `/guest/{page}/join#{token}`. The page sends the token, so no log or referrer has it, and only hashes are saved. Until they say their name, the session keeps the hash. `join` counts the use in the same statement that checks whether the link still works, so two people can't take its last one.
+- Joining makes a new secret, in a cookie whose path is that one artifact. So whoever sent the link doesn't know it, and a guest of one artifact is a stranger to the next.
+- `know_guest` is the only way into everything under `/guest/{page}`. It finds the guest by the cookie, and hands over a `Visit`. That's all those handlers work with, so they can't name another artifact or someone else's data. Anything else is a 404. Being signed in changes nothing there.
+- `Visit::save` reads the guest again in the transaction that saves, because they may have been removed or got another role while it was on its way.
+- A guest's page listens at `/guest/{page}/feed`, only while it can be seen. `guests::Following` lets through what's about their artifact and nothing else, and looks in the database before each event, and every few seconds without one. So access ends at once, also when a deleted artifact or space took the guest with it. The page then asks again, and gets the 404.
+- Known limit: what a guest's browser already has can't be taken back.
+- Known limit: who someone is rests on the cookie. Whoever copies it is them, until they're removed.
+
 ### HTML
 
 A nano may have read something from a stranger before it wrote HTML, so its scripts count as a stranger's, and may know private things. What they mustn't do is act as the person who looks, or send anything out.
@@ -196,7 +220,7 @@ A nano may have read something from a stranger before it wrote HTML, so its scri
 - That policy can't keep a frame from going to another address, which could carry anything in it. `frame-src 'self'` on the page around it does, so every page of the app has that.
 - For the same reason, a link in it doesn't open. The page around it shows the whole address, and the person decides.
 - A script can go on for ever, and in some browsers that freezes the tab. So HTML only runs once someone opens it, never in the chat. If a tab never got to say that it stopped, it asks before it runs that again (`lib/frames.ts`).
-- It can remember things (`artifact_entries`), and the frame gets no closer to the server for that. Its own script gives the HTML `nanocrew` and a `localStorage` before anything of a nano's runs, and asks the page around it with `postMessage`. That page saves with an ordinary visit, as the person who's signed in. There's no way to name anyone else, and `actions::artifact_data` is the only place that reads these. What one person has there never gets to a nano, because its model may be another person's.
+- It can remember things (`artifact_entries`), and the frame gets no closer to the server for that. Its own script gives the HTML `nanocrew` and a `localStorage` before anything of a nano's runs, and asks the page around it with `postMessage`. That page saves with an ordinary visit, as the person who's signed in or as the guest whose cookie it has. There's no way to name anyone else, and `actions::artifact_data` is the only place that reads these. What one person has there never gets to a nano, because its model may be another person's.
 - Entries are saved one by one, each with a version. A change to what everyone shares has to name the version it goes by, so the second of two people hears `Conflict` and `update` starts again from what the first one saved. For what's only theirs, the last one counts, because `localStorage` has no versions. A version goes by the clock, so a key that was deleted and made again isn't taken for the old one.
 - The feed says only that an artifact saved something, to the space or to just that person. The open page then reads `artifactData` again and hands it to the frame, which goes on running. An answer that was overtaken is told by `as_of`, and one about another artifact by `page`.
 - The page around the frame sends one request at a time (`lib/artifact-data.ts`), with all that came meanwhile. After a few in a row it waits half a second between two. A request saves all or nothing, so one that's refused is split until only what's wrong is left out.
@@ -489,10 +513,12 @@ The changed lines can be a lot, and are someone's code. So they're never saved, 
 
 Many people open Nanocrew on a plain `http` address at home. Browsers have no clipboard, no `crypto.subtle` and no `randomUUID` there. It's also why going back after someone else logged in is kept apart twice: by `encrypt_history` where the browser can encrypt, and by `lib/goingBack.ts` everywhere else.
 
-A long chat has a lot on it, and some people open it on an old phone. Eleven things keep that quick:
+A long chat has a lot on it, and some people open it on an old phone. Thirteen things keep that quick:
 
 - React Compiler, set up in `vite.config.ts`, has a component drawn again only when something it uses changed. It leaves out what it can't work with, such as a function that calls itself in a component, and React Doctor reports those. Something new made with every key, like the form from `useMessage`, still draws all that uses it, so give a list only what it needs.
 - The feed's connection is in a `SharedWorker` that all tabs join (`lib/feed-line.ts`), because browsers only make about six connections to a server without HTTP/2. Whoever joins one that's already open is told `connected`, so it reads everything again as after connecting itself. Browsers without shared workers, such as Chrome on Android, connect in each tab.
+- A draft has all of a step so far, and comes up to 16 times a second. So each connection to the feed gets it in full once, and then only what came to it (`Additions` in `services::feed`). `lib/whole-drafts.ts` puts them together in the worker, because a tab that joins later needs all of it. A page from before an update doesn't ask for that, and gets whole ones.
+- Most of a long chat is the same each time it's read again. So the page names the parts it has in a header, and `leave_out_known_parts` leaves those out of the answer. The names are keyed hashes of each part's text, with another key in each process. Otherwise someone could write two commands with the same name, and a card would show the one from before. After a restart no name fits, and the page gets everything once.
 - Drafts come more often than a slow device can draw them. `lib/feed.ts` shows the newest once per frame, or they would pile up and freeze the page. Where drawing one takes long, it then leaves the page alone for twice that time, and waits up to two seconds for someone to stop typing.
 - Extensions such as ad blockers look through the page each time something in it changes, and on a slow browser that takes longer than the time to the next letter, so letters pile up. So plain typing changes nothing but the box: `changeQuietly` in `lib/drafts.ts` puts a letter in the draft at once, and the page only hears of it, and it's kept for a reload, when they pause. An empty box, `/` and `@` change what's around it, so those are told at once (`isPlainTyping`). React doesn't hold the box's words, because it would write them into the page again with every letter. `fillBox` puts them in when they come from somewhere else.
 - What the feed says to read again waits until someone hasn't typed for 0.8 seconds, but no longer than four (`createReloader`). With nanos at work that's several times a second, and each answer draws part of the page. A shorter pause ends between two words, so the answer came right when they went on.

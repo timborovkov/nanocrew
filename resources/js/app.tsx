@@ -12,6 +12,7 @@ import { watchInstall } from '@/lib/install';
 import { watchConnection } from '@/lib/online';
 import { isForGuests, isForOutsiders } from '@/lib/outsiders';
 import { readRefusals } from '@/lib/refusals';
+import { readOnlyNewParts } from '@/lib/parts';
 import { keepSameProps } from '@/lib/same';
 import { resumeSharing } from '@/lib/share';
 import { tabTitle } from '@/lib/titles';
@@ -42,6 +43,7 @@ if (!isForOutsiders(pathname)) {
 }
 
 if (guardGoingBack()) {
+    readOnlyNewParts();
     keepSameProps();
     watchLeaving();
     guardTyping();

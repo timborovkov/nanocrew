@@ -3,6 +3,8 @@ import { readOffer } from '@/lib/artifact-messages';
 import type { Offer } from '@/lib/artifact-messages';
 import { readProblem } from '@/lib/artifact-problems';
 import type { Problem } from '@/lib/artifact-problems';
+import { readPicked } from '@/lib/comments';
+import type { Spot } from '@/lib/comments';
 import { keep, kept } from '@/lib/kept';
 
 /** The empty frame that shows HTML. The server says there what it may do, so it never comes from elsewhere. */
@@ -52,7 +54,9 @@ type FromFrame =
     | { kind: 'link'; address: string }
     | { kind: 'save'; save: Save }
     | { kind: 'problem'; problem: Problem }
-    | { kind: 'offer'; offer: Offer };
+    | { kind: 'offer'; offer: Offer }
+    /** What's selected in there, or nothing any more. */
+    | { kind: 'picked'; spot?: Spot };
 
 export function readFrame(data: unknown, here: string): FromFrame | undefined {
     if (typeof data !== 'object' || data === null) {
@@ -79,6 +83,10 @@ export function readFrame(data: unknown, here: string): FromFrame | undefined {
         const offer = readOffer(data.offer);
 
         return offer && { kind: 'offer', offer };
+    }
+
+    if ('picked' in data) {
+        return { kind: 'picked', spot: readPicked(data.picked) };
     }
 
     const link = 'link' in data && typeof data.link === 'string' ? data.link : '';
