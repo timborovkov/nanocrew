@@ -351,6 +351,7 @@ async fn wait_with(crew: &Crew, nano: &Nano, room: Room, tools: &[&str]) -> lara
         computer: None,
         edited: BTreeMap::new(),
         payment: None,
+        mail: None,
         inquiry: None,
         answers: None,
     });

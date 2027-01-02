@@ -24,6 +24,11 @@ pub struct Mailbox {
     pub encrypted_password: String,
     /// Whether its server may be on this server's own network.
     pub at_home: bool,
+    /// Whether nanos may write from it to people who never wrote to them, and to how many in 24 hours.
+    #[default]
+    pub writes_first: bool,
+    #[default]
+    pub most_a_day: u32,
     /// See `Place`. Without one, reading starts after the newest mail.
     #[serde(skip)]
     pub numbering: Option<u32>,
@@ -179,15 +184,34 @@ pub struct OutgoingMail {
     pub nano_id: Option<u64>,
     /// What it answers, if that's from someone else.
     pub kept_mail_id: Option<u64>,
+    /// What keeps track of it, if it's for someone outside.
+    pub sent_mail_id: Option<u64>,
     pub recipient: String,
+    /// Everyone else who gets it.
+    pub others: Option<Json<Vec<String>>>,
     /// All of it as it's sent. It stays the same however often that's tried, so nobody gets it twice.
     #[serde(skip)]
     pub letter: String,
     #[default]
     pub attempts: u32,
     pub not_before: Option<Timestamp>,
+    /// When one for someone outside was about to be the server's. If it's still here after that, nobody knows
+    /// whether it was taken.
+    pub handed_over_at: Option<Timestamp>,
     pub created_at: Timestamp,
     pub updated_at: Timestamp,
+}
+
+impl OutgoingMail {
+    /// Everyone who gets it.
+    pub fn recipients(&self) -> Vec<&str> {
+        let others = self.others.iter().flat_map(|others| others.iter());
+
+        std::iter::once(&self.recipient)
+            .chain(others)
+            .map(String::as_str)
+            .collect()
+    }
 }
 
 /// What happens to mail from people who haven't linked their address, when it's sent to a nano's own.
@@ -264,6 +288,36 @@ pub struct KeptMail {
     pub answered_at: Option<Timestamp>,
     /// Why that didn't get there.
     pub answer_problem: Option<String>,
+    /// The nano's own mail that it answers.
+    pub sent_mail_id: Option<u64>,
+    pub created_at: Timestamp,
+    pub updated_at: Timestamp,
+}
+
+/// A mail that a nano wrote to people outside. The limit for a day goes by these.
+#[model(table = "mails_sent")]
+pub struct SentMail {
+    pub id: u64,
+    /// Whose it is. Empty once someone else has the nano's mail, or the nano is gone.
+    pub mail_inbox_id: Option<u64>,
+    /// What it answers.
+    pub kept_mail_id: Option<u64>,
+    /// The chat it was written in, unless that's the nano's main one.
+    pub side_chat_id: Option<u64>,
+    /// Without angle brackets.
+    pub message_id: String,
+    pub recipients: Json<Vec<String>>,
+    /// Who it goes to in Cc.
+    pub copies: Json<Vec<String>>,
+    /// How many of all those it doesn't answer.
+    pub strangers: u32,
+    pub subject: String,
+    pub text: String,
+    pub files: Json<Vec<KeptFile>>,
+    /// When the mail server took it.
+    pub sent_at: Option<Timestamp>,
+    /// Why it didn't get out, or may not have.
+    pub problem: Option<String>,
     pub created_at: Timestamp,
     pub updated_at: Timestamp,
 }

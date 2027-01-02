@@ -100,7 +100,7 @@ pub use list::{Field, FieldKind, List, ListPolicy, Record};
 pub use list_block::{BreakdownPart, Can, Measure, Period, RecordsPart, RecordsView, Total, TotalsPart};
 pub use mail::{
     FromOthers, IncomingMail, KeptFile, KeptMail, MailAccount, MailCode, MailInbox, Mailbox, OutgoingMail, Proven,
-    WaitingMail, WaitingMailPolicy,
+    SentMail, WaitingMail, WaitingMailPolicy,
 };
 pub use mcp_server::{McpServer, McpServerPolicy, ServerKind, SignIn};
 pub use mcp_tool::{McpTool, Review, ToolFacts, ToolRule};
@@ -130,8 +130,8 @@ pub use reply::Reply;
 pub use room::Room;
 pub use routine::{OnBehalf, Routine, RoutinePolicy};
 pub use run::{
-    AskedComputer, AskedPayment, AskedWorkplace, ChatId, CheckResult, Entry, Finding, ListChange, NanoChange, NanoPart,
-    PartName, Reviewed, Run, RunStatus, SkillBefore, Trigger, Wait, YesToList,
+    AskedComputer, AskedFile, AskedMail, AskedPayment, AskedWorkplace, ChatId, CheckResult, Entry, Finding, ListChange,
+    NanoChange, NanoPart, PartName, Reviewed, Run, RunStatus, SkillBefore, Trigger, Wait, YesToList,
 };
 pub use saved_login::{SavedLogin, SavedLoginPolicy};
 pub use schedule::{BadSchedule, Kind, MIN_MINUTES, Schedule, When};

@@ -71,6 +71,7 @@ const ICONS: Record<string, LucideIcon> = {
     place_call: PhoneIcon,
     read_mail: MailIcon,
     answer_mail: MailIcon,
+    write_mail: MailIcon,
     run_command: SquareTerminalIcon,
     check_command: SquareTerminalIcon,
     read_transcript: FileTextIcon,
@@ -325,7 +326,7 @@ function Details({ nanoId, view, waiting }: DetailsProps) {
     return (
         <>
             {/* While it waits, its name stands above. After that, only the title would... */}
-            {email && !waiting && (
+            {email && call && !waiting && (
                 <p className="font-mono text-label break-all text-muted-foreground">{call}</p>
             )}
             {email && <EmailInput email={email} more={input} />}

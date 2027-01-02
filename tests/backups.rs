@@ -12,20 +12,21 @@ use app::actions::tasks::{self, Change, Doer};
 use app::actions::{chats, group_chats, groups, invites, message_queue, page_links, pages, search, side_chats};
 use app::ai::NanoAgent;
 use app::models::{
-    ArtifactEntry, Block, Byline, ChatId, Exchange, ExchangeStatus, FieldKind, Group, IncomingMail, MailAccount,
-    Mailbox, Nano, OutgoingMail, Page, PagePicture, PageRevision, Payment, PaymentCard, PaymentStatus, Recording, Room,
-    Routine, Run, RunStatus, SharedFile, SideChat, Space, Task, TaskChange, TaskComment, TaskStatus, Trigger, Upload,
-    User,
+    ApprovalMode, ArtifactEntry, Block, Byline, ChatId, Exchange, ExchangeStatus, FieldKind, Group, IncomingMail,
+    MailAccount, Mailbox, Nano, OutgoingMail, Page, PagePicture, PageRevision, Payment, PaymentCard, PaymentStatus,
+    Recording, Room, Routine, Run, RunStatus, SentMail, SharedFile, SideChat, Space, Task, TaskChange, TaskComment,
+    TaskStatus, Trigger, Upload, User,
 };
 use app::services::archive::{self, About, Writer};
 use app::services::runner::Runner;
+use app::services::sandbox::Sandbox;
 use app::services::sandbox::ScreenOf;
 use app::services::server_lock;
 use laravel::Application;
 use laravel::ai::{Agent, Message, Reply};
 use laravel::config::database::ConnectionConfig;
 use laravel::db::{self, Connection, DatabaseManager, Json};
-use laravel::model::create;
+use laravel::model::{create, update};
 use laravel::testing::prelude::*;
 
 struct Install {
@@ -2708,6 +2709,150 @@ async fn lists_come_back_with_their_records_and_what_was_deleted() -> laravel::R
         .await?;
 
     Ok(())
+}
+
+#[tokio::test]
+async fn a_restore_does_nothing_twice_that_was_approved() -> laravel::Result<()> {
+    let old = Install::new().await?;
+    let nano = fill(&old).await?;
+    old.app
+        .scope(async || {
+            create!(Mailbox {
+                address: "box@example.net",
+                imap_host: "imap.example.net",
+                imap_port: 993,
+                smtp_host: "smtp.example.net",
+                smtp_port: 465,
+                username: "box",
+                at_home: false,
+                encrypted_password: "a secret",
+            })
+            .await?;
+            create!(SentMail {
+                message_id: "1@example.net",
+                recipients: Json(vec!["shop@example.com".to_owned()]),
+                copies: Json(Vec::new()),
+                strangers: 1_u32,
+                subject: "Hi",
+                text: "Hi",
+                files: Json(Vec::new()),
+            })
+            .await?;
+
+            // Their owner had said yes, but nothing was done with that yet...
+            for (tool, approved) in [("write_mail", true), ("write_mail", false), ("run_command", true)] {
+                db::table("runs")
+                    .insert(db::values! {
+                        nano_id: nano.id,
+                        user_id: nano.creator_id,
+                        trigger: "message",
+                        status: "queued",
+                        prompt: tool,
+                        prompt_saved: true,
+                        attempts: 1,
+                        chain: "one",
+                        waits_in: 1,
+                        approved: approved,
+                        review: json!([{ "call": "1", "tool": tool }]).to_string(),
+                        created_at: laravel::now(),
+                        updated_at: laravel::now(),
+                    })
+                    .await?;
+            }
+
+            laravel::Result::<()>::Ok(())
+        })
+        .await?;
+    old.app.command("backup --without-workspaces").await.assert_successful();
+    let backup = old.only_backup().to_string_lossy().into_owned();
+    let new = Install::new().await?;
+    new.app.command_args(["restore", &backup]).await.assert_successful();
+
+    let rows = db::query!(
+        new.database().await?,
+        "SELECT prompt || ' ' || status || ' ' || coalesce(approved, 'asks') FROM runs WHERE waits_in = 1 ORDER BY id"
+    )
+    .select()
+    .await?;
+    let runs: Vec<String> = rows.iter().map(|row| row.try_get(0)).collect::<laravel::Result<_>>()?;
+    assert_eq!(
+        runs,
+        [
+            "write_mail running asks",
+            "write_mail queued 0",
+            "run_command running asks"
+        ]
+    );
+    let problem: Option<String> = db::query!(new.database().await?, "SELECT problem FROM mails_sent")
+        .scalar()
+        .await?;
+    assert!(problem.unwrap_or_default().contains("a backup was restored"));
+
+    Ok(())
+}
+
+/// The card comes back in the chat it was in, and nowhere else.
+#[tokio::test]
+async fn a_restore_asks_again_in_the_side_chat_it_was_about() -> laravel::Result<()> {
+    let old = Install::new().await?;
+    let nano = fill(&old).await?;
+    let chat = old
+        .app
+        .scope(async || {
+            let mut user = User::find_or_fail(nano.creator_id).await?;
+            update!(user {
+                approval_mode: ApprovalMode::Ask
+            })
+            .await?;
+            open_conversation(&nano).await?;
+            let _model = NanoAgent::fake()
+                .script([Reply::call("run_command", json!({ "command": "rm -r old" }))])
+                .prevent_stray_prompts();
+            let chat = ChatId::Side(side_chats::open(&nano, &user).await?.id);
+            say(chat, &user, "Clean up").await?;
+            let waiting = Run::query().filter(Run::status.eq(RunStatus::Waiting));
+            assert_eq!(waiting.count().await?, 1);
+
+            // Their owner said yes right before the backup...
+            update!(Run::query().filter(Run::status.eq(RunStatus::Waiting)) {
+                status: RunStatus::Queued,
+                approved: Some(true),
+            })
+            .await?;
+
+            Ok::<_, laravel::Error>(chat)
+        })
+        .await?;
+    old.app.command("backup --without-workspaces").await.assert_successful();
+    let new = Install::new().await?;
+    new.app
+        .command_args(["restore", &old.only_backup().to_string_lossy()])
+        .await
+        .assert_successful();
+
+    let app = app_in(&new.folder);
+    let sandbox = app.swap(Sandbox::fake());
+    app.scope(async || {
+        let _model = NanoAgent::fake().prevent_stray_prompts();
+        laravel::resolve::<Runner>().await?.recover().await?;
+        settle(None).await?;
+
+        let run = Run::query().order_by(Run::id.desc()).first_or_fail().await?;
+        assert_eq!((run.chat(), run.status, run.approved), (chat, RunStatus::Waiting, None));
+        assert!(!sandbox.commands().iter().any(|command| command.contains("rm -r old")));
+
+        let user = User::find_or_fail(nano.creator_id).await?;
+        let cards = async |nano: &Nano| {
+            let shown = serde_json::to_value(chats::load(nano, &user).await?)?;
+
+            Ok::<_, laravel::Error>(shown["cards"].as_array().map_or(0, Vec::len))
+        };
+        let there = groups::present(&nano, chat).await?.expect("the nano there");
+        assert_eq!((cards(&there).await?, cards(&nano).await?), (1, 0));
+
+        Ok(())
+    })
+    .await
 }
 
 #[tokio::test]

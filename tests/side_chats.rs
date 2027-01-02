@@ -553,7 +553,7 @@ async fn no_index_has_what_is_in_no_side_chat(_app: Application) -> laravel::Res
         db::query!("SELECT name, sql FROM sqlite_master WHERE type = 'index' AND sql LIKE '%(side_chat_id)%'")
             .select_as()
             .await?;
-    assert_eq!(indexes.len(), 9);
+    assert_eq!(indexes.len(), 10);
 
     for (name, sql) in indexes {
         assert!(sql.ends_with("WHERE side_chat_id IS NOT NULL"), "{name}: {sql}");

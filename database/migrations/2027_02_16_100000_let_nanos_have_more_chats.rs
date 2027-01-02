@@ -48,7 +48,7 @@ pub async fn migrate(tx: &mut Transaction<'_>) -> laravel::Result<()> {
         .await?;
 
     // These are also someone else's, and stay when the chat goes...
-    for name in ["exchanges", "own_commands"] {
+    for name in ["exchanges", "own_commands", "mails_sent"] {
         tx.schema()
             .alter(name, |table| {
                 table
@@ -71,6 +71,7 @@ pub async fn migrate(tx: &mut Transaction<'_>) -> laravel::Result<()> {
         "chat_reads",
         "exchanges",
         "own_commands",
+        "mails_sent",
     ] {
         tx.query(db::AssertSqlSafe(format!(
             "CREATE INDEX {name}_in_side_chats ON {name} (side_chat_id) WHERE side_chat_id IS NOT NULL"

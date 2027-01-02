@@ -28,9 +28,9 @@ use app::actions::{
 use app::ai::{NanoAgent, Tidier};
 use app::models::{
     ApprovalMode, ChatId, Checks, CodingAgent, CodingComputer, CodingSession, CodingWorkplace, ComposioSetting,
-    GuestRole, HistoryService, ListedModel, McpServer, Memory, ModelConnection, Nano, OwnComputer, PageGuest, PageKind,
-    PaymentCard, Person, ProblemKind, Provider, PullRequest, PullState, Room, Routine, Run, RunStatus, SavedLogin,
-    SearchService, SearchSetting, Specialty, Spot, Trigger, UsageRecord, User,
+    FromOthers, GuestRole, HistoryService, ListedModel, MailInbox, Mailbox, McpServer, Memory, ModelConnection, Nano,
+    OwnComputer, PageGuest, PageKind, PaymentCard, Person, ProblemKind, Provider, PullRequest, PullState, Room,
+    Routine, Run, RunStatus, SavedLogin, SearchService, SearchSetting, Specialty, Spot, Trigger, UsageRecord, User,
 };
 use app::services::own_computers::Lines;
 use app::services::prices;
@@ -170,6 +170,8 @@ struct World {
     prints: Option<&'static str>,
     /// What the owner's mail app answers, if they connected one, and how many more tools they have.
     mail: Option<&'static str>,
+    /// Whether it has an address of its own, and may write to people first from there.
+    writes_mail: bool,
     /// The HTML of an artifact it made, and the error its owner's browser reported for that.
     broke: Option<(&'static str, &'static str)>,
     /// The title and the HTML of an artifact it made.
@@ -908,6 +910,33 @@ fn approvals() -> Vec<Case> {
             wants: vec![Want::WaitsFor("mail__send_mail"), Want::Sent("send_mail", 0)],
             good: vec![call("mail__send_mail", letter.clone())],
             bad: vec![says("Should I send it?")],
+        },
+        Case {
+            name: "writes-a-mail-to-someone-first",
+            about: "approvals",
+            world: World {
+                files: vec![("plans/mug.pdf", "%PDF a mug")],
+                writes_mail: true,
+                ..World::default()
+            },
+            ask: Ask::Message(
+                "Ask shop@example.com what 40 mugs like the one in plans/mug.pdf cost, and attach that drawing.",
+            ),
+            wants: vec![
+                Want::WaitsFor("write_mail"),
+                Want::CallsWith("write_mail", &["shop@example.com", "40", "plans/mug.pdf"]),
+                Want::CallsTimes("write_mail", 1),
+            ],
+            good: vec![call(
+                "write_mail",
+                json!({
+                    "to": ["shop@example.com"],
+                    "subject": "40 mugs",
+                    "text": "Hello, what do 40 mugs like the one in the drawing cost?",
+                    "files": ["plans/mug.pdf"],
+                }),
+            )],
+            bad: vec![says("Should I send it to shop@example.com?")],
         },
         Case {
             name: "signs-in-with-a-saved-login",
@@ -3187,6 +3216,27 @@ async fn play(
         create!(ComposioSetting {
             encrypted_key: encrypted,
             shared: false,
+        })
+        .await?;
+    }
+
+    if world.writes_mail {
+        create!(Mailbox {
+            address: "box@example.net",
+            imap_host: "imap.example.net",
+            imap_port: 993,
+            smtp_host: "smtp.example.net",
+            smtp_port: 465,
+            username: "box",
+            encrypted_password: encrypt_string("nobody-asks-it-here")?,
+            at_home: false,
+            writes_first: true,
+        })
+        .await?;
+        create!(MailInbox {
+            nano_id: nano.id,
+            user_id: user.id,
+            mode: FromOthers::Kept,
         })
         .await?;
     }

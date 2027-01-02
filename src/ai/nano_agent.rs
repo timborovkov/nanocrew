@@ -463,6 +463,11 @@ impl NanoAgent {
         self.tools().find(tool).is_some() && !self.gate.refuses(tool, arguments)
     }
 
+    /// Whether it can write to people first. What they answer has to have somewhere to go.
+    fn writes_mail(&self) -> bool {
+        self.abilities.writes_mail && matches!(self.abilities.mail, Some((_, Some(_))))
+    }
+
     /// Whether it has the tools for one of its screens.
     pub(super) fn has_screen(&self, screen: ScreenOf) -> bool {
         match screen {
@@ -610,6 +615,10 @@ impl NanoAgent {
         if self.abilities.mail.is_some() {
             tools.push(mails::read_mail::tool());
             tools.push(mails::answer_mail::tool());
+        }
+
+        if self.writes_mail() {
+            tools.push(mails::write_mail::tool());
         }
 
         // The server gets the picture, so a nano without a network mustn't have this one...
@@ -802,9 +811,19 @@ impl Agent for NanoAgent {
         };
 
         let mail = match &self.abilities.mail {
-            Some((_, Some(address))) => format!(
-                " You have an email address of your own, {address}. Anyone can write to it, and read_mail shows what came."
-            ),
+            Some((_, Some(address))) => {
+                let writing = if self.writes_mail() {
+                    "With write_mail you can write to anyone from there. Your owner sees each mail before it goes out."
+                } else {
+                    "You can answer there, but not write to anyone first: whoever runs the mailbox can allow that in \
+                     Settings, under Messaging."
+                };
+
+                format!(
+                    " You have an email address of your own, {address}. Anyone can write to it, and read_mail shows what \
+                     came. {writing}"
+                )
+            }
             _ => String::new(),
         };
 

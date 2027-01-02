@@ -11,9 +11,10 @@ use app::actions::{
 };
 use app::ai::{NanoAgent, Reviewer};
 use app::models::{
-    ApprovalMode, ApprovalRule, CallSetting, CodingWorkplace, Effect, FromOthers, HistoryService, MailInbox, McpServer,
-    McpTool, MeetingService, MeetingSetting, Memory, ModelConnection, Nano, OwnComputer, PageKind, PaymentCard, Person,
-    Provider, Room, Routine, RuleKind, Run, RunStatus, SavedLogin, Trigger, User, When, WorkHistory,
+    ApprovalMode, ApprovalRule, CallSetting, CodingWorkplace, Effect, FromOthers, HistoryService, MailInbox, Mailbox,
+    McpServer, McpTool, MeetingService, MeetingSetting, Memory, ModelConnection, Nano, OwnComputer, PageKind,
+    PaymentCard, Person, Provider, Room, Routine, RuleKind, Run, RunStatus, SavedLogin, Trigger, User, When,
+    WorkHistory,
 };
 use app::services::approvals::{Declared, Reach, tools};
 use app::services::own_computers::Lines;
@@ -1541,6 +1542,7 @@ async fn a_block_added_during_a_step_stops_every_tool_after_it(app: Application)
             "join_meeting" => json!({ "link": "https://zoom.us/j/81234567890", "purpose": "" }),
             "read_mail" | "read_transcript" => json!({}),
             "answer_mail" => json!({ "id": 1, "to": "bo@example.com", "text": "Tea" }),
+            "write_mail" => json!({ "to": ["bo@example.com"], "subject": "Tea", "text": "Tea" }),
             "place_call" => json!({ "number": "+4930123456", "who": "Tea shop", "goal": "Tea", "may_say": [] }),
             "make_page" => json!({ "title": "Tea", "blocks": [{ "kind": "text", "text": "Tea" }] }),
             "change_page" => json!({ "id": 1, "revision": 1, "title": "Tea" }),
@@ -1600,7 +1602,19 @@ async fn a_block_added_during_a_step_stops_every_tool_after_it(app: Application)
             app::testing::hear(&nano, &user, "Tea at 5.").await?;
         }
 
-        if matches!(tool, "read_mail" | "answer_mail") {
+        if matches!(tool, "read_mail" | "answer_mail" | "write_mail") {
+            create!(Mailbox {
+                address: "box@example.net",
+                imap_host: "imap.example.net",
+                imap_port: 993,
+                smtp_host: "smtp.example.net",
+                smtp_port: 465,
+                username: "box",
+                encrypted_password: "a secret",
+                at_home: false,
+                writes_first: true,
+            })
+            .await?;
             create!(MailInbox {
                 nano_id: nano.id,
                 user_id: nano.creator_id,
@@ -1752,6 +1766,7 @@ async fn a_block_added_during_a_step_stops_every_tool_after_it(app: Application)
                 | "pay"
                 | "place_call"
                 | "answer_mail"
+                | "write_mail"
                 | "add_code_workplace"
                 | "change_code_workplace"
                 | "delete_code_workplace"
