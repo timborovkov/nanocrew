@@ -1494,15 +1494,13 @@ async fn adjust(
         .await?;
     }
 
-    // A yes to a mail or a call that nobody had used yet may have been used since. So its card comes back, which
-    // `runs::recover` does for one that's running without an answer...
+    // A yes that wasn't used yet may have been used since, and what it let go could happen twice. So its card comes
+    // back, which `runs::recover` does for a run that's cut off without an answer...
     if has_column(database, "runs", "waits_in").await? {
         database
             .query(
                 "UPDATE runs SET status = 'running', approved = NULL \
-                 WHERE status IN ('queued', 'running') AND waits_in IS NOT NULL AND approved = 1 AND EXISTS \
-                 (SELECT 1 FROM json_each(review) AS item \
-                  WHERE json_extract(item.value, '$.tool') IN ('write_mail', 'answer_mail', 'place_call'))",
+                 WHERE status IN ('queued', 'running') AND waits_in IS NOT NULL AND approved = 1",
             )
             .update()
             .await?;

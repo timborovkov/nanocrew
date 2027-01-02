@@ -6,12 +6,12 @@ use app::actions::mail::{accounts, inbox, mailbox, others, outbox};
 use app::actions::messaging::asked::{self, Part};
 use app::actions::nanos::open_conversation;
 use app::actions::runs::Answer;
-use app::actions::{approvals, chats, members, routine_runs, runs, subagents, uploads};
+use app::actions::{approvals, chats, members, nano_choices, routine_runs, runs, subagents, uploads};
 use app::ai::NanoAgent;
 use app::models::{
     ApprovalMode, FromOthers, IncomingMail, KeptMail, MailAccount, MailCode, MailInbox, Mailbox, MessageRequest, Nano,
-    OutgoingMail, Person, Proven, Routine, Run, RunStatus, SentMail, Skill, Space, SpaceMember, SubagentKind, Trigger,
-    User, WaitingMail,
+    Notify, OutgoingMail, Person, Proven, PushMessage, Routine, Run, RunStatus, SentMail, Skill, Space, SpaceMember,
+    SubagentKind, Trigger, User, WaitingMail,
 };
 use app::services::mail::message::Mail;
 use app::services::mail::room::Mailroom;
@@ -2591,6 +2591,105 @@ async fn nobody_outside_gets_a_mail_twice(app: Application) -> laravel::Result<(
     assert!(home.go_round(&app).await?.is_empty());
     let problem = last_sent().await?.problem.unwrap_or_default();
     assert!(problem.contains("was turned off"), "{problem}");
+
+    Ok(())
+}
+
+/// What this person's browser was told, oldest first. It's gone after that.
+async fn heard() -> laravel::Result<Vec<Value>> {
+    let messages = PushMessage::query().order_by(PushMessage::id.asc()).get().await?;
+    PushMessage::query().delete().await?;
+
+    messages
+        .iter()
+        .map(|message| Ok(serde_json::from_str(&message.payload)?))
+        .collect()
+}
+
+#[laravel::test]
+async fn someone_hears_once_that_a_mail_did_not_get_out(app: Application) -> laravel::Result<()> {
+    let home = home(&app).await?;
+    let mut user = home.user.clone();
+    update!(user {
+        private_notifications: false
+    })
+    .await?;
+    app.post("/settings/notifications/devices")
+        .acting_as(&user)
+        .json(json!({
+            "endpoint": "https://push.test/send/abc",
+            "key": "BCVxsr7N_eNgVRqvHtD0zTZsEc6-VV-JvLexhqUzORcxaOzi6-AYWXvTBHm4bjyPjs7Vd8pZGH6SRpkNtoIAiw4",
+            "auth": "BTBZMqHH6r4Tts7J_aSIgg",
+            "device": "Firefox on Linux",
+        }))
+        .await
+        .assert_redirect();
+    take_from_others(&app, &user, &home.nano, "kept").await;
+    let_them_write(&app, &home, 20).await;
+    let to = address_of(&home.nano).await?;
+    let question = from_stranger(&to, "Opening hours", "When do you open?");
+    home.hear(&app, &question.sign(&home.other_key)).await?;
+    let first_mail = || ("write_mail", letter(&[SHOP]));
+    let answer = || ("answer_mail", json!({ "id": 1, "to": STRANGER, "text": "At nine." }));
+
+    // One that's only late is no news, and neither is one that got out...
+    let card = asks_for(&home, "write_mail", letter(&[SHOP])).await?;
+    say_yes(&app, &home, &card).await?;
+    heard().await?;
+    home.provider.now().refuses_recipient = Some("450 Later\r\n");
+    assert!(home.go_round(&app).await?.is_empty());
+    home.provider.now().refuses_recipient = None;
+    update!(OutgoingMail::query() { not_before: None::<laravel::time::Timestamp> }).await?;
+    assert_eq!(home.go_round(&app).await?.len(), 1);
+    assert_eq!(heard().await?, Vec::<Value>::new());
+
+    let mut tags = Vec::new();
+    for ((tool, call), to) in [(first_mail(), SHOP), (answer(), STRANGER)] {
+        let card = asks_for(&home, tool, call).await?;
+        say_yes(&app, &home, &card).await?;
+        heard().await?;
+        home.provider.now().refuses_recipient = Some("550 Never\r\n");
+        assert!(home.go_round(&app).await?.is_empty());
+        home.provider.now().refuses_recipient = None;
+        assert!(home.go_round(&app).await?.is_empty());
+
+        let told = heard().await?;
+        assert_eq!(told.len(), 1, "{told:?}");
+        let body = told[0]["body"].as_str().unwrap_or_default();
+        assert!(body.contains("didn’t take") && body.contains(to), "{body}");
+        assert_eq!(told[0]["url"], format!("/nanos/{}", home.nano.id));
+        tags.push(told[0]["tag"].clone());
+    }
+    // So the second doesn't take the place of the first...
+    assert_ne!(tags[0], tags[1]);
+
+    // Nothing about whom it was to, for someone who keeps that private...
+    update!(user {
+        private_notifications: true
+    })
+    .await?;
+    let card = asks_for(&home, "write_mail", letter(&[SHOP])).await?;
+    say_yes(&app, &home, &card).await?;
+    heard().await?;
+    app.put("/settings/messaging/mailbox/writing")
+        .acting_as(&user)
+        .json(json!({ "writes_first": false, "most_a_day": 20 }))
+        .await
+        .assert_redirect();
+    let told = heard().await?;
+    assert_eq!(told.len(), 1, "{told:?}");
+    assert_eq!(told[0]["body"], "A nano’s mail may not have arrived.");
+    assert!(!told[0].to_string().contains(SHOP), "{told:?}");
+
+    // And nothing at all for someone who doesn't want to hear of this nano...
+    let_them_write(&app, &home, 20).await;
+    nano_choices::set_notify(&home.nano, &user, Notify::Questions).await?;
+    let card = asks_for(&home, "write_mail", letter(&[SHOP])).await?;
+    say_yes(&app, &home, &card).await?;
+    heard().await?;
+    home.provider.now().refuses_recipient = Some("550 Never\r\n");
+    assert!(home.go_round(&app).await?.is_empty());
+    assert_eq!(heard().await?, Vec::<Value>::new());
 
     Ok(())
 }

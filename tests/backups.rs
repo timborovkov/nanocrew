@@ -2552,7 +2552,7 @@ async fn lists_come_back_with_their_records_and_what_was_deleted() -> laravel::R
 }
 
 #[tokio::test]
-async fn a_restore_sends_no_mail_to_others_again() -> laravel::Result<()> {
+async fn a_restore_does_nothing_twice_that_was_approved() -> laravel::Result<()> {
     let old = Install::new().await?;
     let nano = fill(&old).await?;
     old.app
@@ -2617,7 +2617,11 @@ async fn a_restore_sends_no_mail_to_others_again() -> laravel::Result<()> {
     let runs: Vec<String> = rows.iter().map(|row| row.try_get(0)).collect::<laravel::Result<_>>()?;
     assert_eq!(
         runs,
-        ["write_mail running asks", "write_mail queued 0", "run_command queued 1"]
+        [
+            "write_mail running asks",
+            "write_mail queued 0",
+            "run_command running asks"
+        ]
     );
     let problem: Option<String> = db::query!(new.database().await?, "SELECT problem FROM mails_sent")
         .scalar()

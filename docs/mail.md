@@ -50,7 +50,7 @@ Then ask your nano, for example "Ask shop@example.com what 40 mugs cost, and att
 - **Everyone counts for the limit,** in any 24 hours: a mail to three people counts as three. An answer to someone who wrote first doesn't count, but others in its Cc do.
 - **Everyone gets it, or nobody.** If your provider turns down one address, no one gets the mail.
 - **No mail goes out twice.** If the connection breaks at the very end, nobody can tell whether it was sent. Nanocrew then doesn't try again, so look in the mailbox or ask whoever should have it.
-- **If a mail didn't get out, or nobody can tell,** the nano's profile says so for a week, under **Mail from others**. It shows only the newest problem. Your nano sees it for each mail when it looks at what it sent, so you can ask it.
+- **If a mail didn't get out, or nobody can tell,** whoever said yes to it gets a [notification](notifications.md), also for answers. The nano's profile shows the newest problem for a week too, under **Mail from others**, and your nano sees it when it looks at what it sent.
 - **If an address doesn't exist,** your provider often says so only later, in a mail to the mailbox. Your nano doesn't hear of that, so look there if no answer comes.
 
 Turning it off keeps back what hasn't gone out yet.

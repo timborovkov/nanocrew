@@ -14,7 +14,7 @@ use super::inbox::{self, MAX_AGE};
 use super::mailbox::{self, Named};
 use super::writing::{self, Answers};
 use crate::actions::delegation::{plain, shortened};
-use crate::actions::runs;
+use crate::actions::{notices, runs};
 use crate::models::{
     AskedMail, FromOthers, IncomingMail, KeptFile, KeptMail, MailAccount, MailInbox, Mailbox, Nano, NanoPolicy, Person,
     Proven, Run, Trigger, User,
@@ -544,10 +544,15 @@ pub async fn answer(
     Ok(())
 }
 
-/// Tell whoever an inbox is for what went wrong.
-pub(super) async fn note_for(id: u64, problem: &str) -> laravel::Result<()> {
-    match MailInbox::find(id).await? {
-        Some(inbox) => note(&inbox, problem).await,
+/// Tell whoever an inbox is for that this mail from there didn't get out, or may not have.
+pub(super) async fn tell_unsent(inbox: u64, mail: u64, problem: &str) -> laravel::Result<()> {
+    let Some(inbox) = MailInbox::find(inbox).await? else {
+        return Ok(());
+    };
+    note(&inbox, problem).await?;
+
+    match open(&inbox).await? {
+        Some((nano, user)) => notices::mail_unsent(&user, &nano, mail, problem).await,
         None => Ok(()),
     }
 }

@@ -477,6 +477,13 @@ pub(super) async fn note_unsent(kept: Option<u64>, sent: Option<u64>, why: Unsen
         Some(id) => SentMail::find(id).await?,
         None => None,
     };
+
+    // It was taken back meanwhile, and they know...
+    if sent.as_ref().is_some_and(|mail| mail.problem.is_some()) {
+        return Ok(());
+    }
+
+    let number = sent.as_ref().map(|mail| mail.id).or(kept.as_ref().map(|mail| mail.id));
     let what = if kept.is_some() { "answer" } else { "mail" };
     let to = match (&kept, &sent) {
         (Some(mail), _) => mail.sender.clone(),
@@ -535,8 +542,8 @@ pub(super) async fn note_unsent(kept: Option<u64>, sent: Option<u64>, why: Unsen
         .await?;
     }
 
-    match inbox {
-        Some(id) => others::note_for(id, &for_owner).await,
+    match inbox.zip(number) {
+        Some((inbox, mail)) => others::tell_unsent(inbox, mail, &for_owner).await,
         None => Ok(()),
     }
 }

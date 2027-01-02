@@ -627,13 +627,14 @@ async fn about_a_key(user: &User, path: &str, title: String, body: String) -> la
 }
 
 /// Tell someone about something that isn't one chat's. `what` says it without giving anything away.
-async fn tell_about(
-    user: &User,
-    path: &str,
-    address: &str,
-    what: &str,
-    mut notice: push::Notice,
-) -> laravel::Result<()> {
+async fn tell_about(user: &User, path: &str, address: &str, what: &str, notice: push::Notice) -> laravel::Result<()> {
+    let notice = tell_apps(user, address, what, notice).await?;
+
+    push::queue_for_page(user, path, &notice).await
+}
+
+/// Tell someone in the chat apps they linked. Returns what their browsers may show of it.
+async fn tell_apps(user: &User, address: &str, what: &str, mut notice: push::Notice) -> laravel::Result<push::Notice> {
     let is_private = user.private_notifications;
     let account = accounts::of(user.id).await?;
 
@@ -652,7 +653,31 @@ async fn tell_about(
 
     chat_apps::replies::notify(user.into(), None, &notice.title, &notice.body, address, &[], None).await?;
 
-    push::queue_for_page(user, path, &notice).await
+    Ok(notice)
+}
+
+/// A mail that someone said yes to didn't get out, or nobody knows. `mail` is its number, and `problem` says what
+/// happened. Call it in the transaction that saves it.
+pub async fn mail_unsent(user: &User, nano: &Nano, mail: u64, problem: &str) -> laravel::Result<()> {
+    if nano_choices::of(nano, user).await?.notify != Notify::Everything {
+        return Ok(());
+    }
+
+    let notice = push::Notice {
+        title: format!("{}’s mail may not have arrived", nano.name),
+        body: problem.to_owned(),
+        tag: "mail",
+    };
+    // Where there's no title, the first line has to say whose it is...
+    let what = if user.private_notifications {
+        "A nano’s mail may not have arrived."
+    } else {
+        &notice.title.clone()
+    };
+    let address = messaging::chat_address(ChatId::Nano(nano.id));
+    let notice = tell_apps(user, &address, what, notice).await?;
+
+    push::queue_for_mail(user, nano, mail, &notice).await
 }
 
 /// Work that's done, for whoever isn't looking.
