@@ -1,6 +1,7 @@
 import { router, useForm } from '@inertiajs/react';
 import { useState } from 'react';
 
+import EndNote from '@/components/connections/EndNote';
 import ChatGptSignIn from '@/components/models/ChatGptSignIn';
 import ConnectionForm from '@/components/models/ConnectionForm';
 import {
@@ -14,6 +15,7 @@ import {
     AlertDialogTitle,
     AlertDialogTrigger,
 } from '@/components/ui/alert-dialog';
+import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { buttonVariants } from '@/components/ui/button-variants';
 import { CHATGPT_USAGE } from '@/lib/providers';
@@ -24,6 +26,33 @@ const EDIT: Partial<Record<Provider, string>> = {
     compatible: 'Change',
     chat_gpt: 'Sign in again',
 };
+
+/** What it's called, and how its key is. */
+function About({ connection }: { connection: Connection }) {
+    return (
+        <>
+            <p className="flex items-center gap-2 text-body font-medium">
+                <span className="truncate">{connection.label}</span>
+                {connection.ended && <Badge variant="destructive">Stopped working</Badge>}
+            </p>
+            <p className="text-body-sm text-muted-foreground">
+                {keyText(connection)}
+                {connection.failing && !connection.ended && (
+                    <>
+                        {' · '}
+                        <span className="text-warning">Keeps failing</span>
+                    </>
+                )}
+                {connection.end && !connection.ended && (
+                    <>
+                        {' · '}
+                        <EndNote end={connection.end} />
+                    </>
+                )}
+            </p>
+        </>
+    );
+}
 
 /** One connected provider, with what you can do to it. */
 export default function ConnectionRow({ connection }: { connection: Connection }) {
@@ -59,8 +88,7 @@ export default function ConnectionRow({ connection }: { connection: Connection }
     return (
         <li className="flex flex-wrap items-center gap-x-4 gap-y-2 rounded-xl border p-3 pl-4">
             <div className="min-w-40 flex-1">
-                <p className="truncate text-body font-medium">{connection.label}</p>
-                <p className="text-body-sm text-muted-foreground">{keyText(connection)}</p>
+                <About connection={connection} />
             </div>
             <div className="flex flex-wrap gap-1 max-sm:-ml-2.5">
                 {isChatGpt && (
@@ -86,7 +114,12 @@ export default function ConnectionRow({ connection }: { connection: Connection }
                 >
                     {test.processing ? 'Testing' : 'Test'}
                 </Button>
-                <Button id={editId} variant="ghost" size="sm" onClick={() => setEditing(true)}>
+                <Button
+                    id={editId}
+                    variant={connection.ended ? 'outline' : 'ghost'}
+                    size="sm"
+                    onClick={() => setEditing(true)}
+                >
                     {EDIT[connection.provider] ?? 'Replace key'}
                 </Button>
                 <RemoveConnection connection={connection} />
@@ -145,7 +178,7 @@ function testResult({ checked, has_key }: Connection): string {
         : 'It connected, but this server doesn’t list its models. Type a model ID to use one.';
 }
 
-function keyText({ provider, has_key, key_hint, checked }: Connection): string {
+function keyText({ provider, has_key, key_hint, checked, ended }: Connection): string {
     if (provider === 'chat_gpt') {
         const account = key_hint ?? 'your account';
 
@@ -159,6 +192,10 @@ function keyText({ provider, has_key, key_hint, checked }: Connection): string {
     }
 
     const text = key_hint ? `Key ending in ${key_hint}` : 'Key saved';
+
+    if (ended) {
+        return `${text}. Your nanos can’t use it until you replace it.`;
+    }
 
     return checked ? text : `${text}, not checked`;
 }

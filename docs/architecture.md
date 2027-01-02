@@ -293,6 +293,8 @@ Many apps, and most behind Composio, answer with a link instead. Nothing in such
 
 Google's server for Gmail names attachments and has no tool that returns one, so `mcp::gmail` puts one of ours among its tools. It's saved, shown and decided about like the rest, and asks Gmail's API with the connection's sign-in.
 
+Keys and sign-ins end, often while nobody looks. `actions::expiries` looks at all of them once an hour. It asks OpenRouter and GitHub at most once a day when a key ends, tries a key whose day is over, and renews sign-ins that nobody used for three days, because many services end those that go unused. A day by itself never ends a key: it may be mistyped, and a key can be given more time. Only being turned down does. Where a provider isn't clear about why, one failure may be about what was asked, so those are counted, and only a row of them over a day ends the key. A run that began with the old key can hear that after it was replaced, so it only counts for the `version` it was about.
+
 An address can point anywhere, also at your own network. That's why every address goes through `Address` or `services::public_web`, and why redirects are checked again.
 
 Some sites turn programs away and have an official way in for them, so a page isn't always read from its own address (`services::site_sources`, `llms.txt`, a Markdown version). Every one of those requests goes through the same rules as the page. When the address may let someone in, none is made, because it would go to more places than its owner meant.

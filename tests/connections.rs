@@ -11,7 +11,7 @@ use app::actions::routine_runs::{self, Cause};
 use app::actions::routines::{self, Author, Saved};
 use app::actions::transcripts::Transcript;
 use app::actions::webhooks::Sent;
-use app::actions::{approvals, chats, connections, github_access, groups, runs, tool_places, unread_tools};
+use app::actions::{approvals, chats, connections, expiries, github_access, groups, runs, tool_places, unread_tools};
 use app::ai::{NanoAgent, Reviewer};
 use app::models::{
     ApprovalMode, ApprovalRule, Device, Did, Effect, McpServer, McpTool, Nano, NanoChoice, OnBehalf, Person, Place,
@@ -2070,6 +2070,78 @@ async fn a_token_is_renewed_once_however_many_need_it(app: Application) -> larav
             .body
             .contains("refresh_token=refresh-for-first")
     );
+
+    Ok(())
+}
+
+#[laravel::test(app = at_home)]
+async fn a_sign_in_nobody_uses_is_renewed_before_it_runs_out(app: Application) -> laravel::Result<()> {
+    let user = User::factory().create().await?;
+    let server = FakeServer::start().await;
+    signed_in(&app, &user, &server, 3600).await?;
+    server.change().token = Some("second".to_owned());
+    server.change().grants.push_back(grant("second", 3600));
+
+    app.travel(1.days());
+    expiries::look().await?;
+    assert_eq!(server.requests("/token").len(), 1);
+
+    app.travel(4.days());
+    expiries::look().await?;
+    expiries::look().await?;
+
+    assert_eq!(server.requests("/token").len(), 2);
+    assert!(!saved().await?.needs_sign_in);
+
+    Ok(())
+}
+
+#[laravel::test(app = at_home)]
+async fn a_key_an_app_keeps_turning_down_stays_off_once_it_is_stopped(app: Application) -> laravel::Result<()> {
+    let user = User::factory().create().await?;
+    let nano = crew_of(&user, true).await?;
+    let server = FakeServer::start().await;
+    app.post("/settings/connections")
+        .acting_as(&user)
+        .json(json!({ "name": "Notes", "address": server.address(), "sign_in": "token", "secret": TOKEN }))
+        .await
+        .assert_redirect();
+    look_at_all(&saved().await?).await?;
+    let asks = async |times: usize| {
+        let replies = (0..times).map(|_| searches()).chain([Reply::text("Done.")]);
+        let _fake = NanoAgent::fake().script(replies);
+
+        send(&app, &user, &nano).await
+    };
+
+    // However far it lets someone in, a call counts once...
+    server.change().call = Call::Status(403);
+    asks(1).await?;
+    assert_eq!(saved().await?.key_failures, 1);
+    let refused = "HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
+    server.change().instead = vec![("/mcp".to_owned(), refused.to_owned())];
+    asks(1).await?;
+    assert_eq!(saved().await?.key_failures, 2);
+
+    // ...and the same run can't turn it on again, though the server lets anyone in.
+    server.change().instead.clear();
+    let mut connected = saved().await?;
+    update!(connected {
+        key_failures: 9_u32,
+        failing_since: Some(laravel::now().timestamp() - 25.hours()),
+    })
+    .await?;
+    let before = server.calls("tools/call").len();
+    asks(2).await?;
+    assert!(saved().await?.needs_sign_in);
+    assert_eq!(server.calls("tools/call").len(), before + 1);
+    asks(1).await?;
+    assert!(saved().await?.needs_sign_in);
+
+    // A test by its owner does.
+    assert!(connections::check(&saved().await?).await?.is_ok());
+    let connected = saved().await?;
+    assert_eq!((connected.needs_sign_in, connected.key_failures), (false, 0));
 
     Ok(())
 }

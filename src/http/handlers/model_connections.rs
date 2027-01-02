@@ -6,10 +6,10 @@ use laravel::validation::InvalidInput;
 
 use crate::actions::devices::Login;
 use crate::actions::welcome::Step;
-use crate::actions::{audit, making_pictures, models, usage};
+use crate::actions::{audit, expiries, making_pictures, models, usage};
 use crate::http::handlers::{chatgpt_sign_ins, welcome};
 use crate::models::{About, Did, ModelConnection, ModelConnectionPolicy, Provider, User};
-use crate::services::providers::{Access, Connected, Refusal};
+use crate::services::providers::{Access, Connected, Ends, Refusal};
 
 #[laravel::input]
 #[validate(authenticated)]
@@ -19,6 +19,9 @@ pub struct NewConnection {
     pub address: Option<String>,
     #[validate(max_length(500))]
     pub key: Option<String>,
+    /// The day it ends, if they know.
+    #[validate(max_length(20))]
+    pub expires_on: Option<String>,
 }
 
 #[laravel::input]
@@ -28,6 +31,8 @@ pub struct EditConnection {
     pub address: Option<String>,
     #[validate(max_length(500))]
     pub key: Option<String>,
+    #[validate(max_length(20))]
+    pub expires_on: Option<String>,
 }
 
 pub async fn index(
@@ -69,9 +74,11 @@ pub async fn store(
     Valid(input): Valid<NewConnection>,
 ) -> laravel::Result<Redirect> {
     let key = read_key(input.key)?;
+    let typed = read_end(&user, input.expires_on.as_deref())?;
     let access = models::read_access(user.id, input.provider, input.address.as_deref(), key).await?;
+    let connected = connect(access).await?.or_ends(typed);
 
-    let made = models::save(&user, &Login::of(&session), connect(access).await?).await?;
+    let made = models::save(&user, &Login::of(&session), connected).await?;
 
     audit::by(&user, Did::ModelConnected)
         .about(About::ModelConnection, made.id)
@@ -94,9 +101,12 @@ pub async fn update(
     }
 
     let key = read_key(input.key)?;
+    let typed = read_end(&user, input.expires_on.as_deref())?;
     let access = models::read_edit(&model_connection, input.address.as_deref(), key).await?;
 
-    if !models::replace(&model_connection, &Login::of(&session), connect(access).await?).await? {
+    let connected = connect(access).await?.or_ends(typed);
+
+    if !models::replace(&model_connection, &Login::of(&session), connected).await? {
         return Err(refused(Refusal::key(
             "This connection changed while you were saving. Check it and try again.",
         )));
@@ -149,7 +159,11 @@ pub async fn connect(access: Result<Access, Refusal>) -> laravel::Result<Connect
     connected.map_err(refused)
 }
 
-pub fn refused(Refusal { field, message }: Refusal) -> laravel::Error {
+pub fn read_end(user: &User, day: Option<&str>) -> laravel::Result<Ends> {
+    expiries::read_day(user, day).map_err(|reason| InvalidInput::new().with("expires_on", reason).into())
+}
+
+pub fn refused(Refusal { field, message, .. }: Refusal) -> laravel::Error {
     InvalidInput::new().with(field, message).into()
 }
 

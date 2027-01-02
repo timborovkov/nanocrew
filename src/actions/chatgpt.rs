@@ -5,12 +5,13 @@ use std::sync::{Arc, Mutex as Lock, PoisonError};
 
 use laravel::model::update;
 use laravel::time::ToSpan;
-use laravel::{cache, task};
+use laravel::{cache, db, task};
 use tokio::sync::{Mutex, OwnedMutexGuard, oneshot};
 
 use super::models;
 use crate::actions::audit;
 use crate::actions::devices::Login;
+use crate::actions::expiries;
 use crate::models::{About, Did, ModelConnection, Person, Provider, User};
 use crate::services::chatgpt::{Account, Attempt, Callback, ENDED, NotRefreshed};
 use crate::services::feed::Feed;
@@ -119,9 +120,20 @@ async fn refresh(connection_id: u64, refused: Option<String>) -> laravel::Result
         }
     };
 
-    update!(connection {
-        encrypted_key: Some(seal(&account)?),
-        checked: still_works,
+    let sealed = seal(&account)?;
+
+    db::transaction(async |_tx| {
+        update!(connection {
+            encrypted_key: Some(sealed),
+            checked: still_works,
+        })
+        .await?;
+
+        if !still_works {
+            expiries::end(connection.id, &connection.version, true).await?;
+        }
+
+        Ok(())
     })
     .await?;
 
