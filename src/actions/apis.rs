@@ -159,7 +159,8 @@ async fn read_in(turn: &Turn, source: &Source) -> laravel::Result<Result<Descrip
     Ok(read.map_err(Failure::Description))
 }
 
-/// Open one of the APIs whose description comes with Nanocrew, unless it turns this key down.
+/// Open one of the APIs whose description comes with Nanocrew, unless it turns this key down. A key that someone
+/// just got by signing in isn't tried.
 pub async fn open_with_key(
     user_id: u64,
     api: &KeyApi,
@@ -178,11 +179,12 @@ pub async fn open_with_key(
         Err(failure) => return Ok(Err(failure)),
     };
 
+    let Some(check) = api.check else {
+        return Ok(Ok((address, session)));
+    };
+
     // An answer that isn't about the key is fine, but with none at all nobody knows if it works...
-    Ok(session
-        .call(api.check, Map::new(), None)
-        .await
-        .map(|_| (address, session)))
+    Ok(session.call(check, Map::new(), None).await.map(|_| (address, session)))
 }
 
 fn tools_of(api: &KeyApi, description: Description) -> Vec<Offered> {
@@ -190,6 +192,14 @@ fn tools_of(api: &KeyApi, description: Description) -> Vec<Offered> {
 
     for tool in &mut tools {
         tool.read_only |= api.reads.contains(&tool.name.as_str());
+
+        if let Some(operation) = &mut tool.operation {
+            operation.file = api
+                .files
+                .iter()
+                .find(|(name, _)| *name == tool.name)
+                .map(|(_, way)| *way);
+        }
     }
 
     tools
@@ -282,7 +292,7 @@ async fn check_in(turn: &Turn, server: &McpServer, place: &str) -> laravel::Resu
                 None => description.tools,
             };
 
-            with(server, tools).await?
+            with(server, tools, None).await?
         }
         // That's about us, and not about the API...
         Err(failure @ Failure::Busy(_)) => return Ok(Err(failure)),
@@ -293,8 +303,8 @@ async fn check_in(turn: &Turn, server: &McpServer, place: &str) -> laravel::Resu
     Ok(opened)
 }
 
-/// Use an API as its description was the last time.
-pub async fn as_saved(server: &McpServer) -> laravel::Result<Result<Session, Failure>> {
+/// Use an API as its description was the last time. `rejected` is a token it just turned down.
+pub async fn as_saved(server: &McpServer, rejected: Option<&str>) -> laravel::Result<Result<Session, Failure>> {
     let tools = connections::tools_of(server).await?;
     let tools = tools.into_iter().map(|tool| Offered {
         name: tool.name,
@@ -306,15 +316,19 @@ pub async fn as_saved(server: &McpServer) -> laravel::Result<Result<Session, Fai
         operation: tool.operation.map(|Json(operation)| operation),
     });
 
-    with(server, tools.collect()).await
+    with(server, tools.collect(), rejected).await
 }
 
-async fn with(server: &McpServer, tools: Vec<Offered>) -> laravel::Result<Result<Session, Failure>> {
+async fn with(
+    server: &McpServer,
+    tools: Vec<Offered>,
+    rejected: Option<&str>,
+) -> laravel::Result<Result<Session, Failure>> {
     let address = match connections::read_address(server.user_id, &server.address).await? {
         Ok(address) => address,
         Err(reason) => return Ok(Err(Failure::Address(reason))),
     };
-    let credential = match sign_ins::credential(server, &address, None).await? {
+    let credential = match sign_ins::credential(server, &address, rejected).await? {
         Ok(credential) => credential,
         Err(failure) => return Ok(Err(failure)),
     };

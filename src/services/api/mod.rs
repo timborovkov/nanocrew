@@ -5,6 +5,7 @@
 
 pub mod description;
 mod document;
+mod files;
 mod request;
 mod secrets;
 mod shapes;
@@ -12,13 +13,15 @@ mod steps;
 
 use std::time::Duration;
 
+use axum::body::Bytes;
 use laravel::http::client::reqwest::header::{ACCEPT, CONTENT_DISPOSITION, CONTENT_TYPE, HeaderName, USER_AGENT};
 use laravel::http::client::reqwest::{Client, Method, Response, Url};
 use laravel::task;
 use serde_json::{Map, Value};
 use tokio::sync::Semaphore;
 
-pub use request::Operation;
+use request::Prepared;
+pub use request::{BODY, FileIn, Operation};
 pub use secrets::unescape;
 use secrets::{holds_secret, without_secret};
 
@@ -85,24 +88,41 @@ impl Api {
         })
     }
 
-    pub async fn call(&self, operation: &Operation, inputs: &Map<String, Value>) -> Result<Returned, Failure> {
-        let prepared = match operation.prepare(&self.address.url, inputs) {
-            Ok(prepared) => prepared,
-            Err(reason) => {
-                return Ok(Returned {
-                    text: reason,
-                    files: Vec::new(),
-                    failed: true,
-                });
-            }
-        };
-
-        tokio::time::timeout(CALL_TIMEOUT, self.send(prepared))
-            .await
-            .unwrap_or(Err(Failure::TimedOut))
+    /// The token it's used with, if that's how.
+    pub fn token(&self) -> Option<&str> {
+        match &self.credential {
+            Credential::Bearer(token) => Some(token),
+            _ => None,
+        }
     }
 
-    async fn send(&self, prepared: request::Prepared) -> Result<Returned, Failure> {
+    /// Do what an operation is for. The `file` is the one it sends, if it does.
+    pub async fn call(
+        &self,
+        operation: &Operation,
+        inputs: &Map<String, Value>,
+        file: Option<Bytes>,
+    ) -> Result<Returned, Failure> {
+        let prepared = match operation.prepare(&self.address.url, inputs) {
+            Ok(prepared) => prepared,
+            Err(reason) => return Ok(refuse(reason)),
+        };
+
+        match operation.file {
+            Some(way) => self.call_with_file(way, prepared, file).await,
+            None => tokio::time::timeout(CALL_TIMEOUT, self.send(prepared))
+                .await
+                .unwrap_or(Err(Failure::TimedOut)),
+        }
+    }
+
+    async fn send(&self, prepared: Prepared) -> Result<Returned, Failure> {
+        let response = self.ask(prepared).await?;
+
+        self.take(response).await
+    }
+
+    async fn ask(&self, prepared: Prepared) -> Result<Response, Failure> {
         let mut request = self
             .client
             .request(prepared.method, prepared.url)
@@ -128,12 +148,16 @@ impl Api {
                 failure => failure,
             }
         })?;
-        let status = response.status().as_u16();
 
-        if status == 401 && !matches!(self.credential, Credential::None) {
+        if response.status() == 401 && !matches!(self.credential, Credential::None) {
             return Err(Failure::NeedsSignIn);
         }
 
+        Ok(response)
+    }
+
+    async fn take(&self, response: Response) -> Result<Returned, Failure> {
+        let status = response.status().as_u16();
         let header = |name: HeaderName| {
             let value = response.headers().get(name)?;
 
@@ -252,6 +276,14 @@ impl Api {
                 failed: true,
             },
         })
+    }
+}
+
+fn refuse(text: impl Into<String>) -> Returned {
+    Returned {
+        text: text.into(),
+        files: Vec::new(),
+        failed: true,
     }
 }
 

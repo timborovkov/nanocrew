@@ -11,7 +11,7 @@ use crate::actions::{connection_names, connections, managed_apps, registered_app
 use crate::models::{HistoryService, McpServer, Person, SignIn};
 use crate::services::addresses::Address;
 use crate::services::apps;
-use crate::services::mcp::oauth::{self, Callback, Client, Found, Grant, NotRenewed, Problem};
+use crate::services::mcp::oauth::{Callback, Client, Found, Grant, NotRenewed, Problem};
 use crate::services::mcp::{Credential, Failure};
 
 const SESSION_KEY: &str = "connection_sign_in";
@@ -98,7 +98,7 @@ pub async fn begin(
     typed: Option<TypedClient>,
     before: Option<&McpServer>,
 ) -> laravel::Result<Result<String, Problem>> {
-    let mut found = match oauth::discover(address).await {
+    let mut found = match registered_apps::find_sign_in(address).await? {
         Ok(found) => found,
         Err(problem) => return Ok(Err(problem)),
     };

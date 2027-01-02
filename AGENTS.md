@@ -31,7 +31,7 @@ The `runs` table is the source of truth. [A run, step by step](docs/architecture
 
 Check these before you say that an app is missing, or plan an integration for it:
 
-- **The list of apps** is in `src/services/apps.rs`, and people connect them in Settings, under Apps. Gmail, Google Calendar and Google Drive are on it. Outlook, OneDrive and Dropbox aren't yet: #276 and #277.
+- **The list of apps** is in `src/services/apps.rs`, and people connect them in Settings, under Apps. Gmail, Google Calendar, Google Drive, Outlook, Outlook Calendar and OneDrive are on it. Dropbox isn't yet: #277.
 - **Any other app** goes through Composio, if whoever runs the install turned it on, or through the address of an MCP server or an API that someone adds. Composio sees all that nanos send to an app and get from it, so never call that way private.
 - **Sites and web apps without any of that**, such as local accounting software, work in the nano's browser, with a login from the keychain. They need no integration. A person only steps in for things like a CAPTCHA or a code sent to their phone.
 

@@ -60,7 +60,7 @@ struct Download {
 
 impl SentFile {
     /// One in Base64. Its name gets an ending if it has none, because that's what programs go by.
-    pub(super) fn read(name: &str, kind: &str, data: &str) -> Option<Self> {
+    pub fn read(name: &str, kind: &str, data: &str) -> Option<Self> {
         let bytes = STANDARD.decode(data.trim()).ok()?;
 
         Some(Self::of(name, kind, bytes))
