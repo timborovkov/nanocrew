@@ -46,10 +46,14 @@ if (!isForOutsiders(pathname) || isForGuests(pathname)) {
     watchVersion();
 }
 
-// Whoever has no account isn't offered the app, and gets no worker...
+// Whoever has no account isn't offered Nanocrew, and gets no worker...
 if (!isForOutsiders(pathname)) {
     watchConnection();
     startWorker();
+}
+
+// But a guest's artifact is an app too...
+if (!isForOutsiders(pathname) || isForGuests(pathname)) {
     watchInstall();
 }
 

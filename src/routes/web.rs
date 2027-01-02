@@ -5,28 +5,28 @@ use laravel::session::StartSession;
 
 use crate::actions::{managed_apps as managed, sign_ins, sso};
 use crate::http::handlers::{
-    answers, apis, approval_queue, approval_rules, approval_settings, approvals, archives, artifact_comments,
-    artifact_data, artifact_messages, artifact_problems, artifact_settings, backup_downloads, backups, call_settings,
-    chat_accounts, chat_apps, chat_reads, chatgpt_sign_ins, coding_computers, coding_stops, coding_terminals,
-    coding_workplaces, comment_requests, computer_places, computers, confirmations, connection_checks,
-    connection_sign_ins, connection_tests, connection_tools, connections, devices, dictations, feed, files,
-    given_files, given_logins, goals, group_files, group_messages, group_stops, groups, guest_artifacts, guest_chats,
-    guest_comment_requests, guest_comments, guest_companions, guest_data, guest_feed, guest_invites, guest_limits,
-    guest_links, guest_made_links, guest_messages, guest_pages, guest_sheets, guest_versions, guests, history_tools,
-    images, imports, incoming_calls, invited_accounts, invites, joins, learning, list_exports, list_imports, lists,
-    live_voice, mail_accounts, mail_codes, mailboxes, managed_apps, meeting_settings, meetings, memories, messages,
-    model_choices, model_connections, model_tests, nano_files, nano_pictures, nanos, notifications, old_files,
-    open_spaces, own_computer_codes, own_computers, page_frames, page_links, page_nanos, page_records, page_sheets,
-    page_versions, pages, passkey_logins, passkeys, passwords, pauses, payment_cards, payment_confirmations, payments,
-    phone_calls, pin_places, pins, place_computers, place_files, place_keys, place_tests, privacy_notices,
-    privacy_settings, push_subscriptions, queued_messages, queued_places, queues, readings, recordings,
-    registered_apps, registrations, restored_memories, restored_records, restored_tasks, routine_github,
-    routine_owners, routine_runs, routine_webhooks, routines, saved_logins, screens, screenshots, search_settings,
-    searches, sent_messages, sessions, settings, setups, shared_memories, shares, skill_imports, skill_settings,
-    skill_updates, skill_vouches, skills, space_invites, space_members, spaces, spending_limits, sso_accounts,
-    sso_confirmations, sso_logins, sso_settings, starter_skills, stops, subagent_stops, tailnets, task_comments,
-    task_moves, tasks, telegram_accounts, telegram_bots, telegram_codes, terminals, tidying, timezones, uploads, usage,
-    videos, voice_settings, vouches, waiting_mails, watches, welcome, work_histories,
+    answers, apis, app_icons, app_manifests, approval_queue, approval_rules, approval_settings, approvals, archives,
+    artifact_comments, artifact_data, artifact_messages, artifact_problems, artifact_settings, backup_downloads,
+    backups, call_settings, chat_accounts, chat_apps, chat_reads, chatgpt_sign_ins, coding_computers, coding_stops,
+    coding_terminals, coding_workplaces, comment_requests, computer_places, computers, confirmations,
+    connection_checks, connection_sign_ins, connection_tests, connection_tools, connections, devices, dictations, feed,
+    files, given_files, given_logins, goals, group_files, group_messages, group_stops, groups, guest_artifacts,
+    guest_chats, guest_comment_requests, guest_comments, guest_companions, guest_data, guest_feed, guest_invites,
+    guest_limits, guest_links, guest_made_links, guest_messages, guest_pages, guest_sheets, guest_versions, guests,
+    history_tools, images, imports, incoming_calls, invited_accounts, invites, joins, learning, list_exports,
+    list_imports, lists, live_voice, mail_accounts, mail_codes, mailboxes, managed_apps, meeting_settings, meetings,
+    memories, messages, model_choices, model_connections, model_tests, nano_files, nano_pictures, nanos, notifications,
+    old_files, open_spaces, own_computer_codes, own_computers, page_apps, page_frames, page_links, page_nanos,
+    page_records, page_sheets, page_versions, pages, passkey_logins, passkeys, passwords, pauses, payment_cards,
+    payment_confirmations, payments, phone_calls, pin_places, pins, place_computers, place_files, place_keys,
+    place_tests, privacy_notices, privacy_settings, push_subscriptions, queued_messages, queued_places, queues,
+    readings, recordings, registered_apps, registrations, restored_memories, restored_records, restored_tasks,
+    routine_github, routine_owners, routine_runs, routine_webhooks, routines, saved_logins, screens, screenshots,
+    search_settings, searches, sent_messages, sessions, settings, setups, shared_memories, shares, skill_imports,
+    skill_settings, skill_updates, skill_vouches, skills, space_invites, space_members, spaces, spending_limits,
+    sso_accounts, sso_confirmations, sso_logins, sso_settings, starter_skills, stops, subagent_stops, tailnets,
+    task_comments, task_moves, tasks, telegram_accounts, telegram_bots, telegram_codes, terminals, tidying, timezones,
+    uploads, usage, videos, voice_settings, vouches, waiting_mails, watches, welcome, work_histories,
 };
 use crate::http::middleware::{
     know_guest, limit_challenges, limit_confirmations, limit_joins, limit_pictures, limit_visits, refuse_nanos_browser,
@@ -230,6 +230,11 @@ pub fn routes(route: &mut Router) {
         route.delete("/routines/{routine}/github", routine_github::destroy);
 
         route.get("/pages/{page}", pages::show);
+        route.get("/pages/{page}/app", page_apps::show);
+        route.get("/pages/{page}/manifest", app_manifests::page);
+        route.post("/pages/{page}/pin", pins::page);
+        route.delete("/pages/{page}/pin", pins::unpin_page);
+        route.put("/pages/{page}/pin/place", pin_places::page);
         route.patch("/pages/{page}", pages::update);
         route.delete("/pages/{page}", pages::destroy);
         route.get("/pages/{page}/pictures/{picture}", pages::picture);
@@ -570,6 +575,9 @@ pub fn routes(route: &mut Router) {
             route
                 .get("/p/{key}/pictures/{picture}", page_links::picture)
                 .middleware(limit_pictures);
+            route
+                .get("/app-icons/{colour}/{sign}/{size}", app_icons::show)
+                .middleware(limit_pictures);
         });
 
     // For someone who joined by a link, without an account. They have a session, but it says nothing about them:
@@ -585,6 +593,8 @@ pub fn routes(route: &mut Router) {
     });
     route.middleware(know_guest).group(|route| {
         route.get("/guest/{page}", guest_pages::show);
+        route.get("/guest/{page}/app", guest_pages::show);
+        route.get("/guest/{page}/manifest", app_manifests::guest);
         route.delete("/guest/{page}", guest_pages::destroy);
         route.get("/guest/{page}/pictures/{picture}", guest_pages::picture);
         route.get("/guest/{page}/feed", guest_feed::show);

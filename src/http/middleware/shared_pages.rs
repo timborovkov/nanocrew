@@ -12,11 +12,11 @@ const JOINS: u32 = 30;
 
 /// Whether a request is for something that people without an account may see, or for what they no longer may.
 pub fn is_for_outsiders(path: &str) -> bool {
-    let first = path.trim_start_matches('/').split('/').next();
+    is_under(page_links::PATH, path) || is_under(guests::PATH, path)
+}
 
-    [page_links::PATH, guests::PATH]
-        .iter()
-        .any(|known| first == Some(known.trim_start_matches('/')))
+fn is_under(known: &str, path: &str) -> bool {
+    path.trim_start_matches('/').split('/').next() == Some(known.trim_start_matches('/'))
 }
 
 /// What goes for every page for people without an account, whatever is on it: nothing but our own script runs, nothing loads
@@ -27,6 +27,7 @@ pub async fn guard_shared_pages(request: Request, next: Next) -> Response {
         return next.run(request).await;
     }
 
+    let is_app = is_under(guests::PATH, request.path());
     let nonce = laravel::str::random(32);
     view::use_csp_nonce(&nonce);
 
@@ -42,18 +43,21 @@ pub async fn guard_shared_pages(request: Request, next: Next) -> Response {
         return response;
     }
 
-    response.with_header("content-security-policy", policy(&nonce))
+    response.with_header("content-security-policy", policy(&nonce, is_app))
 }
 
-fn policy(nonce: &str) -> String {
+/// Only what a guest opens can be an app of its own, with a manifest.
+fn policy(nonce: &str, is_app: bool) -> String {
+    let manifest = if is_app { "manifest-src 'self'; " } else { "" };
+
     // The components set styles on elements, which has no nonce. Styles can't load anything from
     // elsewhere here, because of the rest. A drawing is an image with the drawing in its address, and
     // browsers run nothing in one and load nothing for it. `frame-src` also keeps HTML that a nano made
     // from going to another site with what it says...
     format!(
         "default-src 'none'; script-src 'nonce-{nonce}' 'strict-dynamic'; style-src 'self' 'unsafe-inline'; \
-         img-src 'self' data:; font-src 'self'; connect-src 'self'; frame-src 'self'; base-uri 'none'; form-action 'none'; \
-         frame-ancestors 'none'"
+         img-src 'self' data:; font-src 'self'; connect-src 'self'; frame-src 'self'; {manifest}\
+         base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
     )
 }
 

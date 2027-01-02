@@ -8,7 +8,7 @@ export type Layout = ComponentType<{ children: ReactNode }>;
 
 /** What goes round a page for someone signed in. */
 export function layoutOf(page: string): Layout | Layout[] {
-    if (page === 'Pages/Show' || page === 'Welcome') {
+    if (['Pages/App', 'Pages/Show', 'Welcome'].includes(page)) {
         return PageLayout;
     }
 

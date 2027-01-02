@@ -117,7 +117,7 @@ pub use payment::{Payment, PaymentStatus};
 pub use payment_card::{PaymentCard, PaymentCardPolicy};
 pub use person::Person;
 pub use phone_call::{CallLink, CallSetting, CallStatus, Carrier, PhoneCall, PhoneCallPolicy};
-pub use pin::Pin;
+pub use pin::{Pin, Pinned};
 pub use pull_request::{Checks, PullRequest, PullReview, PullState};
 pub use push_subscription::{PushKey, PushMessage, PushSubscription, PushSubscriptionPolicy};
 pub use question::{Choice, Question, QuestionMessage, QuestionPolicy, QuestionStatus};

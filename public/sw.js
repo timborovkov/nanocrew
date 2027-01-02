@@ -244,6 +244,7 @@ async function badge(count) {
     }
 }
 
+/** The windows of people with an account. One may be an artifact's own, and says so when it's asked. */
 async function ownPages() {
     const pages = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });
 
@@ -252,9 +253,11 @@ async function ownPages() {
 
 /** Show a page, in the window that already has it or else in one where nothing gets lost. */
 async function open(url) {
-    const pages = await Promise.all(
+    const answers = await Promise.all(
         (await ownPages()).map(async (page) => ({ page, ...(await ask(page, 'where')) })),
     );
+    // An artifact in a window of its own is another app, so nothing of ours goes there...
+    const pages = answers.filter(({ isArtifact }) => !isArtifact);
     const best =
         pages.find(({ href }) => href === url) ?? pages.find(({ isFree }) => isFree) ?? pages[0];
 

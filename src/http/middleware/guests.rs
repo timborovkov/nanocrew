@@ -43,7 +43,7 @@ pub async fn skip_joining(request: Request, next: Next) -> laravel::Result<Respo
     if let (Some(page_id), Some(token)) = (page_id, request.cookie(COOKIE))
         && let Some((_, is_renewed)) = guests::let_in(page_id, &token).await?
     {
-        let response = Redirect::to(guest_pages::address(page_id)).into_response();
+        let response = Redirect::to(guest_pages::home(page_id)).into_response();
 
         return Ok(renew(response, page_id, token, is_renewed));
     }

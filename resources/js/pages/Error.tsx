@@ -1,7 +1,9 @@
 import { Head, Link, usePage } from '@inertiajs/react';
 
+import PasteLink from '@/components/guests/PasteLink';
 import { Mark } from '@/components/Logo';
 import { buttonVariants } from '@/components/ui/button-variants';
+import { isInstalled } from '@/lib/install';
 import { isForGuests, isForOutsiders } from '@/lib/outsiders';
 
 /** In place of what servers say when a handler had nothing of its own to say. */
@@ -38,10 +40,15 @@ export default function ErrorPage({ error }: { error: { status: number; message:
 }
 
 function SharedPageError({ status, isGuest }: { status: number; isGuest: boolean }) {
-    const [title, advice] =
-        isGuest && status === 404
-            ? ['You can’t open this', 'Ask whoever shared it with you for a new link.']
-            : whatHappened(status);
+    const isShut = isGuest && status === 404;
+    const [title, advice] = isShut
+        ? ['You can’t open this', 'Ask whoever shared it with you for a new link.']
+        : whatHappened(status);
+
+    // An app on a home screen has no address bar, and an iPhone may not have told it who they are...
+    if (isShut && isInstalled()) {
+        return <PasteLink />;
+    }
 
     return (
         <main className="flex min-h-dvh flex-col items-center justify-center gap-2 px-6 text-center">

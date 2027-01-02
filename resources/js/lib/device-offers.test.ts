@@ -27,6 +27,8 @@ test('the app is offered once a nano answered, where it can be installed', () =>
         { path: '/welcome' },
         { path: '/welcome/model' },
         { path: '/settings/general' },
+        // An artifact that's an app of its own...
+        { path: '/pages/5/app' },
         { isSettled: true },
         { isSecure: false },
     ]) {

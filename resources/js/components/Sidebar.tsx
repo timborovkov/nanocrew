@@ -15,6 +15,7 @@ import {
 import { useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from 'react';
 import type { KeyboardEvent, PointerEvent, ReactNode, RefObject } from 'react';
 
+import AppIcon from '@/components/artifacts/AppIcon';
 import Dock from '@/components/Dock';
 import Face from '@/components/Face';
 import GroupFace from '@/components/groups/GroupFace';
@@ -32,12 +33,22 @@ import {
 } from '@/components/ui/dropdown-menu';
 import { Input } from '@/components/ui/input';
 import SetupList from '@/components/welcome/SetupList';
-import { hasMany, listCrew, nameOf, pinnedOf, placeBehind, withPin, withPlace } from '@/lib/crew';
+import {
+    addressOf,
+    hasMany,
+    listCrew,
+    nameOf,
+    pinnedOf,
+    placeBehind,
+    withPin,
+    withPlace,
+} from '@/lib/crew';
 import type { Crew, Listed } from '@/lib/crew';
 import { useSidebarFolded } from '@/lib/folding';
 import { neighbour } from '@/lib/order';
 import { isMac } from '@/lib/platform';
 import { archive } from '@/lib/archive';
+import { KINDS } from '@/lib/artifacts';
 import { followPointer } from '@/lib/drag';
 import { inBackground, inTurn, orSay } from '@/lib/saves';
 import { SEARCH, searchFor } from '@/lib/chat-search';
@@ -120,13 +131,13 @@ export default function Sidebar({ path, className }: Props) {
     );
 }
 
-/** The nanos and groups of a space, with a field to find one once there are many. */
+/** The nanos and groups of a space and the artifacts someone pinned, and a field to find one once there are many. */
 function Chats({ path }: { path: string }) {
-    const { crew, groups, archived } = usePage<SharedProps>().props;
+    const { crew, groups, archived, pinnedPages: pages } = usePage<SharedProps>().props;
     const [query, setQuery] = useState('');
     const [problem, setProblem] = useState<string>();
     const isSearching = query.trim() !== '';
-    const found = listCrew({ crew, groups, archived }, query);
+    const found = listCrew({ crew, groups, pages, archived }, query);
     // What a search finds has an order of its own...
     const pinned = isSearching ? [] : found.chats.filter((chat) => pinnedOf(chat) !== null);
     /** The row whose menu is open on a touch screen. */
@@ -149,7 +160,8 @@ function Chats({ path }: { path: string }) {
             clear();
         }
 
-        const first = found.chats[0]?.path ?? found.archived.map(({ id }) => `/nanos/${id}`)[0];
+        const [chat] = found.chats;
+        const first = chat ? addressOf(chat) : found.archived.map(({ id }) => `/nanos/${id}`)[0];
 
         if (event.key === 'Enter' && isSearching) {
             router.visit(first ?? searchFor(query), { onStart: clear });
@@ -158,7 +170,7 @@ function Chats({ path }: { path: string }) {
 
     return (
         <>
-            {(isSearching || hasMany({ crew, groups, archived })) && (
+            {(isSearching || hasMany({ crew, groups, pages, archived })) && (
                 <div className="relative mx-2 mb-2 shrink-0 max-md:mx-5 max-md:mb-3">
                     <SearchIcon
                         aria-hidden="true"
@@ -166,7 +178,7 @@ function Chats({ path }: { path: string }) {
                     />
                     <Input
                         type="search"
-                        aria-label="Search nanos and groups"
+                        aria-label="Search nanos, groups and pinned artifacts"
                         placeholder="Search"
                         autoComplete="off"
                         className="border-transparent bg-sidebar-accent/60 pl-9 max-md:h-11 max-md:rounded-xl max-md:pl-10.5 max-md:text-body-lg dark:bg-sidebar-accent/60"
@@ -261,7 +273,9 @@ function Chats({ path }: { path: string }) {
                 )}
                 {isSearching && found.chats.length + found.archived.length === 0 && (
                     <li className="px-3 py-2 text-body text-muted-foreground">
-                        <span role="status">No nano or group has that name or role.</span>
+                        <span role="status">
+                            No nano, group or artifact you pinned has that name or role.
+                        </span>
                     </li>
                 )}
                 {isSearching && (
@@ -288,9 +302,21 @@ function Chats({ path }: { path: string }) {
 
 type Say = (problem?: string) => void;
 
-/** What a pin changes, from the props that Inertia hands on without their types. */
-function crewIn({ crew, groups }: Record<string, unknown>): Omit<Crew, 'archived'> {
-    return { crew: crew as Crew['crew'], groups: groups as Crew['groups'] };
+/** What a pin changes, and comes back as. */
+const PINNED = ['crew', 'groups', 'pinnedPages'];
+
+/** The same from the props that Inertia hands on without their types. */
+function change(
+    props: Record<string, unknown>,
+    to: (rows: Omit<Crew, 'archived'>) => Omit<Crew, 'archived'>,
+) {
+    const { pages, ...others } = to({
+        crew: props.crew as Crew['crew'],
+        groups: props.groups as Crew['groups'],
+        pages: props.pinnedPages as Crew['pages'],
+    });
+
+    return { ...others, pinnedPages: pages };
 }
 
 function togglePin(chat: Listed, onProblem: Say) {
@@ -301,8 +327,8 @@ function togglePin(chat: Listed, onProblem: Say) {
         router.visit(`${chat.path}/pin`, {
             ...inBackground,
             method: isPinned ? 'delete' : 'post',
-            only: ['crew', 'groups'],
-            optimistic: (props) => withPin(crewIn(props), chat, !isPinned),
+            only: PINNED,
+            optimistic: (props) => change(props, (rows) => withPin(rows, chat, !isPinned)),
             ...orSay(onProblem),
             onFinish: done,
         }),
@@ -316,8 +342,8 @@ function movePin(path: string, after: string | null, onProblem: Say) {
             ...inBackground,
             method: 'put',
             data: placeBehind(after),
-            only: ['crew', 'groups'],
-            optimistic: (props) => withPlace(crewIn(props), path, after),
+            only: PINNED,
+            optimistic: (props) => change(props, (rows) => withPlace(rows, path, after)),
             ...orSay(onProblem),
             onFinish: done,
         }),
@@ -587,6 +613,24 @@ function Row({ chat, selected, onOpen, onGrab }: RowProps) {
                 at={group.at}
                 status={group.status}
                 preview={group.preview || group.members.map(({ name }) => name).join(', ')}
+            />
+        );
+    }
+
+    if (chat.kind === 'page') {
+        return (
+            <RowLink
+                href={addressOf(chat)}
+                selected={selected}
+                pinned
+                unread={false}
+                onOpen={onOpen}
+                onGrab={onGrab}
+                face={<AppIcon icon={chat.page.icon} className="size-10 max-md:size-13" />}
+                name={nameOf(chat)}
+                at={null}
+                status="ready"
+                preview={`${KINDS[chat.page.kind]} by ${chat.page.nano}`}
             />
         );
     }

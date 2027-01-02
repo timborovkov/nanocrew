@@ -2,7 +2,7 @@ use axum::Extension;
 use laravel::prelude::*;
 
 use super::artifact_comments::{NewSpot, read_spot, refusal};
-use super::guest_pages::address;
+use super::guest_pages::home;
 use crate::actions::artifact_comments::{self, Said};
 use crate::actions::guests::Visit;
 
@@ -43,7 +43,7 @@ pub async fn store(
         .await?
         .map_err(refusal)?;
 
-    Ok(Redirect::to(address(visit.page.id)))
+    Ok(Redirect::to(home(visit.page.id)))
 }
 
 /// Say that it's done, or open it again.
@@ -54,7 +54,7 @@ pub async fn update(
 ) -> laravel::Result<Redirect> {
     artifact_comments::resolve_for_guest(&visit, comment_id, input.done).await?;
 
-    Ok(Redirect::to(address(visit.page.id)))
+    Ok(Redirect::to(home(visit.page.id)))
 }
 
 pub async fn destroy(
@@ -63,5 +63,5 @@ pub async fn destroy(
 ) -> laravel::Result<Redirect> {
     artifact_comments::remove_for_guest(&visit, comment_id).await?;
 
-    Ok(Redirect::to(address(visit.page.id)))
+    Ok(Redirect::to(home(visit.page.id)))
 }
