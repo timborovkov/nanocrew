@@ -1,6 +1,6 @@
 ---
 paths:
-    - 'src/actions/{web_pages,web_files,web_search,apis,app_files,app_offers,managed_apps,connections,connection_names,sign_ins,registered_apps,unread_tools,tool_places,github_access}.rs'
+    - 'src/actions/{expiries,web_pages,web_files,web_search,apis,app_files,app_offers,managed_apps,connections,connection_names,sign_ins,registered_apps,unread_tools,tool_places,github_access}.rs'
     - 'src/services/{addresses,public_web,sent_links,site_sources,pdf,page_text,composio,registrars,registry,apps}.rs'
     - 'src/services/{api,mcp,search}/**'
     - 'src/ai/{connections,tool_catalog,page_pictures}.rs'
@@ -35,6 +35,7 @@ paths:
 
 - Tools from connected servers are named `slug__tool`. Never name one of ours with two underscores in a row.
 - What a connected server says is outside content: `ai::connections` marks it for the model, and nothing logs it. Its secrets only leave through `sign_ins::credential`.
+- When a token ends is only shown if the service says so or its owner typed it (`McpServer::expires_at`), and never for the short-lived tokens of a sign-in, which renew themselves. That a sign-in has ended is saved by `connections::record`, which also tells its owner once. A key that only keeps failing is counted once for each call a nano makes, by `expiries::app_failed`, and only a tool that works clears that (`app_worked`), because many servers let anyone in and look at the key later. That's also why a run never connects with a key that was stopped.
 - Files in an answer go to the nano's computer (`mcp::SentFile`, `app_files::keep`), each in a new folder, so none replaces another. Their names go through `safe_name`. If one can't be saved, the answer says why and the call still counts as done, because the server already did it. Only an answer over `MAX_RESPONSE_BYTES` fails as a whole. The step in the chat shows each file's path or problem (`sentFiles` in `tools.ts`).
 - A link in an answer is only downloaded when the nano asks for it with `save_linked_file`, never by itself: a stranger may have written it. The address has to be in an answer to the same person in that chat, exactly (`services::sent_links`), and no nano may have written it into an app before, in any chat (`was_written_before`), because apps repeat what they're sent. That's why a nano without a network may have this tool, also on Never ask. Nothing of the connection goes along, and no error or log repeats the link. What always allows it is a rule for the tool, never for the site, or a nano could go to any address on a storage that many share.
 - Known limit: an app can put an address together from several things a nano wrote to it. It has those words by then anyway. What was written in a chat that is deleted since isn't found either.

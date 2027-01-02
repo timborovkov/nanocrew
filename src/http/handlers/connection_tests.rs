@@ -1,7 +1,7 @@
 use axum::http::HeaderMap;
 use laravel::prelude::*;
 
-use crate::actions::{chatgpt, models};
+use crate::actions::{chatgpt, expiries, models};
 use crate::http::handlers::model_connections;
 use crate::models::{ModelConnection, ModelConnectionPolicy, Provider, User};
 
@@ -18,10 +18,21 @@ pub async fn store(
         Ok(access) if model_connection.provider == Provider::ChatGpt => chatgpt::test(model_connection.id, access)
             .await?
             .map_err(model_connections::refused)?,
-        access => model_connections::connect(access).await?,
+        Ok(access) => match access.connect().await {
+            Ok(connected) => connected,
+            Err(refusal) => {
+                // They read it right here...
+                if refusal.refuses_key {
+                    Box::pin(expiries::refused(model_connection.id, &model_connection.version, false)).await?;
+                }
+
+                return Err(model_connections::refused(refusal));
+            }
+        },
+        Err(refusal) => return Err(model_connections::refused(refusal)),
     };
 
-    models::refresh(&model_connection, connected.models).await?;
+    models::refresh(&model_connection, connected.models, connected.ends).await?;
 
     Ok(model_connections::back(&headers))
 }
