@@ -2,10 +2,12 @@ use std::collections::{HashMap, HashSet};
 
 use laravel::db::{self, Json};
 use laravel::model::{create, update};
+use laravel::time::Timestamp;
 use serde::Serialize;
 use serde_json::Value;
 
 use crate::actions::devices::Login;
+use crate::actions::expiries::{self, End};
 use crate::actions::{
     apis, connection_names, github_access, managed_apps, registered_apps, sign_ins, spaces, tool_places, unread_tools,
 };
@@ -40,6 +42,10 @@ pub struct ServerCard {
     header_name: Option<String>,
     needs_sign_in: bool,
     problem: Option<String>,
+    /// Whether its key failed a few times in a row.
+    failing: bool,
+    /// When its token ends, if that's known.
+    end: Option<End>,
     all_nanos: bool,
     nano_ids: Vec<u64>,
     /// Whether its token also signs in `git` and `gh`. Nothing, if it can't.
@@ -140,6 +146,14 @@ pub async fn card(server: McpServer) -> laravel::Result<ServerCard> {
 
 async fn card_with(server: McpServer, tools: &[ToolFacts]) -> laravel::Result<ServerCard> {
     let nanos = server.nanos().get().await?;
+    let end = match server.expires_at {
+        Some(at) => End::of(
+            &User::find_or_fail(server.user_id).await?,
+            Some(at),
+            server.expires_typed,
+        ),
+        None => None,
+    };
 
     Ok(ServerCard {
         host: Address::parse_exact(&server.address, true).map_or_else(|_| String::new(), |address| address.host),
@@ -160,6 +174,8 @@ async fn card_with(server: McpServer, tools: &[ToolFacts]) -> laravel::Result<Se
         header_name: server.header_name,
         needs_sign_in: server.needs_sign_in,
         problem: server.problem,
+        failing: expiries::is_failing(server.key_failures),
+        end,
         all_nanos: server.all_nanos,
     })
 }
@@ -563,6 +579,11 @@ pub async fn replace_way_in(
                 .version(new_version())
                 .needs_sign_in(false)
                 .problem(None::<String>)
+                .expires_at(None::<Timestamp>)
+                .expires_typed(false)
+                .told_soon(false)
+                .key_failures(0_u32)
+                .failing_since(None::<Timestamp>)
                 .await?;
 
             Ok(before)
@@ -688,7 +709,7 @@ pub async fn record(server: &McpServer, opened: Result<&Session, Failure>) -> la
         let says_nothing = failure.map_or(server.kind == ServerKind::Api, |failure| !failure.says_about_sign_in());
         let after = match failure {
             // Another check may have found that out while this one only heard nothing...
-            _ if before.0 && says_nothing => before.clone(),
+            _ if before.0 && (says_nothing || matches!(failure, Some(Failure::NeedsMore(_)))) => before.clone(),
             _ => (
                 failure == Some(&Failure::NeedsSignIn),
                 failure.map(|failure| failure.explain(&server.name)),
@@ -701,6 +722,19 @@ pub async fn record(server: &McpServer, opened: Result<&Session, Failure>) -> la
             checked_at: Some(laravel::now().timestamp()),
         })
         .await?;
+
+        // Someone tried one that was off, and it works...
+        if before.0 && !after.0 {
+            update!(current {
+                key_failures: 0_u32,
+                failing_since: None::<Timestamp>,
+            })
+            .await?;
+        }
+
+        if after.0 && !before.0 {
+            Box::pin(expiries::sign_in_ended(&current)).await?;
+        }
 
         Ok(Some(before != after))
     })

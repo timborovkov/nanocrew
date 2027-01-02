@@ -5,7 +5,7 @@ mod support;
 
 use app::actions::connections::{self, NewServer};
 use app::actions::nanos::open_conversation;
-use app::actions::{apis, chats};
+use app::actions::{apis, chats, expiries};
 use app::ai::NanoAgent;
 use app::models::{McpServer, McpTool, Nano, RegisteredApp, Run, RunStatus, ServerKind, SignIn, ToolRule, User};
 use app::services::apps::{APPS, KeyApi};
@@ -134,7 +134,7 @@ async fn at_fake(user: &User, server: &FakeServer, id: &str) -> laravel::Result<
         },
         "access_token": "first",
         "refresh_token": "refresh-for-first",
-        "expires_at": null,
+        "expires_at": laravel::now().timestamp().as_second() + 3600,
     });
     let new = NewServer {
         name: "Mine".to_owned(),
@@ -502,6 +502,31 @@ async fn a_sign_in_that_microsoft_ended_early_is_renewed(app: Application) -> la
 
     // The new one was turned down as well, so only its owner can help...
     assert!(McpServer::find_or_fail(connected.id).await?.needs_sign_in);
+
+    Ok(())
+}
+
+#[laravel::test(app = at_home)]
+async fn a_sign_in_that_nobody_uses_is_renewed_before_it_ends(app: Application) -> laravel::Result<()> {
+    let user = User::factory().create().await?;
+    let server = FakeServer::start().await;
+    let connected = at_fake(&user, &server, "onedrive").await?;
+    let renewed = json!({
+        "token_type": "Bearer",
+        "access_token": "second",
+        "refresh_token": "refresh-for-second",
+        "expires_in": 3600,
+    });
+    server.change().grants.push_back((200, renewed));
+
+    app.travel(4.days());
+    expiries::look().await?;
+    assert_eq!(server.requests("/token").len(), 1);
+    assert!(!McpServer::find_or_fail(connected.id).await?.needs_sign_in);
+
+    // Only once, until it's due again...
+    expiries::look().await?;
+    assert_eq!(server.requests("/token").len(), 1);
 
     Ok(())
 }

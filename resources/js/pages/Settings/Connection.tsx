@@ -1,6 +1,7 @@
 import { Head, router, useForm } from '@inertiajs/react';
 import type { FormEvent } from 'react';
 
+import EndNote from '@/components/connections/EndNote';
 import GitAccess from '@/components/connections/GitAccess';
 import ServerAccess from '@/components/connections/ServerAccess';
 import ServerTools from '@/components/connections/ServerTools';
@@ -22,6 +23,8 @@ interface Props {
     registrar: Registrar | null;
     /** Whether nobody else has an account here. */
     isAlone: boolean;
+    /** Where to get a new key for it. */
+    keyPage: string | null;
 }
 
 export default function Connection({ server, tools, ...signIn }: Props) {
@@ -116,6 +119,19 @@ function Actions({ server, signIn }: ActionsProps) {
                     (test.wasSuccessful
                         ? testedText(server)
                         : `Connected, with ${toolCount(server.tools)}.`)}
+                {server.failing && !problem && (
+                    <span className="text-warning"> Its key keeps failing.</span>
+                )}
+                {server.end && !problem && (
+                    <>
+                        {' '}
+                        <EndNote
+                            end={server.end}
+                            of={server.sign_in === 'token' ? 'Its token' : 'Its key'}
+                        />
+                        .
+                    </>
+                )}
             </p>
             <div className="flex flex-wrap gap-2">
                 {(!isApi || server.description_address) && (

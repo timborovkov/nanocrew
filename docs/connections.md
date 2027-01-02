@@ -80,7 +80,14 @@ Airtable, Atlassian, Cloudflare, Context7, DigitalOcean, Firecrawl, GitLab, Hugg
 - **Slack** still needs an app of your own, but one click fills everything in, and you copy one token instead of a client ID and secret.
 - **Google Calendar, Gmail, Google Drive, Outlook, Outlook Calendar and OneDrive** have no keys for this. They need the set-up below, at [Google](#google) or [Microsoft](#microsoft), or [Composio](#composio-for-most-apps).
 
-Nanocrew tries a key before it saves it, except at Context7. When a key ends, enter a new one with **Replace token** or **Replace value** on the app's page.
+Nanocrew tries a key before it saves it, except at Context7. When a key ends, enter a new one with **Replace token** or **Replace value** on the app's page, which also links to where you get it.
+
+### When a key or sign-in ends
+
+- **A key with an end:** if the service gives your key one, enter that day when you connect the app. You get a [notification](notifications.md) a week before. The day only reminds you: the key works for as long as the service takes it.
+- **A sign-in** is renewed by itself, also when no nano uses it for a while. Some services end it all the same, for example when you change your password there.
+- **When an app no longer lets Nanocrew in,** you hear about it once. Your nanos can't use it until you replace the key or sign in again, and your routines stay on but may fail. A dot on your account leads to it.
+- **When an app keeps turning a key down without saying why,** for example with "Status 403" or "Invalid token" from its tools, you hear about it after three times in a row. After ten in a row over at least a day, your nanos stop using it too. One tool that works starts the count over.
 
 ## A one-time set-up
 
@@ -150,7 +157,7 @@ GitHub adds Metadata by itself. Leave out the rest, above all Administration and
 
 With a token, Nanocrew also shows you how [pull requests](using.md#pull-requests) of private repositories stand. It only reads them for that, with the token of a connection that the nano may use.
 
-A token is for the repositories of one account or organization, and an organization may have to approve it first. When it expires, enter a new one with **Replace token**.
+A token is for the repositories of one account or organization, and an organization may have to approve it first. Nanocrew shows when it ends, if GitHub says so, and [reminds you](#when-a-key-or-sign-in-ends). Then enter a new one with **Replace token**.
 
 **To let nanos push without signing in one by one,** turn on **Sign in git and gh with this token** on GitHub's page in Settings, under Apps. Then it works on the computer of every nano that may use the connection, also after a reset. It's off until you do. A nano's computer needs [internet access](computers.md#internet-access) for it. With more than one connection to GitHub, git uses the first one that has this on.
 

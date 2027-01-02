@@ -17,7 +17,7 @@ use serde_json::{Value, json};
 
 use super::voice::{get, unreachable};
 use crate::models::{ListedModel, Provider};
-use crate::services::providers::{Access, OPENROUTER, blames_the_key, is_model_id};
+use crate::services::providers::{Access, KeyTrouble, OPENROUTER, blames_the_key, is_model_id, key_trouble};
 
 /// Good ones can take minutes.
 const TIMEOUT: Duration = Duration::from_secs(4 * 60);
@@ -110,6 +110,7 @@ pub struct Answer {
     pub cost: Option<f64>,
     pub input_tokens: u64,
     pub output_tokens: u64,
+    pub key_trouble: KeyTrouble,
 }
 
 impl Answer {
@@ -120,6 +121,7 @@ impl Answer {
             cost: None,
             input_tokens: 0,
             output_tokens: 0,
+            key_trouble: KeyTrouble::None,
         }
     }
 }
@@ -249,7 +251,10 @@ pub async fn make(access: &Access, model: &str, wanted: &Wanted<'_>) -> Answer {
 
     if !(200..300).contains(&status) {
         // One that broke down may have got as far as charging for it...
-        return Answer::nothing(refused(name, access.provider, status, &body), status >= 500);
+        return Answer {
+            key_trouble: key_trouble(access.provider, status, &String::from_utf8_lossy(&body)),
+            ..Answer::nothing(refused(name, access.provider, status, &body), status >= 500)
+        };
     }
 
     let Ok(body) = serde_json::from_slice::<Value>(&body) else {
@@ -401,6 +406,7 @@ fn read(provider: Provider, body: &Value) -> Answer {
         cost: cost.filter(|cost| cost.is_finite() && *cost >= 0.0),
         input_tokens: tokens(&["input_tokens", "prompt_tokens", "total_input_tokens"]),
         output_tokens: tokens(&["output_tokens", "completion_tokens", "total_output_tokens"]),
+        key_trouble: KeyTrouble::None,
     }
 }
 

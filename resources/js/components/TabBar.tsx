@@ -3,12 +3,13 @@ import { CircleCheckBigIcon, MessageCircleIcon, SquareKanbanIcon } from 'lucide-
 import type { ReactNode } from 'react';
 
 import Initial from '@/components/Initial';
+import NeedsYou from '@/components/NeedsYou';
 import { tabOf } from '@/lib/screens';
 import type { SharedProps } from '@/lib/types';
 
 /** The four places of the app on a phone. They stay where they are, and only a chat covers them. */
 export default function TabBar({ path }: { path: string }) {
-    const { space, toApprove, userName } = usePage<SharedProps>().props;
+    const { space, toApprove, toReplace = [], userName } = usePage<SharedProps>().props;
     const tab = tabOf(path);
 
     return (
@@ -33,6 +34,9 @@ export default function TabBar({ path }: { path: string }) {
             </Place>
             <Place href="/settings" label="You" isHere={tab === 'you'}>
                 <Initial name={userName ?? ''} className="size-6" />
+                {toReplace.length > 0 && (
+                    <NeedsYou className="absolute -top-0.5 -right-0.5 size-2.5 ring-2 ring-background" />
+                )}
             </Place>
         </nav>
     );

@@ -23,7 +23,7 @@ use crate::models::{Effort, ModelConnection, Nano, Person, Provider, Purpose, Ru
 use crate::services::addresses::Address;
 use crate::services::ai_traces::Trace;
 use crate::services::prices;
-use crate::services::providers::{self, Access, Refusal};
+use crate::services::providers::{self, Access, KeyTrouble, Refusal};
 
 const NO_MODEL: &str = "No model is connected yet. Connect one in Settings, under Models.";
 const NO_MODEL_OF_THEIR_OWN: &str = "You need a model of your own here. Connect one in Settings, under Models. The \
@@ -59,6 +59,8 @@ pub struct ChosenModel {
 struct Connected {
     id: u64,
     access: Access,
+    /// Which of its keys that is.
+    version: String,
     /// What the framework files this connection's replies under. Reasoning is only sent back to
     /// the connection it came from, so a new key gets a new name.
     name: String,
@@ -291,6 +293,7 @@ impl ChosenModel {
                 id: connection.id,
                 name: format!("connection-{}", connection.version),
                 access,
+                version: connection.version.clone(),
                 model,
             }),
             ..Self::servers(person)
@@ -319,6 +322,11 @@ impl ChosenModel {
             nano_name: nano.map(|nano| nano.name.clone()).unwrap_or_default(),
             purpose,
             connection: self.connected.as_ref().map(|to| (to.id, to.access.provider)),
+            key_version: self
+                .connected
+                .as_ref()
+                .filter(|to| to.access.key.is_some())
+                .map(|to| to.version.clone()),
         };
         let trace = Trace::begin(
             nano.map_or("Nanocrew", |nano| nano.name.as_str()),
@@ -561,8 +569,21 @@ impl ChosenModel {
     }
 }
 
-/// How to reach a connection's provider, checked against what its owner may use today.
+/// How to reach a connection's provider, unless that stopped taking the key.
 pub async fn access(connection: &ModelConnection) -> laravel::Result<Result<Access, Refusal>> {
+    // Once a sign-in to ChatGPT has ended, it says so itself...
+    if connection.refused_at.is_some() && connection.provider != Provider::ChatGpt {
+        return Ok(Err(Refusal::key(format!(
+            "{} doesn't take your key any more. Replace it in Settings, under Models.",
+            connection.provider.label()
+        ))));
+    }
+
+    access_to_try(connection).await
+}
+
+/// The same, also for a key that was turned down before. It's checked against what its owner may use today.
+pub async fn access_to_try(connection: &ModelConnection) -> laravel::Result<Result<Access, Refusal>> {
     let address = match &connection.address {
         Some(address) => {
             let trusted = User::runs_install(connection.user_id).await?;
@@ -1043,6 +1064,16 @@ impl RunFailure {
     fn busy(detail: String) -> Self {
         Self::new("The model's provider is having trouble. Try again in a minute.", detail).that_may_be_brief()
     }
+}
+
+/// What a provider's error says about the key.
+pub fn key_trouble(error: &laravel::Error, provider: Provider) -> KeyTrouble {
+    error
+        .downcast_ref::<ProviderError>()
+        .and_then(|error| Some((error.status?, &error.message)))
+        .map_or(KeyTrouble::None, |(status, message)| {
+            providers::key_trouble(provider, status, message)
+        })
 }
 
 fn why_nothing(finish: FinishReason) -> &'static str {

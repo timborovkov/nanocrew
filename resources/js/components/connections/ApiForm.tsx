@@ -34,6 +34,7 @@ export default function ApiForm({ source, preview, access, onBack }: Props) {
         sign_in: preview.sign_in,
         header_name: preview.header_name ?? '',
         secret: '',
+        expires_on: '',
         ...access,
     });
     const { data, setData, processing } = form;
@@ -118,6 +119,7 @@ export default function ApiForm({ source, preview, access, onBack }: Props) {
                 signIn={data.sign_in}
                 header_name={data.header_name}
                 secret={data.secret}
+                expires_on={data.expires_on}
                 errors={errors}
                 onChange={(field, value) => setData(field, value)}
             />
