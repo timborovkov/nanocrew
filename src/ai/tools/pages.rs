@@ -1,3 +1,4 @@
+use futures_util::future::join_all;
 use laravel::ai::{self, ToolContext};
 use laravel::container::Inject;
 use laravel::prelude::*;
@@ -12,6 +13,10 @@ use crate::ai::tools::files::excerpt;
 use crate::ai::tools::lists::saw_named;
 use crate::models::{Nano, NanoRole, NewBlock, Page, PageKind};
 use crate::services::sandbox::Sandbox;
+
+const MAX_ADDRESS: usize = 2_000;
+/// How many pictures are loaded at once. Each can be large, and all of them are in the memory.
+const AT_ONCE: usize = 3;
 
 /// How many pages a nano hears of at once.
 const LISTED: u64 = 200;
@@ -243,21 +248,68 @@ pub async fn look_at_page(
     Ok(seen)
 }
 
-/// Save a picture from the web in your workspace, so you can put it on a page. Returns its path.
+/// Save pictures from the web in your workspace, so you can show them or put them on a page. Returns where they are.
+/// Give all you need at once: your owner is only asked once for them.
 #[ai::tool(sequential)]
 pub async fn save_picture(
     agent: &NanoAgent,
     call: ToolContext,
     sandbox: Inject<Sandbox>,
-    /// The address of the picture itself, starting with https://.
-    #[validate(min_length = 1, max_length = 2000)]
-    address: String,
+    /// The addresses of the pictures themselves, each starting with https://.
+    #[validate(min_items = 1, max_items = 12)]
+    addresses: Vec<String>,
 ) -> laravel::Result<Value> {
+    if addresses
+        .iter()
+        .any(|address| address.is_empty() || address.len() > MAX_ADDRESS)
+    {
+        return Err(laravel::abort_with(422, "One of the addresses is empty or too long."));
+    }
+
     agent
-        .check(&call, "save_picture", json!({ "address": address }))
+        .check(&call, "save_picture", json!({ "addresses": addresses }))
         .await?;
 
-    let picture = pictures::download(&address, |address| agent.gate.refuses_address(address)).await?;
+    let (mut saved, mut failed) = (Vec::new(), Vec::new());
+
+    for addresses in addresses.chunks(AT_ONCE) {
+        let pictures = join_all(addresses.iter().map(|address| save_one(agent, &sandbox, address))).await;
+
+        for (address, picture) in addresses.iter().zip(pictures) {
+            match picture {
+                Ok(picture) => saved.push(picture),
+                Err(error) => failed.push((address, error)),
+            }
+        }
+    }
+
+    if saved.is_empty() && failed.len() == 1 {
+        return Err(failed.remove(0).1);
+    }
+
+    let failed: Vec<_> = failed
+        .into_iter()
+        .map(|(address, error)| json!({ "address": address, "why": pictures::why_missing(error) }))
+        .collect();
+
+    if saved.is_empty() {
+        return Err(laravel::abort_with(
+            422,
+            format!("None of them could be saved: {}", json!(failed)),
+        ));
+    }
+
+    let mut told = json!({ "pictures": saved });
+
+    if !failed.is_empty() {
+        told["failed"] = json!(failed);
+    }
+
+    Ok(told)
+}
+
+async fn save_one(agent: &NanoAgent, sandbox: &Sandbox, address: &str) -> laravel::Result<Value> {
+    let picture = pictures::download(address, |address| agent.gate.refuses_address(address)).await?;
     let path = format!(
         "pictures/{}.{}",
         laravel::str::random(8).to_lowercase(),
@@ -267,7 +319,7 @@ pub async fn save_picture(
     let saved = sandbox.write_file(&agent.nano.sandbox, &path, &picture.bytes).await;
     agent.used(saved)?;
 
-    Ok(json!({ "path": path, "width": picture.width, "height": picture.height }))
+    Ok(json!({ "address": address, "path": path, "width": picture.width, "height": picture.height }))
 }
 
 /// What a browser reported is only for whoever had it open, and only their own nano can do something about it. It may

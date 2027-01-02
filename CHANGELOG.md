@@ -39,6 +39,8 @@ New:
 - **Nanos can pick a model for the nanos they make.** Ask for one with a cheaper or stronger model, or that thinks more or less, and your nano looks up what your providers have. On Ask and Auto you say yes first, on a card with the model and its provider. [Leading a team](https://github.com/timborovkov/nanocrew/blob/main/docs/using.md#several-nanos)
 - **Nanos look at pictures on their computer.** A nano can check how a chart it drew turned out, and see pictures it downloaded or made. That needs a model that can look at pictures. [How it works](https://github.com/timborovkov/nanocrew/blob/main/docs/computers.md#pictures-among-its-files)
 - **Write in a group without waking the nanos.** In a shared space, press the button with two people in the message box, and your messages are only for the other people: no nano answers, so they cost nothing by themselves. It stays on until you press it again. Nanos still read those messages the next time someone asks them something there. [What nanos read in a group](https://github.com/timborovkov/nanocrew/blob/main/docs/sharing.md#what-nanos-read-in-a-group)
+- **Nanos lay out their answers.** Ask for places to eat, a comparison or how the month went, and your nano can answer with cards, tables, figures, charts and pictures right in the chat, instead of a long list. In Telegram, Slack, mail and your other chat apps you get the same as text. [How it works](https://github.com/timborovkov/nanocrew/blob/main/docs/using.md#chat)
+- **One yes for several pictures.** When a nano wants to save pictures from the web, it asks once for all of them and shows you every address.
 
 Changed:
 

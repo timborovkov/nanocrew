@@ -78,7 +78,7 @@ pub enum Lasting {
 }
 
 /// Every tool a nano may have, for the list someone picks a rule from.
-const TOOLS: [&str; 113] = [
+const TOOLS: [&str; 114] = [
     "run_command",
     "check_command",
     "stop_command",
@@ -142,6 +142,7 @@ const TOOLS: [&str; 113] = [
     "message_subagent",
     "look_at_subagents",
     "stop_subagent",
+    "show_layout",
     "make_page",
     "change_page",
     "make_artifact",
@@ -290,6 +291,8 @@ impl Declared {
             "show_pull_request" => Self::LOOKS,
             // So is this, and a click on it allows nothing...
             "ask_question" => Self::LOOKS,
+            // Its own words, only laid out. A picture there comes from its computer, and nothing opens by itself...
+            "show_layout" => Self::LOOKS,
             // Subagents only get tools that need no yes, and what shows their words hands on their mark...
             "start_subagent" | "message_subagent" | "look_at_subagents" | "stop_subagent" => Self::LOOKS,
             // They only say where its own work is. The check uses what needs no yes, and tells the gate what it read...
@@ -318,7 +321,7 @@ impl Declared {
             "write_file" | "edit_file" => Self::new(Reach::Acts, false),
             "web_search" => Self::new(Reach::Searches("query"), true),
             "open_page" | "fetch_page" => Self::new(Reach::Visits("address"), true),
-            // It only says where the picture is, in our own words...
+            // It only says where the pictures are, in our own words. `apart` holds each of its addresses to the rules...
             "save_picture" => Self::new(Reach::Visits("address"), false),
             // It only goes where an app's answer pointed, and the app gave the file its name...
             "save_linked_file" => Self::new(Reach::Visits("address"), true),
@@ -414,14 +417,18 @@ impl Declared {
         )
     }
 
-    /// The site a call goes to, if it goes to one.
-    pub fn site(self, arguments: &Value) -> Option<Site> {
-        match self.reach {
-            Reach::Visits(argument)
-            | Reach::SignsIn(argument)
-            | Reach::WantsLogin(argument)
-            | Reach::Pays(argument) => arguments[argument].as_str().and_then(Site::of),
-            _ => None,
+    /// The sites a call goes to, once for each address in it. None if one of those isn't a whole address.
+    pub fn sites(self, tool: &str, arguments: &Value) -> Vec<Site> {
+        let (Reach::Visits(argument) | Reach::SignsIn(argument) | Reach::WantsLogin(argument) | Reach::Pays(argument)) =
+            self.reach
+        else {
+            return Vec::new();
+        };
+        let site = |call: &Value| call[argument].as_str().and_then(Site::of);
+
+        match apart(tool, arguments) {
+            Some(calls) => calls.iter().map(site).collect::<Option<_>>().unwrap_or_default(),
+            None => site(arguments).into_iter().collect(),
         }
     }
 
@@ -434,7 +441,13 @@ impl Declared {
             // there, also one it made up...
             Reach::Visits(_) if tool == "save_linked_file" => Some((RuleKind::Tool, tool.to_owned())),
             Reach::Acts | Reach::Keeps | Reach::Searches(_) => Some((RuleKind::Tool, tool.to_owned())),
-            Reach::Visits(_) => self.site(arguments).map(|site| (RuleKind::Site, site.to_string())),
+            // One rule is about one site...
+            Reach::Visits(_) => match self.sites(tool, arguments).as_slice() {
+                [site, others @ ..] if others.iter().all(|other| other == site) => {
+                    Some((RuleKind::Site, site.to_string()))
+                }
+                _ => None,
+            },
             // A login keeps its own...
             Reach::Looks
             | Reach::Remembers
@@ -452,6 +465,13 @@ impl Declared {
             | Reach::Unknown => None,
         }
     }
+}
+
+/// A call that goes to several addresses, as one for each of them.
+fn apart(tool: &str, arguments: &Value) -> Option<Vec<Value>> {
+    let addresses = arguments["addresses"].as_array().filter(|_| tool == "save_picture")?;
+
+    (!addresses.is_empty()).then(|| addresses.iter().map(|address| json!({ "address": address })).collect())
 }
 
 /// Whether a tool belongs to a connected server, going by its name.
@@ -719,6 +739,20 @@ pub fn sets_check(tool: &str, arguments: &Value) -> bool {
 impl Standing {
     /// The one place that says whether a nano may do something. A block goes first, in every mode.
     pub fn decide(&self, tool: &str, arguments: &Value) -> Verdict {
+        // One yes is for all of it, so the strictest counts...
+        if let Some(verdict) = apart(tool, arguments).and_then(|calls| {
+            calls
+                .iter()
+                .map(|call| self.decide_one(tool, call))
+                .reduce(Verdict::stricter)
+        }) {
+            return verdict;
+        }
+
+        self.decide_one(tool, arguments)
+    }
+
+    fn decide_one(&self, tool: &str, arguments: &Value) -> Verdict {
         match self.by_the_rules(tool, arguments) {
             // The site may have kept the card, and then one more click can buy something...
             Verdict::Allow | Verdict::Review if self.may_buy(tool, arguments) => Verdict::Ask,
@@ -1291,6 +1325,39 @@ mod tests {
             assert_eq!(decide(Effect::Ask, file), Verdict::Ask);
             assert_eq!(decide(Effect::Block, json!({ "source": "Tea" })), Verdict::Allow);
         }
+    }
+
+    #[test]
+    fn every_address_of_a_call_counts() {
+        let rules = |effect| {
+            vec![
+                rule(RuleKind::Site, "fine.test", Effect::Allow),
+                rule(RuleKind::Site, "other.test", effect),
+            ]
+        };
+        let save = |addresses: &[&str]| json!({ "addresses": addresses });
+        let (fine, other) = ("https://fine.test/a.png", "https://other.test/b.png");
+        let decide = |effect, addresses: &[&str]| {
+            standing(ApprovalMode::Ask, false, rules(effect)).decide("save_picture", &save(addresses))
+        };
+
+        assert_eq!(decide(Effect::Ask, &[fine, fine]), Verdict::Allow);
+        assert_eq!(decide(Effect::Ask, &[fine, other]), Verdict::Ask);
+        assert_eq!(decide(Effect::Allow, &[fine, other]), Verdict::Allow);
+        assert!(matches!(decide(Effect::Block, &[fine, other]), Verdict::Refuse(_)));
+        assert!(matches!(
+            decide(Effect::Block, &[fine, "other.test"]),
+            Verdict::Refuse(_)
+        ));
+        assert_eq!(decide(Effect::Ask, &[]), Verdict::Ask);
+
+        let lasting = |addresses: &[&str]| Declared::of("save_picture").lasting_yes("save_picture", &save(addresses));
+        assert_eq!(
+            lasting(&[fine, "https://fine.test/c.png"]),
+            Some((RuleKind::Site, "fine.test".to_owned()))
+        );
+        assert_eq!(lasting(&[fine, other]), None);
+        assert_eq!(lasting(&[fine, "nowhere"]), None);
     }
 
     #[test]

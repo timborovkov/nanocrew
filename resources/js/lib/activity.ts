@@ -308,6 +308,7 @@ function wentWell(use: ToolUse): boolean {
         nanoDeed(use) !== undefined ||
         offeredApp(use) !== undefined ||
         askedQuestion(use) !== undefined ||
+        use.layout ||
         use.offered
     ) {
         return false;

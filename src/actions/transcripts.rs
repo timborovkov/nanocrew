@@ -9,6 +9,7 @@ use serde_json::{Value, json};
 
 use crate::actions::app_offers::offered;
 use crate::actions::deliveries::CUT_SHORT;
+use crate::actions::layouts;
 use crate::actions::people::Writer;
 use crate::actions::questions::Shown;
 use crate::actions::replies::{self, Quote};
@@ -91,6 +92,9 @@ pub struct ToolUse {
     /// How the question it asked stands, for whoever it asked.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub question: Option<Shown>,
+    /// The answer it laid out.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub layout: Option<layouts::Shown>,
 }
 
 /// An app that someone else can connect.
@@ -531,6 +535,11 @@ impl ToolUse {
             }
         }
 
+        // The layout comes with the call once it's kept...
+        if call.name == layouts::TOOL {
+            call.arguments = json!({});
+        }
+
         Self {
             key,
             run_id,
@@ -543,6 +552,7 @@ impl ToolUse {
             private: false,
             offered: None,
             question: None,
+            layout: None,
         }
     }
 

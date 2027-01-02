@@ -86,6 +86,18 @@ async fn in_turn<T: Send + 'static>(bytes: Vec<u8>, draw: fn(Vec<u8>) -> T) -> l
     Ok(drawn)
 }
 
+/// Why a picture is missing, for a nano that gets the others. As with an error of a whole tool, it never reads about
+/// a fault of ours, which is only reported.
+pub fn why_missing(error: laravel::Error) -> String {
+    if error.status().is_client_error() {
+        return error.to_string();
+    }
+
+    laravel::report(error);
+
+    "Something went wrong here.".to_owned()
+}
+
 const UNREADABLE: &str =
     "That isn't a picture Nanocrew can read, or its file is broken. Use a PNG, JPEG, GIF or WebP file.";
 const TOO_LARGE: &str = "That picture has too many pixels. Make it smaller first.";
@@ -207,4 +219,17 @@ pub async fn download(address: &str, refuses: impl Fn(&str) -> Option<String>) -
         .map_err(|_| laravel::abort_with(422, "That site took too long to answer."))??;
 
     redraw(picture.bytes).await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_nano_never_reads_about_a_fault_of_ours() {
+        assert_eq!(why_missing(laravel::abort_with(422, TOO_LARGE)), TOO_LARGE);
+
+        let fault = why_missing(laravel::abort_with(500, "no such table: /var/lib/secret"));
+        assert_eq!(fault, "Something went wrong here.");
+    }
 }

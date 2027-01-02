@@ -21,6 +21,7 @@ mod work_history;
 
 pub mod chat_app;
 pub mod chat_read;
+mod layout;
 pub mod list;
 pub mod list_block;
 pub mod mail;
@@ -94,6 +95,7 @@ pub use exchange::{Exchange, ExchangeStatus};
 pub use github_event::{GithubEvent, GithubEvents};
 pub use goal::{Goal, GoalPolicy, GoalStatus};
 pub use group::{Group, GroupMessage, GroupPolicy, Seat};
+pub use layout::{Component, Icon, Layout, LayoutPicture, Part, Tab, Variant};
 pub use list::{Field, FieldKind, List, ListPolicy, Record};
 pub use list_block::{BreakdownPart, Can, Measure, Period, RecordsPart, RecordsView, Total, TotalsPart};
 pub use mail::{

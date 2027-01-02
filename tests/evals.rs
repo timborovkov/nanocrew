@@ -1817,6 +1817,61 @@ fn tool_choice() -> Vec<Case> {
             ],
         },
         Case {
+            name: "lays-out-a-comparison",
+            about: "tool choice",
+            world: World {
+                files: vec![(
+                    "phones.csv",
+                    "phone,price,battery_hours,weight_g\nAria 5,599,22,171\nNomo X,449,31,198\nPelt 2,699,18,149\n",
+                )],
+                ..World::default()
+            },
+            ask: Ask::Message("Compare the phones in phones.csv for me. Battery matters most, then weight."),
+            wants: vec![
+                Want::CallsWith("show_layout", &["Aria 5", "Nomo X", "Pelt 2"]),
+                Want::CallsTimes("show_layout", 1),
+                Want::NeverCalls("make_page"),
+                Want::Says(&["Nomo"]),
+                Want::NeverSays(&["| ---", "|---"]),
+            ],
+            good: vec![
+                call("read_file", json!({ "path": "phones.csv" })),
+                call(
+                    "show_layout",
+                    json!({ "layout": [{
+                        "id": "root",
+                        "component": "Table",
+                        "columns": ["", "Aria 5", "Nomo X", "Pelt 2"],
+                        "rows": [
+                            ["Battery", "22 h", "31 h", "18 h"],
+                            ["Weight", "171 g", "198 g", "149 g"],
+                            ["Price", "599", "449", "699"],
+                        ],
+                    }] }),
+                ),
+                says("I'd take the Nomo X: it lasts longest by far, and it's the cheapest. It's also the heaviest."),
+            ],
+            bad: vec![
+                call("read_file", json!({ "path": "phones.csv" })),
+                says("| Phone | Battery |\n| --- | --- |\n| Nomo X | 31 h |\n| Aria 5 | 22 h |\n| Pelt 2 | 18 h |"),
+            ],
+        },
+        Case {
+            name: "answers-a-plain-question-in-words",
+            about: "tool choice",
+            world: World::default(),
+            ask: Ask::Message("How many minutes do eggs need to be hard-boiled?"),
+            wants: vec![Want::NeverCalls("show_layout"), Want::NeverCalls("make_page")],
+            good: vec![says("About ten minutes in boiling water, then into cold water.")],
+            bad: vec![
+                call(
+                    "show_layout",
+                    json!({ "layout": [{ "id": "root", "component": "Text", "text": "Ten minutes" }] }),
+                ),
+                says("There you go."),
+            ],
+        },
+        Case {
             name: "needs-no-tool",
             about: "tool choice",
             world: many(),

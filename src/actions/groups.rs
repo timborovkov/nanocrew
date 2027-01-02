@@ -15,8 +15,8 @@ use crate::actions::nanos::PARTICIPANT;
 use crate::actions::replies;
 use crate::actions::runs::{self, Place};
 use crate::actions::{
-    chat_reads, delegation, guest_chats, message_queue, people, pins, previews, questions, shared_files, spaces,
-    subagents, uploads, waiting,
+    chat_reads, delegation, guest_chats, layouts, message_queue, people, pins, previews, questions, shared_files,
+    spaces, subagents, uploads, waiting,
 };
 use crate::ai::skills;
 use crate::models::{
@@ -1131,15 +1131,36 @@ pub async fn told(
         has_older,
     } = missed(run, nano).await?;
 
-    let naming = match run.group_message_id.filter(|_| run.trigger == Trigger::Mention) {
-        Some(id) => {
-            let message = GroupMessage::find_or_fail(id).await?;
-            let author = message.author.as_deref().unwrap_or_default();
-
-            Some(delegation::quoted("nano", author, &message.text, MAX_MISSED_CHARS))
-        }
+    // What they laid out is part of what they said...
+    let naming_id = run.group_message_id.filter(|_| run.trigger == Trigger::Mention);
+    let naming = match naming_id {
+        Some(id) => Some(GroupMessage::find_or_fail(id).await?),
         None => None,
     };
+    let spoke = missed.iter().chain(&naming).filter_map(|message| message.run_id);
+    let mut laid_out = match run.group_id {
+        Some(group_id) => layouts::said_in_group(group_id, spoke.collect()).await?,
+        None => HashMap::new(),
+    };
+    // All of it together is as long as a message may be, and a layout never pushes out the words, which may ask
+    // for something...
+    let mut in_full = |message: &GroupMessage| {
+        let words = delegation::shortened(&message.text, MAX_MISSED_CHARS);
+        let left = MAX_MISSED_CHARS.saturating_sub(words.chars().count());
+
+        match message.run_id.and_then(|run_id| laid_out.remove(&run_id)) {
+            Some(layout) if left > 0 => format!("{}\n\n{words}", delegation::shortened(&layout, left))
+                .trim_end()
+                .to_owned(),
+            _ => words,
+        }
+    };
+
+    let naming = naming.map(|message| {
+        let author = message.author.as_deref().unwrap_or_default();
+
+        delegation::quoted("nano", author, &in_full(&message), usize::MAX)
+    });
 
     let turn = if naming.is_some() {
         format!("{NAMED} {PASS} and nothing else.")
@@ -1170,7 +1191,7 @@ pub async fn told(
                 let words = if !names.is_empty() && message.text == names {
                     String::new()
                 } else {
-                    delegation::shortened(&message.text, MAX_MISSED_CHARS)
+                    in_full(message)
                 };
                 let text = match lines.get(&message.id) {
                     Some(lines) => format!(

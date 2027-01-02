@@ -27,8 +27,8 @@ use super::tool_catalog::{self, Catalog, find_tools};
 use super::tools::coding::Coding;
 use super::tools::{
     apps, artifact_comments, artifact_data, artifacts, browser, calls, chats, coding, commands, desktop, drawing,
-    files, goals, history, keychain, lists, mails, meetings, nanos, own_computers, pages, payments, pull_requests,
-    questions, recording, routines, seeing, skills, tasks, web,
+    files, goals, history, keychain, layouts, lists, mails, meetings, nanos, own_computers, pages, payments,
+    pull_requests, questions, recording, routines, seeing, skills, tasks, web,
 };
 use crate::actions::approvals::Gate;
 use crate::actions::delegation::{plain, quoted};
@@ -688,6 +688,11 @@ impl NanoAgent {
             }
 
             tools.push(team::give_files::tool());
+        }
+
+        // Another nano only hears words, a guest's chat has nothing but those, and nobody asked for a look back...
+        if self.may_ask {
+            tools.push(layouts::show_layout::tool());
         }
 
         // What it keeps at has a question of its own, which also makes that wait...

@@ -744,10 +744,18 @@ impl Desk {
 
     async fn last_words(&self, run_id: u64) -> laravel::Result<String> {
         let words = answers::last_words(&self.talker.nano, run_id).await?;
+        // Nobody may be looking at the chat...
+        let laid_out = answers::laid_out(&self.talker.nano, run_id, 0).await?.into_iter();
+        let told: Vec<_> = laid_out
+            .map(|said| said.content)
+            .chain(words.filter(|words| !groups::is_pass(words)))
+            .collect();
 
-        Ok(words
-            .filter(|words| !groups::is_pass(words))
-            .unwrap_or_else(|| "It's done, and there's nothing to add.".to_owned()))
+        Ok(if told.is_empty() {
+            "It's done, and there's nothing to add.".to_owned()
+        } else {
+            told.join("\n\n")
+        })
     }
 
     /// Write down what the voice model costs, as it goes on, so that a limit counts it.

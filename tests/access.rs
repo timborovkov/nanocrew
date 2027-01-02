@@ -9,12 +9,12 @@ use app::actions::{groups, invites, lists, members, readings, spaces, tasks, voi
 use app::ai::nano_agent::NanoAgent;
 use app::models::{
     ApprovalRule, Block, CallStatus, Can, ChatAccount, ChatApp, ChatKind, Choice, CodingSession, CodingWorkplace,
-    Effect, FieldKind, Goal, GroupMessage, GuestLink, GuestRole, IncomingMail, MailAccount, McpServer, Meeting,
-    MeetingService, MeetingStatus, Memory, ModelConnection, Nano, NanoPicture, OwnComputer, Page, PageGuest, PageKind,
-    PagePicture, PageRevision, Passkey, Pause, PaymentCard, PhoneCall, Platform, Provider, PushSubscription, Question,
-    QueuedMessage, Recording, RecordsPart, RecordsView, RegisteredApp, Routine, RuleKind, Run, SavedLogin, Screenshot,
-    SharedFile, Skill, SpaceInvite, SpaceMember, SsoAccount, SsoSetting, Subagent, TaskChange, TaskPart, TaskStatus,
-    TelegramAccount, Tidying, Trigger, Upload, User, WaitingMail,
+    Effect, FieldKind, Goal, GroupMessage, GuestLink, GuestRole, IncomingMail, Layout, LayoutPicture, MailAccount,
+    McpServer, Meeting, MeetingService, MeetingStatus, Memory, ModelConnection, Nano, NanoPicture, OwnComputer, Page,
+    PageGuest, PageKind, PagePicture, PageRevision, Part, Passkey, Pause, PaymentCard, PhoneCall, Platform, Provider,
+    PushSubscription, Question, QueuedMessage, Recording, RecordsPart, RecordsView, RegisteredApp, Routine, RuleKind,
+    Run, SavedLogin, Screenshot, SharedFile, Skill, SpaceInvite, SpaceMember, SsoAccount, SsoSetting, Subagent,
+    TaskChange, TaskPart, TaskStatus, TelegramAccount, Tidying, Trigger, Upload, User, WaitingMail,
 };
 use app::services::calls::talk::Line;
 use app::services::sandbox::{Sandbox, ScreenOf};
@@ -178,6 +178,7 @@ const ROUTES: &[(&str, Who)] = &[
     ("PATCH /pages/{page}", Members),
     ("DELETE /pages/{page}", MakerOrOwners),
     ("GET /pages/{page}/pictures/{picture}", Members),
+    ("GET /layouts/{layout}/pictures/{number}", Members),
     ("POST /pages/{page}/records", Members),
     ("PATCH /pages/{page}/records/{record}", Members),
     ("DELETE /pages/{page}/records/{record}", Members),
@@ -631,6 +632,19 @@ impl World {
             told_at: laravel::now(),
         })
         .await?;
+        let layout = create!(Layout {
+            nano_id: nano.id,
+            run_id: run.id,
+            root: serde_json::from_value::<Part>(json!({ "component": "Text", "text": "Hi" }))?,
+        })
+        .await?;
+        create!(LayoutPicture {
+            layout_id: layout.id,
+            number: 1_u32,
+            media_type: "image/png",
+            image: vec![1_u8],
+        })
+        .await?;
         let question = create!(Question {
             nano_id: nano.id,
             user_id: holder.id,
@@ -1031,6 +1045,8 @@ impl World {
                 ("{group}", group.id),
                 ("{goal}", goal.id),
                 ("{question}", question.id),
+                ("{layout}", layout.id),
+                ("{number}", 1),
                 ("{meeting}", meeting.id),
                 ("{phone_call}", call.id),
                 ("{queued_message}", queued.id),

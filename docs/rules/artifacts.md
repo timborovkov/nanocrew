@@ -1,12 +1,13 @@
 ---
 paths:
-    - 'src/actions/{artifact_comments,artifact_data,artifact_problems,guests,html_checks,pages,page_links,page_nanos,pictures,drawings,libraries,sheets,sources,opened_files}.rs'
-    - 'src/models/{artifact_comment,artifact_entry,artifact_problem,page,page_guest,block,artifact_setting}.rs'
-    - 'src/ai/tools/{artifact_comments,artifact_data,artifacts,pages}.rs'
-    - 'src/http/handlers/{page*,guest*,artifact_comments,comment_requests,artifact_data,artifact_messages,artifact_problems,artifact_settings}.rs'
+    - 'src/actions/{artifact_comments,artifact_data,artifact_problems,guests,html_checks,layouts,pages,page_links,page_nanos,pictures,drawings,libraries,sheets,sources,opened_files}.rs'
+    - 'src/models/{artifact_comment,artifact_entry,artifact_problem,layout,page,page_guest,block,artifact_setting}.rs'
+    - 'src/ai/tools/{artifact_comments,artifact_data,artifacts,layouts,pages}.rs'
+    - 'src/http/handlers/{page*,guest*,artifact_comments,comment_requests,artifact_data,artifact_messages,artifact_problems,artifact_settings,layouts}.rs'
     - 'resources/js/components/{artifacts,pages}/**'
+    - 'resources/js/components/chat/{LaidOut,LayoutPart}.tsx'
     - 'resources/js/pages/Guests/**'
-    - 'resources/js/lib/{guests,guest-feed,outsiders,artifact-data,artifact-messages,artifact-problems,artifacts,comments,formulas,frames,marked-text,pages,sheets,use-comments,use-sheet-draft,use-sheet-place,xlsx}.ts'
+    - 'resources/js/lib/{guests,guest-feed,layouts,outsiders,artifact-data,artifact-messages,artifact-problems,artifacts,comments,formulas,frames,marked-text,pages,sheets,use-comments,use-sheet-draft,use-sheet-place,xlsx}.ts'
 ---
 
 # Artifacts
@@ -14,6 +15,7 @@ paths:
 - What people know as artifacts are `Page`s of several kinds (`PageKind`), which share their versions, links and rules. A page has blocks, and any other kind has a `source`. The kind never changes. Models call HTML code, so `make_artifact` makes that HTML too. What's said about a page here goes for all of them.
 - Whoever opens a chat must always get to its artifacts' menu. A drawing that would freeze the browser is refused when a nano makes it (`actions/drawings.rs`). Every other one just shows, without asking first.
 - Our own screens never draw a nano's markup. A document goes through `Markdown`, and a drawing is only ever shown as an image (`asImage`), also on a shared page. Nothing serves a source as a file, and nothing a nano wrote runs, except HTML in its frame.
+- The same goes for an answer a nano lays out in the chat (`show_layout`). Its parts are in `models::Component`, and `layouts::read` refuses what isn't one of them, what's too much or too deep, and a picture that isn't a file of the nano's. Pictures there go through `pictures::redraw` too, and never load from another site. A new part also needs its words in `layouts::in_words`, or nobody outside of Nanocrew gets to know what it says. Nothing in a layout can be pressed but links and tabs. Only a run that may ask gets the tool, so no subagent, guest or work for another nano.
 - HTML only runs in `HtmlFrame`, over `/p/frame`, which has an origin of its own and no way out ([why](../architecture.md#html)). Never give either `allow-same-origin`, `allow-popups` or a way to load something from anywhere but `sources::SCRIPTS`, `STYLES` and `FONTS`, never a picture or data, and never take `frame-src` off a page, or a script could send what it knows elsewhere. Whoever runs the install can turn those three off, so ask `libraries::may_load`. What the frame says goes through `readFrame`. It runs once someone opens it, never in a chat. It may share a thread with what they type, so its animations go through the frame's own `requestAnimationFrame`, which holds back the ones that take long. `hold` there does the same for CSS.
 - What HTML remembers is in `artifact_entries`, and only `actions::artifact_data` reads or writes it. `Part::Own` only ever gets an `Owner` from a login or a guest's cookie, never one a request, a run or a nano names. No tool, prompt, error or log may have anything from it. The frame only asks, with `postMessage`, and gets no address of ours to call.
 - A change to the shared part names the version it goes by (`Change::seen`). Never save one without it. The data outlives versions, and an old version can't change it.

@@ -50,6 +50,7 @@ pub mod incoming_calls;
 pub mod invites;
 pub mod keychain;
 pub mod kit;
+pub mod layouts;
 pub mod learning;
 pub mod libraries;
 pub mod list_changes;
