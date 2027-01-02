@@ -534,7 +534,8 @@ async fn a_command_that_takes_long_goes_on_in_the_background() -> laravel::Resul
         );
 
         // It says how far it is, and its end comes once it's there...
-        let long = run("echo begun; sleep 5; seq 5000; echo done; exit 3").await?;
+        let wait = "until [ -e /tmp/go-on ]; do sleep 0.1; done";
+        let long = run(&format!("echo begun; {wait}; seq 5000; echo done; exit 3")).await?;
         let id = long.running.expect("it goes on");
         assert_eq!(long.exit_code, None);
         assert!(
@@ -551,6 +552,7 @@ async fn a_command_that_takes_long_goes_on_in_the_background() -> laravel::Resul
         for _ in 0..12 {
             run("seq 5000").await?;
         }
+        run("touch /tmp/go-on").await?;
         let over = look(&sandbox, &name, &id, 20).await?;
         assert_eq!((over.exit_code, over.running, over.truncated), (Some(3), None, true));
         assert!(over.output.ends_with("\n5000\ndone\n"), "{}", over.output);
