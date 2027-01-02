@@ -1467,6 +1467,16 @@ async fn adjust(
         database.query("DELETE FROM mail_outgoing").delete().await?;
         database.query("DELETE FROM mail_codes").delete().await?;
 
+        if has_table(database, "mails_sent").await? {
+            let unknown = "It may have been sent, or not, because a backup was restored since.";
+            db::query!(
+                database,
+                "UPDATE mails_sent SET problem = {unknown} WHERE sent_at IS NULL AND problem IS NULL"
+            )
+            .update()
+            .await?;
+        }
+
         // And someone who has one of those could send it again...
         let (mark, expires_at) = (inbox::RESTORED, laravel::now().timestamp() + inbox::MAX_AGE);
         db::query!(

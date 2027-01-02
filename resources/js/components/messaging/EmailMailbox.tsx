@@ -11,7 +11,7 @@ import { ifOffline } from '@/lib/saves';
 
 const URL = '/settings/messaging/mailbox';
 
-const NEW: Required<Omit<Mailbox, 'reading_problem' | 'sending_problem'>> = {
+const NEW = {
     address: '',
     imap_host: '',
     imap_port: 993,

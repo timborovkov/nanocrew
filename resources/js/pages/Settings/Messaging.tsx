@@ -23,6 +23,7 @@ import type {
 } from '@/components/messaging/types';
 import WaitingMails from '@/components/messaging/WaitingMails';
 import WhatsappSetup from '@/components/messaging/WhatsappSetup';
+import WritingFirst from '@/components/messaging/WritingFirst';
 import { CARRIERS } from '@/lib/carriers';
 import { mailWaits } from '@/lib/channels';
 
@@ -336,6 +337,11 @@ function Email({ mailbox, mailAccount, mailCode, managesBot }: Props) {
                     open={mailbox === null || isBroken}
                 >
                     <EmailMailbox key={mailbox?.address ?? 'none'} mailbox={mailbox} />
+                </Setup>
+            )}
+            {managesBot && mailbox && (
+                <Setup title="Writing to others" open={false}>
+                    <WritingFirst key={mailbox.address} mailbox={mailbox} />
                 </Setup>
             )}
         </Channel>

@@ -422,7 +422,7 @@ static DRAFT_VERSION: AtomicU64 = AtomicU64::new(1);
 /// answer to that may say what they have connected. What a nano asks is for whoever it asks. The steps of a subagent are for its person. What's read again
 /// may be from any of these, or from a connected tool. A link that an app sent can let anyone in. How a pull request stands was read with their token. What's found in a chat says who their owner is.
 /// Which providers someone has is theirs to know too.
-const PERSONAL_TOOLS: [&str; 38] = [
+const PERSONAL_TOOLS: [&str; 39] = [
     "ask_question",
     "ask_owner",
     "read_result",
@@ -442,6 +442,7 @@ const PERSONAL_TOOLS: [&str; 38] = [
     "place_call",
     "read_mail",
     "answer_mail",
+    "write_mail",
     "list_logins",
     "sign_in",
     "start_coding",

@@ -10,6 +10,7 @@ import type { Phone } from '@/components/CallNano';
 import Choice from '@/components/Choice';
 import ConfirmButton from '@/components/ConfirmButton';
 import Field from '@/components/Field';
+import NumberField from '@/components/NumberField';
 import SwitchField from '@/components/SwitchField';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -274,33 +275,5 @@ function LimitFields({ values, errors, onChange }: FieldsProps) {
                 </p>
             )}
         </>
-    );
-}
-
-interface NumberProps {
-    label: string;
-    value: number;
-    error?: string;
-    min: number;
-    max: number;
-    onChange: (value: number) => void;
-}
-
-function NumberField({ label, value, error, min, max, onChange }: NumberProps) {
-    return (
-        <Field label={label} error={error}>
-            {(control) => (
-                <Input
-                    {...control}
-                    type="number"
-                    // Empty while someone types another one...
-                    value={Number.isNaN(value) ? '' : value}
-                    min={min}
-                    max={max}
-                    required
-                    onChange={(event) => onChange(event.target.valueAsNumber)}
-                />
-            )}
-        </Field>
     );
 }

@@ -10,22 +10,32 @@ use pulldown_cmark::{CodeBlockKind, Event, Options, Parser, Tag, TagEnd};
 use super::message::Thread;
 use crate::services::hidden::reveal;
 
-/// What to send. It says it was sent by a program, so nothing that's polite answers it by itself.
+/// What to send.
 pub struct Letter<'l> {
     /// Without angle brackets. Give it the same one if it's sent again.
     pub id: &'l str,
     /// Who it's from, by name.
     pub name: &'l str,
     pub from: &'l str,
-    pub to: &'l str,
+    pub to: &'l [&'l str],
+    pub cc: &'l [&'l str],
     /// Where an answer goes, if that's not where it's from.
     pub answer_to: Option<&'l str>,
     pub subject: &'l str,
     /// In Markdown, as nanos write it.
     pub text: &'l str,
+    pub files: &'l [Attached],
+    /// Whether nobody saw it first. Then it says it was sent by a program, so nothing that's polite answers it by
+    /// itself.
+    pub is_automatic: bool,
     /// The mail it answers.
     pub answers: Option<&'l Thread>,
     pub at: Timestamp,
+}
+
+pub struct Attached {
+    pub name: String,
+    pub bytes: Vec<u8>,
 }
 
 impl Letter<'_> {
@@ -37,13 +47,25 @@ impl Letter<'_> {
             .message_id(self.id)
             .date(self.at.as_second())
             .from(Address::new_address(Some(name.as_str()), self.from))
-            .to(self.to)
+            .to(self.to.to_vec())
             .subject(subject.as_str())
-            .header("Auto-Submitted", Raw::new("auto-replied"))
-            // The same for some servers that go by nothing else...
-            .header("X-Auto-Response-Suppress", Raw::new("All"))
             .text_body(text.as_str())
             .html_body(html(&text));
+
+        if self.is_automatic {
+            mail = mail
+                .header("Auto-Submitted", Raw::new("auto-replied"))
+                // The same for some servers that go by nothing else...
+                .header("X-Auto-Response-Suppress", Raw::new("All"));
+        }
+
+        if !self.cc.is_empty() {
+            mail = mail.cc(self.cc.to_vec());
+        }
+
+        for file in self.files {
+            mail = mail.attachment(kind_of(&file.name), file.name.as_str(), file.bytes.as_slice());
+        }
 
         if let Some(address) = self.answer_to {
             mail = mail.reply_to(address);
@@ -75,10 +97,32 @@ pub fn answer_to(subject: &str) -> String {
     }
 }
 
-fn in_one_line(text: &str) -> String {
+/// What a subject or a name reads as, on one line and with nothing hidden in it.
+pub fn in_one_line(text: &str) -> String {
     let words: Vec<_> = text.split_whitespace().collect();
 
     reveal(&words.join(" "))
+}
+
+/// What a mail program should open a file with, by the end of its name.
+fn kind_of(name: &str) -> &'static str {
+    let end = name.rsplit_once('.').map_or("", |(_, end)| end).to_ascii_lowercase();
+
+    match end.as_str() {
+        "pdf" => "application/pdf",
+        "png" => "image/png",
+        "jpg" | "jpeg" => "image/jpeg",
+        "gif" => "image/gif",
+        "webp" => "image/webp",
+        "csv" => "text/csv",
+        "ics" => "text/calendar",
+        "zip" => "application/zip",
+        "docx" => "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+        "xlsx" => "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        "pptx" => "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+        // Never as text that a program shows by itself, because a page could be in it...
+        _ => "application/octet-stream",
+    }
 }
 
 /// Markdown as HTML that any mail program shows, and that loads nothing. Whatever HTML is in it stays text,
@@ -263,10 +307,13 @@ mod tests {
             id: "4@example.net",
             name: "Ädä\r\nBcc: eve@example.com",
             from: "box@example.net",
-            to: "ada@example.com",
+            to: &["ada@example.com"],
+            cc: &[],
             answer_to: Some("box+ada-1@example.net"),
             subject: "Re: Grüße\r\nBcc: eve@example.com",
             text: "Hallo Ada,\n\n.\n\nfrom **me**\u{200b}",
+            files: &[],
+            is_automatic: true,
             answers: Some(&thread),
             at: "2026-12-24T10:00:00Z".parse().expect("a time"),
         }
@@ -291,6 +338,48 @@ mod tests {
         // Another install, or this one, never answers it...
         assert_ne!(mail.unproven.kind, Kind::Personal);
         assert!(!mail.unproven.kind.may_be_answered());
+
+        Ok(())
+    }
+
+    #[test]
+    fn a_letter_takes_files_and_copies() -> laravel::Result<()> {
+        let bytes = b"%PDF\r\n.\r\n\0\xff".to_vec();
+        let raw = Letter {
+            id: "4@example.net",
+            name: "Ada",
+            from: "box@example.net",
+            to: &["bo@example.com", "cy@example.com"],
+            cc: &["di@example.com"],
+            answer_to: None,
+            subject: "The offer",
+            text: "Here it is.",
+            files: &[Attached {
+                name: "Angebot für\"Bo\".pdf".to_owned(),
+                bytes: bytes.clone(),
+            }],
+            is_automatic: false,
+            answers: None,
+            at: "2026-12-24T10:00:00Z".parse().expect("a time"),
+        }
+        .write()?;
+        assert!(raw.is_ascii());
+        let mail = Mail::read(raw).expect("a mail");
+        let addresses = |people: &[crate::services::mail::message::Mailbox]| -> Vec<String> {
+            people.iter().map(|person| person.address.clone()).collect()
+        };
+
+        assert_eq!(addresses(&mail.to), ["bo@example.com", "cy@example.com"]);
+        assert_eq!(addresses(&mail.cc), ["di@example.com"]);
+        assert_eq!(mail.attachments.len(), 1);
+        assert!(
+            mail.attachments[0].name.ends_with(".pdf"),
+            "{}",
+            mail.attachments[0].name
+        );
+        assert_eq!(mail.bytes_of(&mail.attachments[0]), bytes);
+        // A person said yes to it, so a shop's help desk shouldn't drop it...
+        assert!(mail.unproven.kind.may_be_answered());
 
         Ok(())
     }

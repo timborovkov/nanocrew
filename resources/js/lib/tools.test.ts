@@ -452,6 +452,49 @@ describe('describeTool', () => {
         ).toMatchObject({ title: 'Answer bo@example.com', input: 'Yes.' });
     });
 
+    test('shows whom a mail goes to, and with which files', () => {
+        const written = {
+            to: ['bo@example.com', 'cy@example.com'],
+            cc: [],
+            subject: 'Tea',
+            text: 'Hi.',
+            files: ['offer.pdf'],
+        };
+        const lines = [
+            ['To', 'bo@example.com, cy@example.com'],
+            ['Subject', 'Tea'],
+        ];
+
+        expect(describeTool(use('write_mail', written))).toMatchObject({
+            title: 'Write to bo@example.com, cy@example.com',
+            email: { lines: [...lines, ['Files', 'offer.pdf']], text: 'Hi.' },
+        });
+        // While it waits, as it will really be sent...
+        const asked = {
+            mail: {
+                to: ['bo@example.com'],
+                cc: ['di@example.com'],
+                subject: 'Tea',
+                files: [{ path: '/workspace/offer.pdf', size: 2048 }],
+            },
+        };
+
+        expect(describeTool(use('write_mail', written), [], asked).email?.lines).toEqual([
+            ['To', 'bo@example.com'],
+            ['Cc', 'di@example.com'],
+            ['Subject', 'Tea'],
+            ['Files', '/workspace/offer.pdf (2 KB)'],
+        ]);
+        expect(
+            describeTool(
+                use('answer_mail', { id: 1, to: 'bo@example.com', text: 'Yes.', files: ['a.pdf'] }),
+            ).email?.lines,
+        ).toEqual([
+            ['To', 'bo@example.com'],
+            ['Files', 'a.pdf'],
+        ]);
+    });
+
     test('shows what a nano looked up in the chat', () => {
         const found = {
             messages: [{ id: 4, from: 'your owner', at: '2027-01-02 10:00 UTC', text: 'Oats' }],
