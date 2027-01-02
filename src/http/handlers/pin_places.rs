@@ -1,22 +1,24 @@
 use laravel::prelude::*;
 
 use crate::actions::pins;
-use crate::models::{ChatId, Group, GroupPolicy, Nano, NanoPolicy, User};
+use crate::models::{Group, GroupPolicy, Nano, NanoPolicy, Page, PagePolicy, Pinned, User};
 use crate::services::feed::Feed;
 
-/// The nano or group it goes behind. Without one, it goes first.
+/// What it goes behind. Without one, it goes first.
 #[laravel::input]
 #[validate(authenticated)]
 pub struct NewPlace {
     pub after_nano: Option<u64>,
     pub after_group: Option<u64>,
+    pub after_page: Option<u64>,
 }
 
 impl NewPlace {
-    fn after(&self) -> Option<ChatId> {
+    fn after(&self) -> Option<Pinned> {
         self.after_nano
-            .map(ChatId::Nano)
-            .or(self.after_group.map(ChatId::Group))
+            .map(Pinned::Nano)
+            .or(self.after_group.map(Pinned::Group))
+            .or(self.after_page.map(Pinned::Page))
     }
 }
 
@@ -28,7 +30,7 @@ pub async fn nano(
 ) -> laravel::Result<Redirect> {
     user.authorize(NanoPolicy::manage, &nano).await?;
 
-    pins::place(ChatId::Nano(nano.id), input.after(), &user).await?;
+    pins::place(Pinned::Nano(nano.id), input.after(), &user).await?;
     feed.person_changed(&user);
 
     Ok(Redirect::back())
@@ -42,7 +44,21 @@ pub async fn group(
 ) -> laravel::Result<Redirect> {
     user.authorize(GroupPolicy::manage, &group).await?;
 
-    pins::place(ChatId::Group(group.id), input.after(), &user).await?;
+    pins::place(Pinned::Group(group.id), input.after(), &user).await?;
+    feed.person_changed(&user);
+
+    Ok(Redirect::back())
+}
+
+pub async fn page(
+    Authenticated(user): Authenticated<User>,
+    page: Page,
+    feed: Inject<Feed>,
+    Valid(input): Valid<NewPlace>,
+) -> laravel::Result<Redirect> {
+    user.authorize(PagePolicy::view, &page).await?;
+
+    pins::place(Pinned::Page(page.id), input.after(), &user).await?;
     feed.person_changed(&user);
 
     Ok(Redirect::back())

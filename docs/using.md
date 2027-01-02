@@ -29,9 +29,9 @@
 - Archive a nano you don't need now, and restore it later with everything it had. On a phone, pull its row to the left. The archived ones are in the menu under the name of your space, above the list.
 - The nano or group you used last is on top of the list, below what you pinned.
 - **What you haven't read** stands out in the list, with a dot, once a nano is done or couldn't finish. It goes away on all your devices when you open the chat. Others in the space have their own.
-- **Pin** a nano or a group to keep it above the others. Point at it and press the pin. On a phone, pull its row to the left, or rest a finger on it for a menu. To put several in another order, drag them, with a finger after a long press, or press the pin for a menu. Others in the space don't see your pins.
+- **Pin** a nano or a group to keep it above the others. Point at it and press the pin. On a phone, pull its row to the left, or rest a finger on it for a menu. To put several in another order, drag them, with a finger after a long press, or press the pin for a menu. [Artifacts](#use-an-artifact-like-an-app) can be there too. Others in the space don't see your pins.
 - **Hide the list** with the button at its top right, for more room. The same button at the top left of the page brings it back. On a phone the list is a page of its own.
-- **Search the list** once you have six or more nanos and groups. It looks at names, roles and who is in a group, and finds archived nanos too. Enter opens the first one.
+- **Search the list** once it has six or more rows. It looks at names, roles and who is in a group, and finds archived nanos and the artifacts you pinned too. Enter opens the first one.
 
 ## How a nano looks
 
@@ -107,6 +107,22 @@ Everything a nano makes for you to look at is an artifact. It opens beside the c
 - Ask for a picture, or send one and say what to change, if you have [a model for that](models.md#pictures). You see it in the chat, and it can go on an artifact.
 - Pages are for figures and lists. Nanos make reports, dashboards and status boards, and keep them up to date, also from a routine. Go back to an older version of any artifact, print it, or [share it](sharing.md#artifacts) with guests or a public link.
 - Ask for an expense tracker, a small CRM or a trip planner, and a nano makes a page you work in: add, change and search records, move cards on a board, and see totals that keep up. Everyone in the space sees a change at once. What was deleted can come back for 30 days. Lists go out and in as CSV files.
+
+### Use an artifact like an app
+
+Some artifacts are for every day, such as a tracker, a checklist or a dashboard. You don't have to look for them in a chat.
+
+<table><tr>
+<td><picture><source media="(prefers-color-scheme: dark)" srcset="images/phone-list-dark.webp"><img src="images/phone-list-light.webp" alt="The list of chats on a phone. Tasting notes, by Scout, is pinned on top with an icon of its own, above the nanos." width="300"></picture></td>
+<td><picture><source media="(prefers-color-scheme: dark)" srcset="images/phone-app-dark.webp"><img src="images/phone-app-light.webp" alt="Tasting notes over the whole screen of the phone, with four coffees and only its title and a menu above them." width="300"></picture></td>
+</tr></table>
+
+- **Pin it.** Open its menu and choose **Pin**. It's then above your chats, for you alone. From there it opens over the whole screen, without the chat.
+- **Open it as an app** without a pin: that's in its menu too. The arrow leads back to the chat. Comments and older versions are only beside the chat.
+- **Put it on your phone or computer.** Once it's open as an app, its menu has **Add to Home Screen** or **Install as an app**. It gets its own name and an icon with its first letter, and opens by itself. [How that goes on each device](phone.md#an-artifact-as-an-app-of-its-own)
+- Guests can do that with [what's shared with them](sharing.md#guests). A public link can't be added this way.
+
+An artifact whose title could pass for Nanocrew's own is called "Artifact: …" on a home screen.
 
 ### Comment on an artifact
 

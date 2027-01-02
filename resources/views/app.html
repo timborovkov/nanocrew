@@ -2,17 +2,33 @@
 <html lang="en" data-theme="dark">
     <head>
         <meta charset="utf-8" />
-        {% if page.url is startingwith("/p/") or page.url is startingwith("/guest/") %}
+        {# An artifact that's open on its own is an app too, with a name and an icon of its own.
+        `useOwnApp` does the same once the app runs... #} {% set own = "/pages/" ~
+        page.props.page.id if page.component == "Pages/App" else "/guest/" ~ page.props.page.id if
+        page.component == "Guests/Show" else "" %} {% if page.url is startingwith("/p/") or page.url
+        is startingwith("/guest/") %}
         <meta name="viewport" content="width=device-width, initial-scale=1" />
         {% else %} {# Whoever only has a link to a page isn't offered the app... #}
         <meta
             name="viewport"
             content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content"
         />
+        {% endif %} {% if own or not (page.url is startingwith("/p/") or page.url is
+        startingwith("/guest/")) %}
         <meta name="theme-color" content="#0f1012" data-light="#ffffff" data-dark="#0f1012" />
-        <meta name="apple-mobile-web-app-title" content="Nanocrew" />
-        <link rel="manifest" href="/manifest.webmanifest" crossorigin="use-credentials" />
-        <link rel="apple-touch-icon" href="/icons/apple-touch.png" />
+        <meta
+            name="apple-mobile-web-app-title"
+            content="{{ page.props.app.name if own else 'Nanocrew' }}"
+        />
+        <link
+            rel="manifest"
+            href="{{ own ~ '/manifest' if own else '/manifest.webmanifest' }}"
+            crossorigin="use-credentials"
+        />
+        <link
+            rel="apple-touch-icon"
+            href="{{ page.props.app.icon ~ '/180' if own else '/icons/apple-touch.png' }}"
+        />
         {% endif %}
         <link rel="icon" href="/favicon.ico" sizes="32x32" />
         <link rel="icon" href="/icons/icon.svg" type="image/svg+xml" />
@@ -44,9 +60,9 @@
         inertia_head }}
     </head>
     <body class="antialiased">
-        {% if not alone and page.component not in ["Pages/Show", "Welcome"] %} {# What's sure to be
-        there once the app runs, in the same places as in `AppLayout`. `useAppScreen` takes it
-        away... #}
+        {% if not alone and page.component not in ["Pages/Show", "Pages/App", "Welcome"] %} {#
+        What's sure to be there once the app runs, in the same places as in `AppLayout`.
+        `useAppScreen` takes it away... #}
         <div id="first-paint" aria-hidden="true" class="app-screen fixed inset-0 md:bg-sidebar">
             <div class="app-body">
                 <div

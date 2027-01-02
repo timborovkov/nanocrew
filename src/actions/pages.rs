@@ -13,8 +13,10 @@ use super::{artifact_problems, guest_chats, guests, page_lists};
 use crate::actions::delegation::Aftermath;
 use crate::actions::invites::hash;
 use crate::actions::page_nanos;
+use crate::actions::pins::{self, Pins};
 use crate::models::{
-    Block, Checked, Nano, NanoRole, NewBlock, Page, PageKind, PagePicture, PageRevision, PictureSource, Screenshot,
+    Block, Checked, Nano, NanoRole, NewBlock, Page, PageKind, PagePicture, PageRevision, Person, PictureSource,
+    Screenshot,
 };
 use crate::services::feed::Feed;
 use crate::services::sandbox::Sandbox;
@@ -106,6 +108,7 @@ pub struct Listed {
     pub kind: PageKind,
     pub language: Option<String>,
     pub title: String,
+    /// Whether whoever looks has it in their list.
     pub pinned: bool,
     pub shared: bool,
     pub saved_at: String,
@@ -116,21 +119,22 @@ pub struct Listed {
     pub preview: Option<Vec<Block>>,
 }
 
-/// The pinned ones first, then the ones changed last.
+/// The ones changed last come first.
 pub async fn of(nano_id: u64) -> laravel::Result<Vec<Page>> {
     Page::query()
         .filter(Page::nano_id.eq(nano_id))
-        .order_by(Page::pinned.desc())
         .order_by(Page::saved_at.desc())
         .order_by(Page::id.desc())
         .get()
         .await
 }
 
-/// A nano's pages. `carded` are the ones that the chat names, as in `Chat::pages`. The nano may have changed some that
-/// other nanos made, which come last.
-pub async fn list(nano: &Nano, carded: &HashMap<u64, bool>) -> laravel::Result<Vec<Listed>> {
+/// A nano's pages, as someone sees them: what they pinned first. `carded` are the ones that the chat names, as in
+/// `Chat::pages`. The nano may have changed some that other nanos made, which come last.
+pub async fn list(nano: &Nano, viewer: impl Into<Person>, carded: &HashMap<u64, bool>) -> laravel::Result<Vec<Listed>> {
     let mut pages = of(nano.id).await?;
+    let pins = pins::of(viewer).await?;
+    pages.sort_by_key(|page| pins.page(page.id).unwrap_or(u32::MAX));
     let own: HashSet<u64> = pages.iter().map(|page| page.id).collect();
 
     if carded.keys().any(|id| !own.contains(id)) {
@@ -138,14 +142,26 @@ pub async fn list(nano: &Nano, carded: &HashMap<u64, bool>) -> laravel::Result<V
         pages.extend(others.into_iter().filter(|page| !own.contains(&page.id)));
     }
 
-    Ok(pages.into_iter().map(|page| listed(page, carded, &[nano.id])).collect())
+    Ok(pages
+        .into_iter()
+        .map(|page| listed(page, &pins, carded, &[nano.id]))
+        .collect())
 }
 
 /// The pages that a group's chat names, made by any nano of its space.
-pub async fn list_carded(space_id: u64, nano_ids: &[u64], carded: &HashMap<u64, bool>) -> laravel::Result<Vec<Listed>> {
+pub async fn list_carded(
+    space_id: u64,
+    nano_ids: &[u64],
+    viewer: impl Into<Person>,
+    carded: &HashMap<u64, bool>,
+) -> laravel::Result<Vec<Listed>> {
     let pages = in_space(space_id, carded).await?;
+    let pins = pins::of(viewer).await?;
 
-    Ok(pages.into_iter().map(|page| listed(page, carded, nano_ids)).collect())
+    Ok(pages
+        .into_iter()
+        .map(|page| listed(page, &pins, carded, nano_ids))
+        .collect())
 }
 
 async fn in_space(space_id: u64, carded: &HashMap<u64, bool>) -> laravel::Result<Vec<Page>> {
@@ -161,7 +177,7 @@ async fn in_space(space_id: u64, carded: &HashMap<u64, bool>) -> laravel::Result
 }
 
 /// `of` are the nanos whose chat it is.
-fn listed(page: Page, carded: &HashMap<u64, bool>, of: &[u64]) -> Listed {
+fn listed(page: Page, pins: &Pins, carded: &HashMap<u64, bool>, of: &[u64]) -> Listed {
     let preview = carded
         .get(&page.id)
         .is_some_and(|is_made| *is_made)
@@ -186,7 +202,7 @@ fn listed(page: Page, carded: &HashMap<u64, bool>, of: &[u64]) -> Listed {
         language: page.language,
         shared: page.share_key.is_some(),
         title: page.title,
-        pinned: page.pinned,
+        pinned: pins.page(page.id).is_some(),
         saved_at: page.saved_at.to_string(),
     }
 }
@@ -515,14 +531,6 @@ pub async fn rename(page: &Page, title: &str) -> laravel::Result<()> {
         shared_title: shared,
     })
     .await?;
-
-    announce(&page).await
-}
-
-pub async fn pin(page: &Page, pinned: bool) -> laravel::Result<()> {
-    let mut page = page.clone();
-
-    update!(page { pinned: pinned }).await?;
 
     announce(&page).await
 }

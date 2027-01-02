@@ -107,7 +107,11 @@ describe('a notification', () => {
     test('opens its page', () => {
         const { ask, visit } = open();
 
-        expect(ask('where')).toEqual({ href: 'https://nanocrew.test/nanos/1', isFree: true });
+        expect(ask('where')).toEqual({
+            href: 'https://nanocrew.test/nanos/1',
+            isFree: true,
+            isArtifact: false,
+        });
         expect(ask({ open: url })).toBe('going');
         expect(visit).toHaveBeenCalledWith(url);
     });

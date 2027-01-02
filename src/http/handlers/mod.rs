@@ -1,5 +1,7 @@
 pub mod answers;
 pub mod apis;
+pub mod app_icons;
+pub mod app_manifests;
 pub mod approval_queue;
 pub mod approval_rules;
 pub mod approval_settings;
@@ -91,6 +93,7 @@ pub mod open_spaces;
 pub mod own_computer_codes;
 pub mod own_computer_lines;
 pub mod own_computers;
+pub mod page_apps;
 pub mod page_frames;
 pub mod page_links;
 pub mod page_nanos;

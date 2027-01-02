@@ -45,8 +45,11 @@ function colorBar(): void {
     const bar = document.querySelector<HTMLMetaElement>('meta[name=theme-color]');
     const screen = document.querySelector('.app-screen');
 
-    if (bar && screen) {
-        bar.content = getComputedStyle(screen).backgroundColor;
+    if (bar) {
+        // A guest's page has no such screen, and only the two colours that `app.html` put there...
+        bar.content = screen
+            ? getComputedStyle(screen).backgroundColor
+            : (bar.dataset[document.documentElement.dataset.theme ?? ''] ?? bar.content);
     }
 }
 

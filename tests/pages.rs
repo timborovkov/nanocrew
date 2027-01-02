@@ -4,7 +4,8 @@ use app::actions::nanos::open_conversation;
 use app::actions::{approvals, chats, page_links, pages, pictures, runs, spaces};
 use app::ai::NanoAgent;
 use app::models::{
-    ApprovalRule, Block, Effect, Nano, NewBlock, Page, PagePicture, PageRevision, RuleKind, Run, Skill, Trigger, User,
+    ApprovalRule, Block, Effect, Nano, NewBlock, Page, PagePicture, PageRevision, Pin, RuleKind, Run, Skill, Trigger,
+    User,
 };
 use app::services::sandbox::Sandbox;
 use app::testing::{join, owner, settle};
@@ -405,10 +406,9 @@ async fn only_so_many_versions_are_kept_and_never_without_the_shared_one(app: Ap
 }
 
 #[laravel::test]
-async fn an_owner_renames_pins_and_deletes_a_page(app: Application) -> laravel::Result<()> {
+async fn an_owner_renames_and_deletes_a_page(app: Application) -> laravel::Result<()> {
     let (user, nano) = nano(false).await?;
     let first = page(&nano, "One").await?;
-    let second = page(&nano, "Two").await?;
     let url = format!("/pages/{}", first.id);
     let link = share(&app, &user, &first, false).await?;
 
@@ -419,17 +419,10 @@ async fn an_owner_renames_pins_and_deletes_a_page(app: Application) -> laravel::
         .assert_redirect();
     app.patch(&url)
         .acting_as(&user)
-        .json(json!({ "pinned": true }))
-        .await
-        .assert_redirect();
-    app.patch(&url)
-        .acting_as(&user)
         .json(json!({ "title": " " }))
         .await
         .assert_status(422);
 
-    let order: Vec<u64> = pages::of(nano.id).await?.iter().map(|page| page.id).collect();
-    assert_eq!(order, [first.id, second.id]);
     assert_eq!(props(&app.get(&link).await.text())["title"], "Better");
 
     app.delete(&url)
@@ -439,6 +432,45 @@ async fn an_owner_renames_pins_and_deletes_a_page(app: Application) -> laravel::
 
     app.get(&url).acting_as(&user).await.assert_not_found();
     app.get(&link).await.assert_not_found();
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn someone_pins_an_artifact_for_themselves_alone(app: Application) -> laravel::Result<()> {
+    let (ann, nano) = nano(false).await?;
+    let ben = User::factory().create().await?;
+    join(&ben, nano.space_id).await?;
+    let first = page(&nano, "One").await?;
+    let second = page(&nano, "Two").await?;
+    let chat = format!("/nanos/{}", nano.id);
+
+    app.post(format!("/pages/{}/pin", first.id))
+        .acting_as(&ann)
+        .await
+        .assert_redirect();
+
+    app.get(&chat)
+        .acting_as(&ann)
+        .await
+        .assert_inertia()
+        .equals("pages.0.id", first.id)
+        .equals("pages.0.pinned", true)
+        .equals("pages.1.pinned", false)
+        .equals("pinnedPages.0.title", "Report");
+    app.get(&chat)
+        .acting_as(&ben)
+        .await
+        .assert_inertia()
+        .equals("pages.0.id", second.id)
+        .equals("pages.0.pinned", false)
+        .equals("pages.1.pinned", false)
+        .equals("pinnedPages", json!([]));
+    app.get(format!("/pages/{}", first.id))
+        .acting_as(&ben)
+        .await
+        .assert_inertia()
+        .equals("page.pinned", false);
 
     Ok(())
 }
@@ -855,7 +887,7 @@ async fn a_nano_has_no_way_to_share(app: Application) -> laravel::Result<()> {
     }
 
     let page = fresh(&page).await?;
-    assert_eq!((page.share_key.clone(), page.pinned), (None, false));
+    assert_eq!((page.share_key.clone(), Pin::query().count().await?), (None, 0));
 
     // The nano isn't told about a link either, so it can't pass one on...
     let link = share(&app, &user, &page, false).await?;
@@ -1244,9 +1276,8 @@ async fn everyone_in_a_space_has_its_pages(app: Application) -> laravel::Result<
     let seen = app.get(&address).acting_as(&ben).await;
     seen.assert_ok();
     seen.assert_inertia().equals("mayManage", false);
-    app.patch(&address)
+    app.post(format!("{address}/pin"))
         .acting_as(&ben)
-        .json(json!({ "pinned": true }))
         .await
         .assert_redirect();
 

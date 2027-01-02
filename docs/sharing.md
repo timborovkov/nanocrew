@@ -50,6 +50,7 @@ Only let someone edit whom you trust. What they have the nano write into an HTML
 - **Names are what people type.** Nobody checks them, so a guest can call themselves anything.
 - **Their browser stays signed in** to this artifact until you remove them, they leave, or they haven't opened it for 400 days. On another device they need a link again, and then count as someone else.
 - **Removing a guest works at once**, also if they have it open. What the artifact kept only for them is deleted, and what they changed for everyone stays. If the link they joined with still works, it ends too, so they can't come back with it. Work the nano was doing for them stops, and what they wrote to it is deleted. The link also ends when you take away something they may do. Make a new link for whoever hasn't joined yet.
+- **They can use it like an app.** A button in the bar with their name [puts it on their home screen](phone.md#an-artifact-as-an-app-of-its-own), with its own name and icon. It opens that artifact and nothing else.
 - An artifact has room for 100 guests, and 20 links at a time.
 
 Whoever leaves the space takes the links they made with them. Their guests stay, and whoever may share the artifact can remove them. They can't write to the nano until someone presses **Pay for them**.

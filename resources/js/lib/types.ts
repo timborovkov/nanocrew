@@ -1,3 +1,4 @@
+import type { Kind } from '@/lib/artifacts';
 import type { CodingAgent } from '@/lib/coding';
 import type { ScreenKind } from '@/lib/screen';
 import type { AskedPayment } from '@/lib/payments';
@@ -16,6 +17,8 @@ export interface SharedProps {
     spaces: Space[];
     crew: Member[];
     groups: ListedGroup[];
+    /** The artifacts they pinned in this space. */
+    pinnedPages: PinnedPage[];
     archived: Archived[];
     /** How many cards wait for them, in all their spaces. */
     toApprove: number;
@@ -434,6 +437,19 @@ export interface ListedGroup {
     pinned: number | null;
     /** Whether something was finished there that they haven’t looked at yet. */
     unread: boolean;
+}
+
+/** An artifact that someone keeps in the sidebar. */
+export interface PinnedPage {
+    id: number;
+    title: string;
+    kind: Kind;
+    /** What the nano is called that made it. */
+    nano: string;
+    /** Where its icon is, without the size at the end. */
+    icon: string;
+    /** Where it is among what they pinned. */
+    pinned: number;
 }
 
 /** One nano set aside. */

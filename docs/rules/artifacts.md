@@ -1,6 +1,6 @@
 ---
 paths:
-    - 'src/actions/{artifact_comments,artifact_data,artifact_problems,guests,html_checks,pages,page_links,page_nanos,pictures,drawings,libraries,sheets,sources,opened_files}.rs'
+    - 'src/actions/{artifact_comments,artifact_data,artifact_problems,guests,html_checks,page_apps,pages,page_links,page_nanos,pictures,drawings,libraries,sheets,sources,opened_files}.rs'
     - 'src/models/{artifact_comment,artifact_entry,artifact_problem,page,page_guest,block,artifact_setting}.rs'
     - 'src/ai/tools/{artifact_comments,artifact_data,artifacts,pages}.rs'
     - 'src/http/handlers/{page*,guest*,artifact_comments,comment_requests,artifact_data,artifact_messages,artifact_problems,artifact_settings}.rs'
@@ -33,12 +33,13 @@ paths:
 - A comment by anyone but the person the run is for counts as outside content, always if a guest wrote it (`Author::is_from_others`), and so do the words it's about if the version or the HTML does. The message that **Send to** writes has nothing of them, only the artifact's number. It counts as its sender's words, so with comments of others among them it only allows a change of the artifact.
 - What a frame says is selected is a stranger's word (`readPicked`). It only fills in what someone's own comment is about, where they see it before they send it.
 - What's on a page is data that our components draw (`models::Block`), never HTML. No part of one may hold markup, a style or an address that loads something. A new kind of block needs its limits in `NewBlock::check`.
-- A page belongs to its nano's space, and everyone there may read and pin it (`PagePolicy::view`). Only whoever hired the nano and the space's owners may share, rename, restore or delete it (`PagePolicy::manage`), because the public may be reading it.
+- A page belongs to its nano's space, and everyone there may read it and pin it for themselves (`PagePolicy::view`). Only whoever hired the nano and the space's owners may share, rename, restore or delete it (`PagePolicy::manage`), because the public may be reading it.
 - A page doesn't say who asked for what's on it. So once a space has had a second person, every page a nano looks at counts as outside content.
 - Showing a nano a page or a title that's marked `outside` brings in outside content, so its tool calls `Gate::saw_outside`.
 - Only `page_links::share`, from a person's own request, makes a page public. Never call it from a tool, and never tell a nano the link.
 - What the public gets is what `page_links::show` puts in its props, so add nothing there that isn't on the page, and never what an artifact remembers or what went wrong in it. `guard_shared_pages` covers everything under `/p`, and a visit there has no session.
 - Guests are in `page_guests`, and only `actions::guests` reads or writes them and their links. Only a person's own request invites one, never a tool, and a nano never learns a link, a guest's name or that there are any.
+- An artifact that's open as an app (`page_apps`) has nothing in its manifest but its name, its icon, and its own address as the scope. The name always goes through `page_apps::name`, so none can pass for Nanocrew's, and the icon is one we draw (`services::app_icons`), never a picture of the nano's. What's under `/p` has no manifest.
 - A guest is never a `Person`, so never make one for them. Everything a guest may open is under `/guest/{page}`, behind `know_guest`, and works with its `Visit` alone.
 - Add nothing to the props of `guest_pages::show` that isn't on the artifact: not its space, nor other guests. Only whoever may write to the nano gets its name and the payer's (`guestChat`), only an editor gets versions, and only an admin gets the other guests and links (`managed`). Lists go through `page_links::hide_lists`. `tests/guests.rs` names every prop.
 - A guest's role is checked where something is saved, in that transaction (`Visit::save`, `Visit::while_may`). What the page or the artifact hides is only for looks.

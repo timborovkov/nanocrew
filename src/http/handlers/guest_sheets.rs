@@ -1,7 +1,7 @@
 use axum::Extension;
 use laravel::prelude::*;
 
-use super::guest_pages::address;
+use super::guest_pages::home;
 use super::page_sheets::check;
 use crate::actions::guests::Visit;
 
@@ -20,5 +20,5 @@ pub async fn update(Extension(visit): Extension<Visit>, Valid(input): Valid<Gues
     check(&visit.page, input.revision, &input.source)?;
     visit.change_cells(input.revision, input.source).await?;
 
-    Ok(Redirect::to(address(visit.page.id)))
+    Ok(Redirect::to(home(visit.page.id)))
 }
