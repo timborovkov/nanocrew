@@ -15,7 +15,7 @@ use laravel::time::{Timestamp, ToSpan};
 use serde::Serialize;
 use tokio::task::JoinHandle;
 
-use crate::actions::{spaces, spending};
+use crate::actions::{expiries, spaces, spending};
 use crate::ai::{RunFailure, chosen_model};
 use crate::models::{ModelConnection, Nano, Person, Provider, Purpose, UsageRecord, User};
 use crate::services::ai_traces::Trace;
@@ -41,6 +41,8 @@ pub struct Meter {
     pub purpose: Purpose,
     /// The connection it goes through, unless it's the server's own key.
     pub connection: Option<(u64, Provider)>,
+    /// Which of that connection's keys it is, if it has one.
+    pub key_version: Option<String>,
 }
 
 impl Meter {
@@ -77,6 +79,8 @@ impl Meter {
                             traced.failed(&error);
                         }
 
+                        meter.look_at(&error).await;
+
                         return Err(error);
                     }
                 };
@@ -92,6 +96,23 @@ impl Meter {
         })
     }
 
+    /// Remember it if the provider doesn't take the key, so the next run doesn't try one that's over.
+    async fn look_at(&self, error: &laravel::Error) {
+        let (Some((id, provider)), Some(version)) = (self.connection, &self.key_version) else {
+            return;
+        };
+
+        // A sign-in to ChatGPT is renewed first, and that finds out...
+        if provider != Provider::ChatGpt {
+            Box::pin(expiries::failed(
+                id,
+                version,
+                chosen_model::key_trouble(error, provider),
+            ))
+            .await;
+        }
+    }
+
     fn record(
         self,
         asked_model: String,
@@ -105,6 +126,10 @@ impl Meter {
         let cost = prices::told(provider, &response.raw_usage);
 
         async move {
+            if let (Some((id, _)), Some(version)) = (self.connection, &self.key_version) {
+                Box::pin(expiries::worked(id, version)).await;
+            }
+
             // Some providers don't count, or not when an answer breaks off...
             if usage.total_tokens() == 0 {
                 return Ok(());

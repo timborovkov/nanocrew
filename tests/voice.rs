@@ -315,7 +315,6 @@ async fn a_provider_can_not_do_harm_with_its_answer(app: Application) -> laravel
     let refuses = |status| client::response().status(status).json(json!({ "error": secret }));
     let says = |words: usize| client::response().json(json!({ "text": "word ".repeat(words) }));
     let answers: [(FakeResponse, &str, bool); 8] = [
-        (refuses(401), "didn't accept the key", true),
         (refuses(402), "no credit left", true),
         (refuses(404), "may train on your voice", true),
         (refuses(429), "limiting", false),
@@ -323,6 +322,8 @@ async fn a_provider_can_not_do_harm_with_its_answer(app: Application) -> laravel
         (client::response().body(secret), "something unexpected", false),
         (says(5_000), "more than fits", false),
         (says(300_000), "too much", false),
+        // Nothing asks with it after that...
+        (refuses(401), "didn't accept the key", true),
     ];
 
     for (answer, reason, in_settings) in answers {

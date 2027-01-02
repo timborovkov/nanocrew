@@ -498,6 +498,7 @@ const LIVE_PROPS = [
     'nanoSpent',
     'spending',
     'onHold',
+    'toReplace',
     'plans',
     'members',
     'invites',

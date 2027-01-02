@@ -183,7 +183,11 @@ fn with_headers(status: StatusCode, mime: &str, body: Body) -> Response {
     ])
 }
 
-fn failed(Failure { reason, in_settings }: Failure) -> Response {
+fn failed(
+    Failure {
+        reason, in_settings, ..
+    }: Failure,
+) -> Response {
     refusal(
         StatusCode::BAD_GATEWAY,
         &json!({ "message": reason, "in_settings": in_settings }),

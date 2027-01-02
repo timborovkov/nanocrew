@@ -34,6 +34,7 @@ pub mod deliveries;
 pub mod devices;
 pub mod drawings;
 pub mod edited_calls;
+pub mod expiries;
 pub mod github_access;
 pub mod github_deliveries;
 pub mod goals;

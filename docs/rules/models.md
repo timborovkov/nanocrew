@@ -1,7 +1,7 @@
 ---
 paths:
     - 'src/ai/{chosen_model,caching,chatgpt,mod}.rs'
-    - 'src/actions/{making_pictures,plan_pictures,models,special_models,chatgpt,spending,usage,voice,spoken_languages,readings,live_voice,telemetry}.rs'
+    - 'src/actions/{expiries,making_pictures,plan_pictures,models,special_models,chatgpt,spending,usage,voice,spoken_languages,readings,live_voice,telemetry}.rs'
     - 'src/services/{providers,prices,image_models,chatgpt,error_reports,ai_traces}.rs'
     - 'src/services/voice/**'
     - 'src/models/{model_connection,special_model,usage_record,usage_report,voice_choice,speech_pack}.rs'
@@ -15,6 +15,7 @@ paths:
 ## Models and what they cost
 
 - A provider key never leaves the server. A model hears about someone's connections only by `models::names_for_models`, because a label can have an email or the end of a key in it. Props get `ConnectionCard`, and errors go through `ChosenModel::explain`, which drops the provider's own words.
+- Only a provider that turns a key down ends it: at once if it says so clearly (`providers::refuses_key`), and after ten unclear failures in a row over a day (`KeyTrouble::Unsure`). A day that's over, a limit, an empty account or a provider that's down never count. `actions::expiries::refused` saves that for one `version` of the key, with the notice in the same transaction. A new way to ask a provider calls `expiries::failed` or `expiries::worked` with what came of it, and gets its key from `chosen_model::access`, which gives none that has ended. Only what tries a key out uses `access_to_try`.
 - Ask a model only through `ChosenModel::apply`, which writes down what it took in `usage_records` for the run's person. What a provider says an answer cost counts (`prices::told`). The others get a price later, in the `price-usage` tick, because a run never waits for one. A record keeps its price, and outlives its nano. Use on a ChatGPT plan is never added to what someone spent.
 - A model for one kind of work (`Specialty`, in `special_models`) is only ever one that the run's person picked. `ChosenModel::for_run` is the one place that decides what a run begins with, by the kind of its subagent. Only its person sees its name (`Shown::of`). A task never changes the model in the middle of a chat, because the new one would have to read all of it again.
 - How much a model thinks is its person's choice (`Effort`), and only `ChosenModel::apply` tells it. Checks and summaries take low effort. A model only gets a level that the public list names for it, because others refuse the whole request, and Claude's thinking is never turned on or off with it.

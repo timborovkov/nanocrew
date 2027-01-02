@@ -105,6 +105,43 @@ pub enum Failure {
     Refused(String),
 }
 
+/// How services say that a key is no good, where the server lets everyone in and only finds out later. Plain words
+/// like "unauthorized" can be about a page that a tool looked up.
+const NO_GOOD: [&str; 16] = [
+    "invalid api key",
+    "invalid_api_key",
+    "incorrect api key",
+    "api key is invalid",
+    "api key expired",
+    "api key has expired",
+    "invalid token",
+    "invalid_token",
+    "invalid access token",
+    "invalid authentication",
+    "invalid_auth",
+    "token expired",
+    "token_expired",
+    "token has expired",
+    "token is expired",
+    "bad credentials",
+];
+
+/// Longer than this, it's content and not an error.
+const MAX_BLAME_BYTES: usize = 1_000;
+
+/// Whether what a tool failed with is about the key. It's a stranger's text, so it only ever counts as one failure of
+/// many.
+pub fn blames_the_key(text: &str) -> bool {
+    if text.len() > MAX_BLAME_BYTES {
+        return false;
+    }
+
+    let text = text.to_ascii_lowercase();
+
+    // An API's own status comes first...
+    NO_GOOD.iter().any(|known| text.contains(known)) || text.starts_with("status 403\n") && !text.contains("rate limit")
+}
+
 /// An open connection to a server, closed when it's dropped, or an API that's ready to use.
 pub struct Session {
     way: Way,

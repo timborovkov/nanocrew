@@ -12,6 +12,7 @@ use sha2::{Digest, Sha256};
 use super::devices::{self, Login};
 use super::models::{self, ModelGroup};
 use super::{live_voice, spending, spoken_languages};
+use crate::actions::expiries;
 use crate::ai::chosen_model;
 use crate::config::ai::has_key;
 use crate::models::{Listens, ModelConnection, Person, Provider, Purpose, Speaks, UsageRecord, User, VoiceChoice};
@@ -434,6 +435,8 @@ async fn write_down(
             "listened"
         );
 
+        listener.look_at(&heard).await;
+
         let heard = match heard {
             Ok(heard) => heard,
             Err(failure) => return Ok(Err(Unheard::Failed(failure))),
@@ -775,6 +778,29 @@ impl VoiceModel {
         match self.provider {
             Some(provider) => speak::voices(provider, &self.model).await,
             None => Vec::new(),
+        }
+    }
+
+    /// Remember what came of it, in case the provider stops taking the key.
+    pub(super) async fn look_at<T>(&self, answer: &Result<T, Failure>) {
+        let Some(connection) = self
+            .connection
+            .as_ref()
+            .filter(|connection| connection.encrypted_key.is_some())
+        else {
+            return;
+        };
+
+        match answer {
+            Ok(_) => Box::pin(expiries::worked(connection.id, &connection.version)).await,
+            Err(failure) => {
+                Box::pin(expiries::failed(
+                    connection.id,
+                    &connection.version,
+                    failure.key_trouble,
+                ))
+                .await
+            }
         }
     }
 

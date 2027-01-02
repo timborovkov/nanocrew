@@ -13,6 +13,7 @@ use super::nano_choices;
 use super::spending;
 use super::voice::{self, VoiceModel};
 use crate::models::{Nano, Person, Purpose, Speaks, UsageRecord, User};
+use crate::services::providers::KeyTrouble;
 use crate::services::voice::readings::{Next, Reading, Readings, Sound};
 use crate::services::voice::{Failure, Part, Turn, prose, speak};
 
@@ -241,6 +242,7 @@ async fn read(
         let failure = Failure {
             reason: hold.reason().into_owned(),
             in_settings: true,
+            key_trouble: KeyTrouble::None,
         };
 
         return Ok((Err(failure), None));
@@ -252,6 +254,7 @@ async fn read(
             let failure = Failure {
                 reason,
                 in_settings: true,
+                key_trouble: KeyTrouble::None,
             };
 
             return Ok((Err(failure), None));
@@ -267,6 +270,8 @@ async fn read(
         took_ms = started.elapsed().as_millis(),
         "read aloud"
     );
+
+    speaker.look_at(&spoken).await;
 
     let spoken = match spoken {
         Ok(spoken) => spoken,

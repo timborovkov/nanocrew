@@ -58,7 +58,9 @@ pub async fn store(
         Err(Unheard::NotSetUp(reason)) => {
             answer(StatusCode::CONFLICT, &json!({ "message": reason, "in_settings": true }))
         }
-        Err(Unheard::Failed(Failure { reason, in_settings })) => answer(
+        Err(Unheard::Failed(Failure {
+            reason, in_settings, ..
+        })) => answer(
             StatusCode::BAD_GATEWAY,
             &json!({ "message": reason, "in_settings": in_settings }),
         ),

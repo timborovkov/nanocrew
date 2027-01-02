@@ -34,6 +34,20 @@ If a provider is busy or can't be reached, or a model breaks off or says nothing
 
 You can also pick a backup model in Settings, under Models. When yours still doesn't answer, has no credit left or turns the key down, your nanos finish what they're doing with the backup. The next task starts with your usual model again. There's no backup until you pick one, because its provider reads the work too and may cost you money.
 
+## When a key ends
+
+Some API keys only work until a certain day. OpenRouter says when, so Settings, under Models, shows it. For a key from another provider, you can enter the day yourself. That day only reminds you: a key goes on working for as long as its provider takes it.
+
+- **A week before,** you get one [notification](notifications.md).
+- **When the provider turns the key down,** your nanos stop using it, and you hear about it once. The key's card in Settings says so, and a dot on your account leads there. Your [backup model](#when-a-model-doesnt-answer) takes over if you picked one. Without one, nanos that use the key can't work, and your routines stay on but fail.
+- **To go on,** make a new key and choose **Replace key**. Everything that used the old one uses the new one. If you changed something at the provider instead, press **Test**.
+
+Sometimes a provider turns a request down without saying that the key is over, for example because the key may not do something. If that happens three times in a row, you get one notification, and the key's card says **Keeps failing**. After ten times in a row over at least a day, your nanos stop using the key, as above. One answer that works starts the count over.
+
+An account without credit, a limit on how often you can ask, and a provider that's down don't count, because they pass.
+
+Nanocrew renews your sign-in to ChatGPT by itself, also when no nano uses it for a while. If OpenAI ends it, you hear about it the same way.
+
 ## Pictures
 
 Your nanos can make pictures, such as illustrations, logos and made-up photos, and change ones you send them. The first provider you connect that has a model for it brings one that costs a few cents for a usual picture. In Settings, under Models, you can pick another, or **None** to have no pictures. If you connected your providers before Nanocrew did this, pick one there.

@@ -23,7 +23,7 @@ use url::Url;
 
 use crate::models::{ListedModel, Provider};
 use crate::services::addresses::{NEEDS_HTTPS, NOT_YOURS};
-use crate::services::providers::{Access, OPENROUTER, blames_the_key, is_model_id};
+use crate::services::providers::{Access, KeyTrouble, OPENROUTER, blames_the_key, is_model_id, key_trouble};
 
 const MAX_ANSWER_BYTES: usize = 1024 * 1024;
 
@@ -251,6 +251,7 @@ pub struct Failure {
     pub reason: String,
     /// Whether they can change something about it in Settings.
     pub in_settings: bool,
+    pub key_trouble: KeyTrouble,
 }
 
 impl From<String> for Failure {
@@ -258,6 +259,7 @@ impl From<String> for Failure {
         Self {
             reason,
             in_settings: false,
+            key_trouble: KeyTrouble::None,
         }
     }
 }
@@ -297,6 +299,7 @@ fn refused(part: Part, name: &str, provider: Provider, status: u16, body: &[u8])
 
     Failure {
         in_settings: status < 500 && !matches!(status, 413 | 429),
+        key_trouble: key_trouble(provider, status, &String::from_utf8_lossy(body)),
         reason,
     }
 }
