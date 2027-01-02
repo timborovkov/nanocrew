@@ -28,7 +28,7 @@ A new account starts at `/welcome`, which takes it through a model, what each mo
 
 A run is one piece of work for one nano and one person. A message starts one, and so does a routine, a webhook or another nano.
 
-- **Several chats at once.** A nano has a conversation of its own, one per group (`Seat`) and one per `Subagent`. `Run::conversation` says which one a run is in, and `groups::present` loads the nano for it. `Run::chat` says where people see the run, so a subagent's gives the chat it was started in.
+- **Several chats at once.** A nano has a conversation of its own, its main chat, one per `SideChat`, one per group (`Seat`) and one per `Subagent`. `Run::conversation` says which one a run is in, and `groups::present` loads the nano for it. `Run::chat` says where people see the run, so a subagent's gives the chat it was started in. [More chats with one nano](#more-chats-with-one-nano) has the rest.
 - **A call that needs an answer.** Blocked calls are refused, the checking model answers on Auto, and the rest make the run `waiting`. It doesn't hold up the others: `actions::waiting` sets its open step aside while the nano does something else in that chat, and brings it back once it's answered.
 - **Messages meanwhile.** Between steps, `actions::steering` adds what the owner sent. Those messages' runs become `steered`, and go back to `queued` if the run ends before it says something to the owner.
 - **No limit.** A run takes as many steps and as long as it needs. `ai::repeats` only stops one that keeps making the same calls and getting the same answers. It gets a last turn without tools to say how far it got, and has `reached_limit`.
@@ -44,6 +44,18 @@ A run is one piece of work for one nano and one person. A message starts one, an
 - **After a crash.** The `recover-runs` tick queues whatever was cut off. The nano has to know what it had begun, but the framework only saves a step once its tools are done. So `actions::begun` saves it before the first one runs, and a trigger in the database puts the framework's version into that row, in one transaction. The step's ID stays the same. It also drops a reply whose connection broke, so `runs::follow` saves the words that did arrive, and the nano goes on from them. `services::server_lock` keeps a second server out when `serve` starts, and any server while `restore` runs.
 
 A provider refuses a whole chat when a call in it has no result. Anthropic also refuses thinking that comes back after something before it changed. Both would leave a chat broken for good, so the rules about unfinished steps and `Thinking::keep_valid` have no exceptions.
+
+### More chats with one nano
+
+People can open more chats with a nano, beside its main one (`actions::side_chats`). Only `MORE_CHATS=true` shows them, until all that belongs to them is there: nobody can open one without it, and the sidebar has none.
+
+- The main chat is the one every nano always had, in `nanos.conversation_id`. It has no row of its own and no address but the nano's. So nothing was written for it when others came, and nothing can delete it. A `SideChat` has a row, a conversation and the address `/chats/{id}`.
+- All of them share the nano: its job, memory, skills, routines, computer, browser, apps, rules, mode, model and limits. Each has its own messages, summary, queue, unread mark, subagents, cards, questions and Stop.
+- A run, a subagent, a question and a request to another nano each say where they belong with a `Room`: the main chat, one side chat or one group. It can't be both, and nothing saves one of them without saying which. Before that, each had a `group_id`, and every place that found none took it for the nano's only chat. `Room::MAIN` only ever means the main one.
+- A nano's side chats use the same `Lane` as its main one, so they take turns. Only subagents work beside them.
+- What comes from elsewhere goes to the main chat: mail, chat apps, routines, meetings, calls and what someone presses in an artifact. So does what another nano asks. Keeping at something and talking are only there too.
+- A chat is named after the first words someone writes there, without asking a model. Until then it's empty, and only whoever opened it has it in a list. Opening another one leads back to it.
+- Everyone who can open the nano can read, use and rename all its chats, and an empty one says so. Only whoever opened it, or an owner of the space, can delete it, and not while something goes on there. When they leave the space, the chat stays for the others.
 
 ## Whose work it is
 

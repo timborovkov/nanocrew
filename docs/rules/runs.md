@@ -1,8 +1,8 @@
 ---
 paths:
-    - 'src/actions/{runs,kit,begun,history,transcripts,tries,waiting,message_queue,chats,chat_search,group_chats,groups,people,nano_choices,heard}.rs'
+    - 'src/actions/{runs,side_chats,kit,begun,history,transcripts,tries,waiting,message_queue,chats,chat_search,group_chats,groups,people,nano_choices,heard}.rs'
     - 'src/services/{runner,feed}.rs'
-    - 'src/models/{run,person,nano,nano_choice,group,queued_message}.rs'
+    - 'src/models/{run,room,side_chat,person,nano,nano_choice,group,queued_message}.rs'
     - 'src/ai/{nano_agent,room,summary,thinking,results,repeats,abilities}.rs'
 ---
 
@@ -29,7 +29,9 @@ paths:
 ## Runs
 
 - Anything that must not overlap with a nano's work, like deleting it, holds `Runner::reserve` while it happens. That's only possible while none of its lanes is at work, and keeps all of them. What only needs its computer holds `Runner::reserve_computer`, which goes by everything but work for guests. What only needs the nano itself, like its owner using its browser, holds `Runner::reserve_nano`.
-- A run without a `group_id` isn't always in the nano's own chat: a subagent's isn't. So compare `Run::conversation`, or check `subagent_id` too.
+- A nano has several chats of its own: its main one and each `SideChat`. Say which one you mean with a `Room`, and never take "in no group" for "in the main chat". `Room::is_nanos` means all of them, `Room::MAIN` only the main one. In tables that have no `Room`, such as `queued_messages`, look at `side_chat_id` and `group_id`.
+- A run in a chat isn't always the nano's own: a subagent has the `Room` it was started in. So compare `Run::conversation`, or check `subagent_id` too.
+- Ask what goes on in a chat with that chat's `Room`, also to stop or delete it. Work in one never ends, answers or joins what's in another.
 - How a subagent's run ends is never sent as the nano's answer.
 - End a run with `finish` in `actions::runs`, so messages it never replied to are released.
 - When someone says stop, call `runs::stop`, not `Runner::stop`, which only ends the one run it's given. In a group, call `runs::stop_group`.

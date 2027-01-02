@@ -23,7 +23,7 @@ Every issue you open must use the template from [.github/ISSUE_TEMPLATE](.github
 5. `actions::begun` saves a step before its tools run, and the framework puts what came of it into the same row. `actions::transcripts` turns those rows into what the page shows. Until a step is saved, it's a `Draft`.
 6. `services::feed` tells the owner's open pages that something changed, and they read their props again. Only drafts carry data.
 
-A nano has a conversation of its own, one per group and one per `Subagent`. `Run::conversation` says which one a run is in, and `groups::present` loads the nano for it. `Run::chat` says where people see it. Every run remembers its `chain`: all that one message from the owner, or one run of a routine, set off, also when other nanos do it.
+A nano has a conversation of its own, its main chat, and one per `SideChat`, per group and per `Subagent`. A `Room` says which of its chats a run belongs to. `Run::conversation` says which one a run is in, and `groups::present` loads the nano for it. `Run::chat` says where people see it. Every run remembers its `chain`: all that one message from the owner, or one run of a routine, set off, also when other nanos do it.
 
 The `runs` table is the source of truth. [A run, step by step](docs/architecture.md#a-run-step-by-step) has the rest.
 
@@ -64,7 +64,7 @@ Each area has its rules in a file of its own in [docs/rules](docs/rules). A chan
 
 These hold everywhere:
 
-- Every handler that takes a `Nano` or `Group` must check `NanoPolicy::manage` or `GroupPolicy::manage`. To delete one, it checks their `delete`, which is only for whoever hired or made it and the space's owners. Those of other spaces are a 404.
+- Every handler that takes a `Nano`, `Group` or `SideChat` must check `NanoPolicy::manage`, `GroupPolicy::manage` or `SideChatPolicy::manage`. To delete one, it checks their `delete`, which is only for whoever hired, made or opened it and the space's owners. Those of other spaces are a 404.
 - Every route is in the table in `tests/access.rs`, with who may use it.
 - A run works for one person, `runs.user_id`, who isn't always the nano's owner. The model, key, connections, rules, mode and timezone come from that `Person`, never from the nano. Only they can answer what the run asks.
 - Make a `Person` only from someone signed in, or from something that's theirs, such as a run or a routine.
