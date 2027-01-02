@@ -1142,16 +1142,24 @@ pub async fn told(
         Some(group_id) => layouts::said_in_group(group_id, spoke.collect()).await?,
         None => HashMap::new(),
     };
-    let mut with_layout =
-        |message: &GroupMessage, words: &str| match message.run_id.and_then(|run_id| laid_out.remove(&run_id)) {
-            Some(layout) => format!("{layout}\n\n{words}").trim_end().to_owned(),
-            None => words.to_owned(),
-        };
+    // All of it together is as long as a message may be, and a layout never pushes out the words, which may ask
+    // for something...
+    let mut in_full = |message: &GroupMessage| {
+        let words = delegation::shortened(&message.text, MAX_MISSED_CHARS);
+        let left = MAX_MISSED_CHARS.saturating_sub(words.chars().count());
+
+        match message.run_id.and_then(|run_id| laid_out.remove(&run_id)) {
+            Some(layout) if left > 0 => format!("{}\n\n{words}", delegation::shortened(&layout, left))
+                .trim_end()
+                .to_owned(),
+            _ => words,
+        }
+    };
 
     let naming = naming.map(|message| {
         let author = message.author.as_deref().unwrap_or_default();
 
-        delegation::quoted("nano", author, &with_layout(&message, &message.text), MAX_MISSED_CHARS)
+        delegation::quoted("nano", author, &in_full(&message), usize::MAX)
     });
 
     let turn = if naming.is_some() {
@@ -1183,7 +1191,7 @@ pub async fn told(
                 let words = if !names.is_empty() && message.text == names {
                     String::new()
                 } else {
-                    delegation::shortened(&with_layout(message, &message.text), MAX_MISSED_CHARS)
+                    in_full(message)
                 };
                 let text = match lines.get(&message.id) {
                     Some(lines) => format!(

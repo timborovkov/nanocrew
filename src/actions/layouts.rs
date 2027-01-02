@@ -253,7 +253,7 @@ pub async fn save(nano: &Nano, sandbox: &Sandbox, run_id: u64, mut root: Part) -
 
         match picture {
             Ok(picture) => drawn.push((path, picture)),
-            Err(error) => missing.push(format!("{path}: {error}")),
+            Err(error) => missing.push(format!("{path}: {}", pictures::why_missing(error))),
         }
     }
 
@@ -454,7 +454,7 @@ fn write(part: &Part, words: &mut Vec<Words>) {
             Icon::Warning => "⚠",
             _ => "",
         })),
-        Component::Badge { text, .. } => words.push(Words::Line(line(text))),
+        Component::Badge { text, .. } => words.push(Words::Line(line(&in_one_line(text)))),
         Component::Link { text, url } => words.push(Words::Line(format!("[{}](<{url}>)", escaped(&in_one_line(text))))),
         Component::Table { title, columns, rows } => {
             words.extend(title.as_deref().map(|title| Words::Block(bold(title))));
@@ -724,7 +724,7 @@ mod tests {
             { "id": "e", "component": "Row", "children": ["f", "g", "j"] },
             { "id": "f", "component": "Icon", "name": "star" },
             { "id": "g", "component": "Text", "text": "4.7" },
-            { "id": "j", "component": "Badge", "text": "Open" },
+            { "id": "j", "component": "Badge", "text": "Open\n# now" },
             { "id": "h", "component": "Text", "text": "- Satamakatu 3\n1. floor", "variant": "caption" },
             { "id": "i", "component": "Link", "text": "Site", "url": "https://lumo.test/" },
             { "id": "b", "component": "Card", "child": "k" },
@@ -733,7 +733,7 @@ mod tests {
 
         assert_eq!(
             places,
-            "**Kahvila \\*Lumo\\***  \n★ 4.7 · Open  \n\\- Satamakatu 3  \n1\\. floor  \n[Site](<https://lumo.test/>)\n\nTori 12"
+            "**Kahvila \\*Lumo\\***  \n★ 4.7 · Open # now  \n\\- Satamakatu 3  \n1\\. floor  \n[Site](<https://lumo.test/>)\n\nTori 12"
         );
 
         let figures = words(json!([

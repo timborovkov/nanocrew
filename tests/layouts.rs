@@ -197,6 +197,38 @@ async fn a_group_sees_it_and_the_other_nanos_read_it(app: Application) -> larave
 }
 
 #[laravel::test]
+async fn a_long_one_never_pushes_out_what_a_nano_asks_for(app: Application) -> laravel::Result<()> {
+    let _sandbox = app.swap(Sandbox::fake());
+    let (user, pip) = nano().await?;
+    let scout = named(&user, "Scout").await?;
+    let group = groups::start(spaces::of(&user).await?[0].id, &user, "Trip", &[pip.id, scout.id])
+        .await?
+        .expect("a group");
+    let long = json!([{ "id": "root", "component": "Text", "text": "All we know. ".repeat(2_000) }]);
+    let model = NanoAgent::fake()
+        .script([show(long), Reply::text("@Scout can you check the prices?")])
+        .reply("They're right.")
+        .prevent_stray_prompts();
+
+    app.post(format!("/groups/{}/messages", group.id))
+        .acting_as(&user)
+        .json(json!({ "message": "@Pip what do we know?", "mentions": [] }))
+        .await
+        .assert_redirect();
+    settle_all().await?;
+
+    let told = model.recorded().last().expect("what Scout read").text.clone();
+    assert!(
+        told.contains("[The rest is cut off.]\n\n@Scout can you check the prices?"),
+        "{}",
+        &told[told.len().saturating_sub(600)..]
+    );
+    assert!(told.len() < 12_000, "{}", told.len());
+
+    Ok(())
+}
+
+#[laravel::test]
 async fn elsewhere_it_is_text_in_its_place(app: Application) -> laravel::Result<()> {
     let sandbox = app.swap(Sandbox::fake());
     let (user, nano) = nano().await?;

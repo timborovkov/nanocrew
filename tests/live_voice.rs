@@ -225,6 +225,27 @@ impl Talk {
 }
 
 #[laravel::test(app = app)]
+async fn what_a_nano_laid_out_is_told_in_words(app: Application) -> laravel::Result<()> {
+    app.swap(Sandbox::fake());
+    let layout = json!([{ "id": "root", "component": "Text", "text": "Kahvila Lumo", "variant": "heading" }]);
+    let _nanos = NanoAgent::fake()
+        .script([
+            Reply::call("show_layout", json!({ "layout": layout })),
+            Reply::text("I'd go there."),
+        ])
+        .prevent_stray_prompts();
+    let (user, nano, connection) = someone().await?;
+    let mut talk = talk(&user, &nano, &connection).await;
+
+    talk.says("Where can we eat?").await;
+    talk.hands_over("Find a place to eat").await;
+    talk.is_told("**Kahvila Lumo**").await;
+    talk.leave().await?;
+
+    Ok(())
+}
+
+#[laravel::test(app = app)]
 async fn a_yes_is_only_given_in_the_chat(app: Application) -> laravel::Result<()> {
     app.swap(Sandbox::fake());
     let _nanos = NanoAgent::fake()

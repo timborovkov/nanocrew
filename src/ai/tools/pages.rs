@@ -15,6 +15,8 @@ use crate::models::{Nano, NanoRole, NewBlock, Page, PageKind};
 use crate::services::sandbox::Sandbox;
 
 const MAX_ADDRESS: usize = 2_000;
+/// How many pictures are loaded at once. Each can be large, and all of them are in the memory.
+const AT_ONCE: usize = 3;
 
 /// How many pages a nano hears of at once.
 const LISTED: u64 = 200;
@@ -268,13 +270,16 @@ pub async fn save_picture(
         .check(&call, "save_picture", json!({ "addresses": addresses }))
         .await?;
 
-    let pictures = join_all(addresses.iter().map(|address| save_one(agent, &sandbox, address))).await;
     let (mut saved, mut failed) = (Vec::new(), Vec::new());
 
-    for (address, picture) in addresses.iter().zip(pictures) {
-        match picture {
-            Ok(picture) => saved.push(picture),
-            Err(error) => failed.push((address, error)),
+    for addresses in addresses.chunks(AT_ONCE) {
+        let pictures = join_all(addresses.iter().map(|address| save_one(agent, &sandbox, address))).await;
+
+        for (address, picture) in addresses.iter().zip(pictures) {
+            match picture {
+                Ok(picture) => saved.push(picture),
+                Err(error) => failed.push((address, error)),
+            }
         }
     }
 
@@ -284,7 +289,7 @@ pub async fn save_picture(
 
     let failed: Vec<_> = failed
         .into_iter()
-        .map(|(address, error)| json!({ "address": address, "why": error.to_string() }))
+        .map(|(address, error)| json!({ "address": address, "why": pictures::why_missing(error) }))
         .collect();
 
     if saved.is_empty() {
