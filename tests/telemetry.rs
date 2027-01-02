@@ -6,7 +6,7 @@ use app::actions::nanos::open_conversation;
 use app::actions::{nano_choices, runs, telemetry};
 use app::ai::{NanoAgent, RunFailure};
 use app::models::{
-    ChatApp, ChatKind, McpServer, ModelConnection, Nano, Provider, Purpose, Run, RunStatus, SignIn, TelegramBot,
+    ChatApp, ChatKind, McpServer, ModelConnection, Nano, Provider, Purpose, Room, Run, RunStatus, SignIn, TelegramBot,
     Trigger, UsageRecord, UsageReport, User,
 };
 use app::services::apps::APPS;
@@ -128,6 +128,7 @@ async fn used(nano: &Nano, provider: Provider, model: &str, input: u64, output: 
 
 async fn worked(nano: &Nano) -> laravel::Result<()> {
     create!(Run {
+        room: Room::MAIN,
         nano: nano,
         user_id: nano.creator_id,
         trigger: Trigger::Message,

@@ -24,7 +24,7 @@ use crate::actions::runs::{self, Ending, Place};
 use crate::actions::transcripts::{Draft, Entry, SubagentCalls, ToolUse, Transcript};
 use crate::actions::{computers, groups, people, shared_files, spaces};
 use crate::ai::NanoAgent;
-use crate::models::{ChatId, Nano, Outcome, Person, Run, RunStatus, Subagent, SubagentKind, Trigger, User};
+use crate::models::{ChatId, Nano, Outcome, Person, Room, Run, RunStatus, Subagent, SubagentKind, Trigger, User};
 use crate::services::runner::{Runner, Worker};
 
 /// How many pieces of work one request can use up, with what they're told later and the turns in which
@@ -55,10 +55,7 @@ fn beside(run: &Run) -> db::Builder<Subagent> {
     let all = Subagent::query()
         .filter(Subagent::nano_id.eq(run.nano_id))
         .filter(Subagent::user_id.eq(run.user_id));
-    let here = match run.group_id {
-        Some(id) => all.filter(Subagent::group_id.eq(id)),
-        None => all.filter(Subagent::group_id.is_null()),
-    };
+    let here = all.filter(Subagent::room.eq(&run.room));
 
     match run.exchange_id {
         Some(id) => here.filter(Subagent::exchange_id.eq(id)),
@@ -113,7 +110,7 @@ pub async fn start(
         let subagent = create!(Subagent {
             nano_id: nano.id,
             user_id: run.user_id,
-            group_id: run.group_id,
+            room: run.room,
             exchange_id: run.exchange_id,
             run_id: Some(run.id),
             call_id: call_id,
@@ -190,10 +187,9 @@ async fn give_work(nano: &Nano, run: &Run, subagent: &Subagent, text: &str) -> l
     let place = Place {
         chain: run.chain.clone(),
         depth: run.depth,
-        group_id: run.group_id,
         subagent_id: Some(subagent.id),
         exchange_id: run.exchange_id,
-        ..Place::default()
+        ..Place::in_room(run.room)
     };
     let mut work = runs::add(nano, run, Trigger::Subagent, text, place).await?;
 
@@ -210,12 +206,12 @@ async fn is_read(subagent: &Subagent) -> laravel::Result<bool> {
     Ok(Run::find(id).await?.is_none_or(|run| run.prompt_saved))
 }
 
-/// Whether any subagent works for this person beside the nano's own chat.
-pub async fn has_any_at_work(nano: &Nano, person: Person) -> laravel::Result<bool> {
+/// Whether any subagent works for this person beside one of the nano's own chats.
+pub async fn has_any_at_work(nano: &Nano, room: Room, person: Person) -> laravel::Result<bool> {
     Subagent::query()
         .filter(Subagent::nano_id.eq(nano.id))
         .filter(Subagent::user_id.eq(person.id()))
-        .filter(Subagent::group_id.is_null())
+        .filter(Subagent::room.eq(&room))
         .filter(Subagent::exchange_id.is_null())
         .filter(Subagent::outcome.is_null())
         .exists()
@@ -417,9 +413,8 @@ async fn queue_report(run: &Run, nano: &Nano) -> laravel::Result<Aftermath> {
     let place = Place {
         chain: run.chain.clone(),
         depth: run.depth,
-        group_id: run.group_id,
         exchange_id: run.exchange_id,
-        ..Place::default()
+        ..Place::in_room(run.room)
     };
     runs::add(nano, run, Trigger::Report, "", place).await?;
 
@@ -984,7 +979,7 @@ async fn doing(subagent: &Subagent) -> laravel::Result<Option<ToolUse>> {
 pub async fn shown(
     calls: SubagentCalls,
     nano_ids: Vec<u64>,
-    group_id: Option<u64>,
+    room: Room,
     viewer: Person,
 ) -> laravel::Result<Vec<Shown>> {
     // Providers use the ID of a call again, so the page also goes by its run...
@@ -998,7 +993,7 @@ pub async fn shown(
         .await?;
     let mut shown = Vec::new();
 
-    for subagent in started.into_iter().filter(|subagent| subagent.group_id == group_id) {
+    for subagent in started.into_iter().filter(|subagent| subagent.room == room) {
         shown.push(Shown::of(subagent, viewer).await?);
     }
 
@@ -1044,16 +1039,11 @@ impl Gone {
 }
 
 /// Open one of a chat's subagents. There's none if it isn't one of these nanos', or in another chat.
-pub async fn open(
-    id: u64,
-    nano_ids: &[u64],
-    group_id: Option<u64>,
-    viewer: impl Into<Person>,
-) -> laravel::Result<Option<Opened>> {
+pub async fn open(id: u64, nano_ids: &[u64], room: Room, viewer: impl Into<Person>) -> laravel::Result<Option<Opened>> {
     let viewer = viewer.into();
     let subagent = Subagent::find(id)
         .await?
-        .filter(|subagent| nano_ids.contains(&subagent.nano_id) && subagent.group_id == group_id);
+        .filter(|subagent| nano_ids.contains(&subagent.nano_id) && subagent.room == room);
     let Some(subagent) = subagent else {
         return Ok(None);
     };
@@ -1145,13 +1135,13 @@ pub async fn only_works_for(nano: &Nano, person: impl Into<Person>) -> laravel::
     Ok(User::find(run.user_id).await?.map(|user| user.name))
 }
 
-/// End what a nano's subagents do for others, in one group or everywhere, and what it does for guests, so that this
-/// person can take the nano or the group away. They can't stop those in the chat. Nothing ends while anything else keeps the nano there.
-/// Returns whether any did.
-pub async fn make_way(nano: &Nano, group_id: Option<u64>, person: impl Into<Person>) -> laravel::Result<bool> {
+/// End what a nano's subagents do for others, in one chat or everywhere, and what it does for guests, so that this
+/// person can take the nano, the group or the chat away. They can't stop those in the chat. Nothing ends while
+/// anything else keeps the nano there. Returns whether any did.
+pub async fn make_way(nano: &Nano, room: Option<Room>, person: impl Into<Person>) -> laravel::Result<bool> {
     let person = person.into();
     let mut runs = runs::unfinished(vec![nano.id]).await?;
-    runs.retain(|run| group_id.is_none() || run.group_id == group_id);
+    runs.retain(|run| room.is_none_or(|room| run.room == room));
     let (others, rest): (Vec<_>, Vec<_>) = runs
         .into_iter()
         .partition(|run| run.guest_id.is_some() || run.subagent_id.is_some() && Person::from(run) != person);
@@ -1201,12 +1191,12 @@ pub async fn hold(nano: &Nano, person: impl Into<Person>) -> laravel::Result<Opt
     }
 }
 
-/// Delete a nano's subagents, or only those of one group. Their runs go with them.
-pub async fn forget(nano: &Nano, group_id: Option<u64>) -> laravel::Result<()> {
+/// Delete a nano's subagents, or only those of one chat. Their runs go with them.
+pub async fn forget(nano: &Nano, room: Option<Room>) -> laravel::Result<()> {
     let subagents = Subagent::query().filter(Subagent::nano_id.eq(nano.id)).get().await?;
 
     for subagent in subagents {
-        if group_id.is_some() && subagent.group_id != group_id {
+        if room.is_some_and(|room| subagent.room != room) {
             continue;
         }
 

@@ -11,8 +11,8 @@ use app::actions::{
 use app::ai::{NanoAgent, SAME_STEPS};
 use app::models::{
     ApprovalMode, Effect, Exchange, ExchangeStatus, GroupMessage, MessageRequest, ModelConnection, Nano, Provider,
-    PushMessage, RuleKind, Run, RunStatus, SearchService, SearchSetting, Subagent, TelegramAccount, TelegramOutgoing,
-    Trigger, UsageRecord, User,
+    PushMessage, Room, RuleKind, Run, RunStatus, SearchService, SearchSetting, Subagent, TelegramAccount,
+    TelegramOutgoing, Trigger, UsageRecord, User,
 };
 use app::services::runner::Runner;
 use app::services::sandbox::Sandbox;
@@ -926,7 +926,7 @@ async fn a_subagents_limit_is_not_the_nanos_in_a_group(app: Application) -> lara
     let subagent = create!(Subagent {
         nano_id: ada.id,
         user_id: user.id,
-        group_id: group.id,
+        room: Room::group(group.id),
         conversation_id: "its own",
         name: "Research",
     })
@@ -934,7 +934,7 @@ async fn a_subagents_limit_is_not_the_nanos_in_a_group(app: Application) -> lara
     create!(Run {
         nano: &ada,
         user_id: user.id,
-        group_id: group.id,
+        room: Room::group(group.id),
         subagent_id: subagent.id,
         trigger: Trigger::Subagent,
         status: RunStatus::Completed,
@@ -1324,7 +1324,7 @@ async fn a_subagent_at_its_limit_is_unfinished(app: Application) -> laravel::Res
         settle(&nano).await?;
 
         // The owner sees it, and so does the nano...
-        let shown = subagents::open(started.id, &[nano.id], None, &user).await?;
+        let shown = subagents::open(started.id, &[nano.id], Room::MAIN, &user).await?;
         let shown = serde_json::to_value(shown)?;
         assert_eq!(shown["state"], json!(status));
         let found = shown["result"].as_str().expect("a result");

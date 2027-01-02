@@ -20,15 +20,15 @@ test('a chat covers the places of the app, and what is within them does not', ()
 });
 
 test('what is opened from the list lies on top of it', () => {
-    expect(['/nanos/1', '/groups/2', '/nanos/new', '/import', '/search'].every(isOverList)).toBe(
-        true,
-    );
+    expect(
+        ['/nanos/1', '/groups/2', '/chats/3', '/nanos/new', '/import', '/search'].every(isOverList),
+    ).toBe(true);
     // They lead back to a chat, or somewhere else...
     expect(['/', '/pages/1', '/nanos/1/export', '/approvals'].some(isOverList)).toBe(false);
 });
 
 test('a finger pulls a chat away, but never a form', () => {
-    expect(['/nanos/1', '/groups/2'].every(canBePulled)).toBe(true);
+    expect(['/nanos/1', '/groups/2', '/chats/3'].every(canBePulled)).toBe(true);
     expect(['/nanos/new', '/groups/new', '/import', '/'].some(canBePulled)).toBe(false);
 });
 

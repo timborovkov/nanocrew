@@ -8,10 +8,10 @@ use laravel::time::Timestamp;
 
 use crate::actions::groups;
 use crate::actions::messaging::answers;
-use crate::models::{ChatId, ChatRead, Nano, Person, Run, RunStatus};
+use crate::models::{ChatId, ChatRead, Nano, Person, Run, RunStatus, SideChat};
 use crate::services::feed::{Audience, Feed, FeedEvent};
 
-/// The nanos of a space that finished something in their own chat since this person last looked: they said
+/// The nanos of a space that finished something in their main chat since this person last looked: they said
 /// something, or work for this person ended with news (`has_news`). What they say while they're still at it doesn't
 /// count yet, nor does what they do by themselves once a chat is quiet.
 pub async fn unread_nanos(space_id: u64, person: impl Into<Person>) -> laravel::Result<HashSet<u64>> {
@@ -34,7 +34,42 @@ pub async fn unread_nanos(space_id: u64, person: impl Into<Person>) -> laravel::
             ), '') > COALESCE(chat_reads.read_at, space_members.created_at)
             OR EXISTS (
                 SELECT 1 FROM runs
-                WHERE runs.user_id = {user_id} AND runs.nano_id = nanos.id AND runs.group_id IS NULL AND runs.guest_id IS NULL
+                WHERE runs.user_id = {user_id} AND runs.nano_id = nanos.id AND runs.group_id IS NULL
+                    AND runs.side_chat_id IS NULL AND runs.guest_id IS NULL
+                    AND runs.news_at > COALESCE(chat_reads.read_at, space_members.created_at)
+            )
+        )"
+    )
+    .select_as()
+    .await?;
+
+    Ok(ids.into_iter().map(|(id,)| id).collect())
+}
+
+/// The same for the other chats people opened with them. What a nano writes in one that someone else opened only stands
+/// out for whoever has looked at it before, or every chat of a colleague would stand out.
+pub async fn unread_side_chats(space_id: u64, person: impl Into<Person>) -> laravel::Result<HashSet<u64>> {
+    let user_id = person.into().id();
+    let ids: Vec<(u64,)> = db::query!(
+        "SELECT side_chats.id FROM side_chats
+        JOIN nanos ON nanos.id = side_chats.nano_id
+        JOIN space_members ON space_members.space_id = nanos.space_id AND space_members.user_id = {user_id}
+        LEFT JOIN chat_reads ON chat_reads.side_chat_id = side_chats.id AND chat_reads.user_id = {user_id}
+        WHERE nanos.space_id = {space_id} AND nanos.archived_at IS NULL AND side_chats.used_at IS NOT NULL AND (
+            ((side_chats.user_id = {user_id} OR chat_reads.id IS NOT NULL) AND COALESCE((
+                SELECT messages.created_at FROM agent_conversation_messages AS messages
+                LEFT JOIN runs ON runs.id = json_extract(messages.meta, '$.run_id')
+                WHERE messages.conversation_id = side_chats.conversation_id
+                    AND json_extract(messages.meta, '$.quiet') IS NULL
+                    AND messages.role = 'assistant'
+                    AND TRIM(messages.content, ' .*_`~#>' || char(10)) NOT IN ('', 'NO_RESPONSE')
+                    AND COALESCE(runs.status, '') NOT IN ('queued', 'running', 'waiting')
+                    AND COALESCE(runs.trigger, '') NOT IN ('learning', 'work_report')
+                ORDER BY messages.id DESC LIMIT 1
+            ), '') > COALESCE(chat_reads.read_at, space_members.created_at))
+            OR EXISTS (
+                SELECT 1 FROM runs
+                WHERE runs.user_id = {user_id} AND runs.side_chat_id = side_chats.id AND runs.guest_id IS NULL
                     AND runs.news_at > COALESCE(chat_reads.read_at, space_members.created_at)
             )
         )"
@@ -119,6 +154,20 @@ pub async fn read(chat: ChatId, space_id: u64, person: impl Into<Person>) -> lar
                 feed.publish(Audience::Person(person), FeedEvent::Changed { nano_id: id });
             }
         }
+        ChatId::Side(id) => {
+            let stood_out = unread_side_chats(space_id, person).await?.contains(&id);
+
+            ChatRead::update_or_create(
+                ChatRead::user_id.eq(user_id) & ChatRead::side_chat_id.eq(id),
+                create!(ChatRead { read_at: now, .. }),
+            )
+            .await?;
+
+            if stood_out && let Some(chat) = SideChat::find(id).await? {
+                let nano_id = chat.nano_id;
+                feed.publish(Audience::Person(person), FeedEvent::Changed { nano_id });
+            }
+        }
         ChatId::Group(id) => {
             let stood_out = unread_groups(space_id, person).await?.contains(&id);
 
@@ -144,6 +193,10 @@ pub async fn forget(person: Person, space_id: u64) -> laravel::Result<()> {
         .filter(ChatRead::user_id.eq(person.id()))
         .filter(db::raw!(
             "(nano_id IN (SELECT id FROM nanos WHERE space_id = {space_id})
+                OR side_chat_id IN (
+                    SELECT side_chats.id FROM side_chats JOIN nanos ON nanos.id = side_chats.nano_id
+                    WHERE nanos.space_id = {space_id}
+                )
                 OR group_id IN (SELECT id FROM groups WHERE space_id = {space_id}))"
         ))
         .delete()

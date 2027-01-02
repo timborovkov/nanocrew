@@ -8,7 +8,7 @@ use tokio::sync::broadcast::{self, Receiver, Sender};
 
 use crate::actions::transcripts::{Draft, ToolUse};
 use crate::actions::{computers, spaces};
-use crate::models::{Nano, Person};
+use crate::models::{Nano, Person, Room};
 use crate::services::sandbox::Sandbox;
 
 const BUFFERED_EVENTS: usize = 256;
@@ -65,18 +65,14 @@ pub enum FeedEvent {
     LoggedOut,
     /// What a nano is writing right now, before it's saved.
     Draft {
-        nano_id: u64,
-        /// The group it writes in, or None for its own chat.
-        group_id: Option<u64>,
-        /// Its subagent that writes it, or None for the nano itself.
-        subagent_id: Option<u64>,
+        #[serde(flatten)]
+        writer: Writer,
         draft: Draft,
     },
     /// What came to the last one that was sent, for a page that puts them together.
     DraftAdded {
-        nano_id: u64,
-        group_id: Option<u64>,
-        subagent_id: Option<u64>,
+        #[serde(flatten)]
+        writer: Writer,
         /// The version this adds to.
         after: u64,
         version: u64,
@@ -86,10 +82,20 @@ pub enum FeedEvent {
     },
 }
 
+/// Who writes a draft, and in which chat.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize)]
+pub struct Writer {
+    pub nano_id: u64,
+    #[serde(flatten)]
+    pub room: Room,
+    /// Its subagent that writes it, or None for the nano itself.
+    pub subagent_id: Option<u64>,
+}
+
 /// What one open page was sent of each draft. A draft has all of a step so far and comes many times a second, so
 /// after the first only what's new goes out.
 #[derive(Default)]
-pub struct Additions(HashMap<(u64, Option<u64>, Option<u64>), Sent>);
+pub struct Additions(HashMap<Writer, Sent>);
 
 struct Sent {
     version: u64,
@@ -100,13 +106,7 @@ struct Sent {
 
 impl Additions {
     pub fn shorten(&mut self, event: FeedEvent) -> laravel::Result<FeedEvent> {
-        let FeedEvent::Draft {
-            nano_id,
-            group_id,
-            subagent_id,
-            draft,
-        } = event
-        else {
+        let FeedEvent::Draft { writer, draft } = event else {
             return Ok(event);
         };
         let now = Sent {
@@ -121,13 +121,11 @@ impl Additions {
         };
         let added = self
             .0
-            .get(&(nano_id, group_id, subagent_id))
+            .get(&writer)
             .filter(|before| before.run_id == now.run_id && before.tools.len() <= now.tools.len())
             .and_then(|before| Some((before, now.text.strip_prefix(before.text.as_str())?)))
             .map(|(before, text)| FeedEvent::DraftAdded {
-                nano_id,
-                group_id,
-                subagent_id,
+                writer,
                 after: before.version,
                 version: now.version,
                 text: text.to_owned(),
@@ -139,14 +137,9 @@ impl Additions {
                     .map(|(place, tool)| (place, tool.clone()))
                     .collect(),
             });
-        self.0.insert((nano_id, group_id, subagent_id), now);
+        self.0.insert(writer, now);
 
-        Ok(added.unwrap_or(FeedEvent::Draft {
-            nano_id,
-            group_id,
-            subagent_id,
-            draft,
-        }))
+        Ok(added.unwrap_or(FeedEvent::Draft { writer, draft }))
     }
 }
 
@@ -275,15 +268,8 @@ impl Following {
             }
 
             return Ok(Some(match event {
-                FeedEvent::Draft {
-                    nano_id,
-                    group_id,
-                    subagent_id,
-                    draft,
-                } => FeedEvent::Draft {
-                    nano_id,
-                    group_id,
-                    subagent_id,
+                FeedEvent::Draft { writer, draft } => FeedEvent::Draft {
+                    writer,
                     draft: draft.seen_by(self.person),
                 },
                 event => event,

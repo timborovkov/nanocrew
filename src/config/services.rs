@@ -63,6 +63,11 @@ pub struct WorkConfig {
     /// with each step. See `ai::tool_catalog`.
     #[env("TOOLS_ON_DEMAND", default = true)]
     pub tools_on_demand: bool,
+
+    /// Whether people can open more chats with one nano. It's only for trying them out until all of it is there, and
+    /// goes away with #359.
+    #[env("MORE_CHATS", default = false)]
+    pub more_chats: bool,
 }
 
 #[derive(Debug, Clone, Section)]

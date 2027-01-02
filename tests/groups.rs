@@ -6,8 +6,8 @@ use app::actions::nanos::open_conversation;
 use app::actions::{chats, group_chats, groups, nano_choices, runs};
 use app::ai::NanoAgent;
 use app::models::{
-    ApprovalMode, Exchange, ExchangeStatus, Finding, Group, GroupMessage, Nano, Reviewed, Run, RunStatus, Seat, Skill,
-    Trigger, User,
+    ApprovalMode, Exchange, ExchangeStatus, Finding, Group, GroupMessage, Nano, Reviewed, Room, Run, RunStatus, Seat,
+    Skill, Trigger, User,
 };
 use app::services::runner::Runner;
 use app::services::sandbox::Sandbox;
@@ -330,7 +330,7 @@ async fn a_group_and_a_nanos_own_chat_are_separate(app: Application) -> laravel:
 }
 
 /// Leave a nano waiting with a card that asks for these tools.
-async fn wait_with(crew: &Crew, nano: &Nano, group_id: Option<u64>, tools: &[&str]) -> laravel::Result<()> {
+async fn wait_with(crew: &Crew, nano: &Nano, room: Room, tools: &[&str]) -> laravel::Result<()> {
     let review = tools.iter().map(|tool| Reviewed {
         call: (*tool).to_owned(),
         tool: (*tool).to_owned(),
@@ -359,7 +359,7 @@ async fn wait_with(crew: &Crew, nano: &Nano, group_id: Option<u64>, tools: &[&st
     create!(Run {
         nano: nano,
         user: &crew.user,
-        group_id: group_id,
+        room: room,
         trigger: Trigger::Message,
         status: RunStatus::Waiting,
         prompt: "Book it",
@@ -378,16 +378,16 @@ async fn the_sidebar_tells_a_question_from_a_browser_to_use(app: Application) ->
     let crew = crew().await?;
     let sidebar = async || app.get("/").acting_as(&crew.user).await.assert_inertia();
 
-    wait_with(&crew, &crew.pip, None, &["read_page", "request_takeover"]).await?;
-    wait_with(&crew, &crew.pip, Some(crew.group.id), &["request_takeover"]).await?;
+    wait_with(&crew, &crew.pip, Room::MAIN, &["read_page", "request_takeover"]).await?;
+    wait_with(&crew, &crew.pip, Room::group(crew.group.id), &["request_takeover"]).await?;
     sidebar()
         .await
         .equals("crew.0.status", "takeover")
         .equals("groups.0.status", "takeover");
 
     // Anything that needs a yes comes first...
-    wait_with(&crew, &crew.pip, None, &["request_takeover", "run_command"]).await?;
-    wait_with(&crew, &crew.scout, Some(crew.group.id), &["run_command"]).await?;
+    wait_with(&crew, &crew.pip, Room::MAIN, &["request_takeover", "run_command"]).await?;
+    wait_with(&crew, &crew.scout, Room::group(crew.group.id), &["run_command"]).await?;
     sidebar()
         .await
         .equals("crew.0.status", "waiting")

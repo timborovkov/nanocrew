@@ -7,8 +7,8 @@ use app::actions::nanos::open_conversation;
 use app::actions::{approvals, nano_choices, runs};
 use app::ai::RunFailure;
 use app::models::{
-    ApprovalMode, Effect, ModelConnection, Nano, Provider, Recording, RuleKind, Run, RunStatus, Screenshot, Subagent,
-    Trigger, User,
+    ApprovalMode, Effect, ModelConnection, Nano, Provider, Recording, Room, RuleKind, Run, RunStatus, Screenshot,
+    Subagent, Trigger, User,
 };
 use app::services::sandbox::{Action, Button, DESKTOP, Desk, Desktop, Sandbox, ScreenOf};
 use app::testing::settle;
@@ -554,6 +554,7 @@ async fn task_for_subagent(nano: &Nano, user: &User) -> laravel::Result<(Subagen
     })
     .await?;
     let subagent = create!(Subagent {
+        room: Room::MAIN,
         nano_id: nano.id,
         user_id: user.id,
         conversation_id: conversation_id,
@@ -561,6 +562,7 @@ async fn task_for_subagent(nano: &Nano, user: &User) -> laravel::Result<(Subagen
     })
     .await?;
     let run = create!(Run {
+        room: Room::MAIN,
         nano: nano,
         user_id: user.id,
         subagent_id: subagent.id,

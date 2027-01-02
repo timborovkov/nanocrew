@@ -18,7 +18,8 @@ import { useSearchKey } from '@/lib/chat-search';
 import { isSettings } from '@/lib/settings';
 import { useBar, useTheme } from '@/lib/theme';
 import { useDetectedTimezone } from '@/lib/timezone';
-import type { SharedProps } from '@/lib/types';
+import { isSideChat, nanoAt } from '@/lib/side-chats';
+import type { Nano, SharedProps } from '@/lib/types';
 import { useStack, WayBack } from '@/lib/use-stack';
 import { cn } from '@/lib/utils';
 import { useVisiting } from '@/lib/visiting';
@@ -29,15 +30,14 @@ import { useWarmPlaces } from '@/lib/warm';
  * colour, and nothing around it: everything that inherits one is styled again with it, and a press has to wait for that.
  */
 export default function AppLayout({ children }: { children: ReactNode }) {
-    const { url, props } = usePage<SharedProps>();
+    const { url, props } = usePage<SharedProps & { nano?: Nano }>();
     const visiting = useVisiting();
     const here = url.split('?')[0] ?? '';
     const path = visiting?.path ?? here;
     const stack = useStack(here, visiting);
-    const nanoAt = (address: string) =>
-        [...props.crew, ...props.archived].find(({ id }) => address === `/nanos/${id}`);
-    const nano = nanoAt(path);
-    const shown = nanoAt(here);
+    const nano = nanoAt(path, props);
+    // A chat that was just opened, or is an archived nano's, isn't in the list...
+    const shown = nanoAt(here, props) ?? (isSideChat(here) ? props.nano : undefined);
     const group = props.groups.find(({ id }) => path === `/groups/${id}`);
     // The settings keep their own tabs...
     const isWithinSettings = isSettings(path) && isSettings(here);

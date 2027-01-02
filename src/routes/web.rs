@@ -23,10 +23,11 @@ use crate::http::handlers::{
     queued_places, queues, readings, recordings, registered_apps, registrations, restored_memories, restored_records,
     restored_tasks, routine_github, routine_owners, routine_runs, routine_webhooks, routines, saved_logins, screens,
     screenshots, search_settings, searches, sent_messages, sessions, settings, setups, shared_memories, shares,
-    skill_imports, skill_settings, skill_updates, skill_vouches, skills, space_invites, space_members, spaces,
-    spending_limits, sso_accounts, sso_confirmations, sso_logins, sso_settings, starter_skills, stops, subagent_stops,
-    tailnets, task_comments, task_moves, tasks, telegram_accounts, telegram_bots, telegram_codes, terminals, tidying,
-    timezones, uploads, usage, videos, voice_settings, vouches, waiting_mails, watches, welcome, work_histories,
+    side_chats, skill_imports, skill_settings, skill_updates, skill_vouches, skills, space_invites, space_members,
+    spaces, spending_limits, sso_accounts, sso_confirmations, sso_logins, sso_settings, starter_skills, stops,
+    subagent_stops, tailnets, task_comments, task_moves, tasks, telegram_accounts, telegram_bots, telegram_codes,
+    terminals, tidying, timezones, uploads, usage, videos, voice_settings, vouches, waiting_mails, watches, welcome,
+    work_histories,
 };
 use crate::http::middleware::{
     know_guest, limit_challenges, limit_confirmations, limit_joins, limit_pictures, limit_visits, refuse_nanos_browser,
@@ -95,6 +96,13 @@ pub fn routes(route: &mut Router) {
             });
         route.get("/nanos/{nano}", nanos::show);
         route.patch("/nanos/{nano}", nanos::update);
+        route.post("/nanos/{nano}/chats", side_chats::store);
+        route.get("/chats/{side_chat}", side_chats::show);
+        route.patch("/chats/{side_chat}", side_chats::update);
+        route.delete("/chats/{side_chat}", side_chats::destroy);
+        route.post("/chats/{side_chat}/stop", stops::side_chat);
+        route.post("/chats/{side_chat}/queue", queues::side_chat);
+        route.post("/chats/{side_chat}/read", chat_reads::side_chat);
         route
             .post("/nanos/{nano}/picture", nano_pictures::store)
             .middleware(LimitUploads::megabytes(nano_pictures::MAX_REQUEST_MEGABYTES));
@@ -114,6 +122,9 @@ pub fn routes(route: &mut Router) {
 
         route
             .post("/nanos/{nano}/messages", messages::store)
+            .middleware(LimitUploads::megabytes(messages::MAX_REQUEST_MEGABYTES));
+        route
+            .post("/chats/{side_chat}/messages", messages::side_chat)
             .middleware(LimitUploads::megabytes(messages::MAX_REQUEST_MEGABYTES));
         route.get("/nanos/{nano}/uploads/{upload}", uploads::show);
         route.get("/approvals", approval_queue::index);
@@ -136,6 +147,9 @@ pub fn routes(route: &mut Router) {
         // Reading aloud costs whoever listens, and a provider gets a minute for each piece...
         route
             .post("/nanos/{nano}/readings", readings::store)
+            .middleware(Throttle::per_minute(30).bucket("readings"));
+        route
+            .post("/chats/{side_chat}/readings", readings::side_chat)
             .middleware(Throttle::per_minute(30).bucket("readings"));
         route
             .post("/groups/{group}/readings", readings::group)
@@ -626,6 +640,7 @@ pub fn routes(route: &mut Router) {
     // Answers guests itself, so logging in never lands someone on a stream...
     route.get("/feed", feed::show);
     route.get("/nanos/{nano}/watch", watches::nano);
+    route.get("/chats/{side_chat}/watch", watches::side_chat);
     route.get("/groups/{group}/watch", watches::group);
     route.get("/approvals/watch", watches::approvals);
 

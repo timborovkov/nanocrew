@@ -365,6 +365,7 @@ async fn called_since(nano: &Nano, message_id: u64, tools: &[&str]) -> laravel::
         "SELECT COUNT(*) FROM agent_conversation_messages AS messages, json_each({tools}) AS tools
         WHERE messages.conversation_id IN (
             SELECT conversation_id FROM nanos WHERE id = {nano_id}
+            UNION ALL SELECT conversation_id FROM side_chats WHERE nano_id = {nano_id}
             UNION ALL SELECT conversation_id FROM seats WHERE nano_id = {nano_id}
             UNION ALL SELECT conversation_id FROM subagents WHERE nano_id = {nano_id}
         ) AND messages.id > {message_id}
@@ -457,6 +458,8 @@ pub struct Elsewhere {
     pub call: PendingApproval,
     /// Whether it came from the owner's own words, with nothing from outside in sight.
     pub is_owners: bool,
+    /// Whether only one of the two is in a side chat, or each in another one. What's answered there never gets here.
+    pub is_apart: bool,
     /// Which version of a connected tool it's for.
     pub version: Option<String>,
 }
@@ -485,6 +488,7 @@ pub async fn elsewhere(nano: &Nano, run: &Run) -> laravel::Result<Vec<Elsewhere>
                 version: approvals::version_asked_about(&other, &call.id),
                 call,
                 is_owners,
+                is_apart: other.room.in_side() != run.room.in_side(),
             }));
         }
     }

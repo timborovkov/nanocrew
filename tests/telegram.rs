@@ -9,7 +9,7 @@ use app::actions::{chats, goals, groups, members, nano_choices, page_links, rout
 use app::ai::NanoAgent;
 use app::models::{
     ApprovalMode, Exchange, ExchangeStatus, FieldKind, Goal, GoalStatus, McpServer, McpTool, MessageRequest,
-    ModelConnection, Nano, Page, Provider, Question, QuestionStatus, Record, Run, RunStatus, ServerKind, Skill,
+    ModelConnection, Nano, Page, Provider, Question, QuestionStatus, Record, Room, Run, RunStatus, ServerKind, Skill,
     SpaceMember, TelegramAccount, TelegramBot, TelegramOutgoing, Trigger, User,
 };
 use app::services::api::Operation;
@@ -2012,7 +2012,7 @@ async fn news_about_a_question_has_buttons_unless_it_is_private(app: Application
     assert_eq!(telegram.told(), "Sent");
     assert_eq!(telegram.last_text(), "Scout\nRed it is.");
     let run = runs_of(&scout).await?.pop().expect("a run");
-    assert_eq!((run.trigger, run.group_id), (Trigger::Group, Some(group.id)));
+    assert_eq!((run.trigger, run.room), (Trigger::Group, Room::group(group.id)));
     assert_eq!(runs_of(&ada).await?.len(), 0);
 
     Ok(())
@@ -3907,7 +3907,7 @@ async fn a_group_never_brings_up_what_was_not_read_yet(app: Application) -> lara
     let (user, nano) = install(true).await?;
     link(&nano, ADA).await?;
     // It ended before the nano got to it...
-    let work = runs::Work::new(&user, Trigger::Message, "My salary is 100");
+    let work = runs::Work::new(Room::MAIN, &user, Trigger::Message, "My salary is 100");
     let mut unread = runs::save(&nano, &work, &[]).await?;
     update!(unread {
         status: RunStatus::Failed

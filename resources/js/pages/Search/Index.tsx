@@ -132,7 +132,9 @@ function asText(value: FormDataEntryValue | null): string {
 
 function Result({ found, place }: { found: Found; place: Place }) {
     const writer = writerOf(found, place);
-    const about = [place.space, place.archived && 'Archived'].filter(Boolean).join(', ');
+    const about = [place.with && `with ${place.with}`, place.space, place.archived && 'Archived']
+        .filter(Boolean)
+        .join(', ');
 
     return (
         <Link

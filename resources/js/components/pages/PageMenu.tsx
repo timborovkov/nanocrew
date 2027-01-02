@@ -1,4 +1,4 @@
-import { Link, router } from '@inertiajs/react';
+import { Link, router, usePage } from '@inertiajs/react';
 import {
     AppWindowIcon,
     EllipsisIcon,
@@ -41,6 +41,7 @@ import { onItsOwn } from '@/lib/artifacts';
 import { togglePagePin } from '@/lib/page-pins';
 import { reveal } from '@/lib/reveal';
 import { orSay } from '@/lib/saves';
+import type { OpenedSideChat } from '@/lib/types';
 
 interface Props {
     page: { id: number; title: string; pinned: boolean };
@@ -54,6 +55,9 @@ interface Props {
 /** Open what a nano made as an app, pin it, rename it or delete it. */
 export default function PageMenu({ page, mayManage, onError, children }: Props) {
     const [open, setOpen] = useState<'rename' | 'delete' | null>(null);
+    const { sideChat } = usePage<{ sideChat?: OpenedSideChat | null }>().props;
+    // Back to the chat it's listed beside...
+    const from = sideChat ? `?side_chat=${sideChat.id}` : '';
 
     return (
         <>
@@ -116,7 +120,7 @@ export default function PageMenu({ page, mayManage, onError, children }: Props) 
                             variant="destructive"
                             onClick={() => {
                                 setOpen(null);
-                                router.delete(`/pages/${page.id}`, {
+                                router.delete(`/pages/${page.id}${from}`, {
                                     preserveScroll: true,
                                     ...orSay(onError),
                                 });

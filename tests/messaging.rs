@@ -6,7 +6,7 @@ use app::actions::nanos::open_conversation;
 use app::actions::questions;
 use app::actions::runs;
 use app::ai::NanoAgent;
-use app::models::{MessageRequest, Nano, Run, RunStatus, TelegramAccount, TelegramOutgoing, Trigger, User};
+use app::models::{MessageRequest, Nano, Room, Run, RunStatus, TelegramAccount, TelegramOutgoing, Trigger, User};
 use app::services::sandbox::Sandbox;
 use app::testing::{owner, settle};
 use laravel::ai::{Agent, Reply};
@@ -24,7 +24,7 @@ async fn nano() -> laravel::Result<Nano> {
 
 /// Send a nano a message from somewhere that isn't Telegram, and let it finish.
 async fn write(nano: &Nano, text: &str) -> laravel::Result<Run> {
-    let work = runs::Work::new(owner(nano).await?, Trigger::Message, text);
+    let work = runs::Work::new(Room::MAIN, owner(nano).await?, Trigger::Message, text);
     let run = db::transaction(async |_tx| {
         let run = runs::save(nano, &work, &[]).await?;
         create!(MessageRequest { run_id: run.id }).await?;
@@ -100,8 +100,18 @@ async fn one_run_answers_every_place_it_was_asked_from(app: Application) -> lara
 
         // The second message joins the work on the first...
         let [first, second] = db::transaction(async |_tx| {
-            let first = runs::save(&nano, &runs::Work::new(person, Trigger::Message, "Look"), &[]).await?;
-            let second = runs::save(&nano, &runs::Work::new(person, Trigger::Message, "Here too"), &[]).await?;
+            let first = runs::save(
+                &nano,
+                &runs::Work::new(Room::MAIN, person, Trigger::Message, "Look"),
+                &[],
+            )
+            .await?;
+            let second = runs::save(
+                &nano,
+                &runs::Work::new(Room::MAIN, person, Trigger::Message, "Here too"),
+                &[],
+            )
+            .await?;
 
             for (run, is_telegrams) in [(&first, telegram_came_first), (&second, !telegram_came_first)] {
                 create!(MessageRequest {
@@ -247,7 +257,7 @@ async fn what_a_run_asks_can_be_shown_anywhere(app: Application) -> laravel::Res
     assert!(said.is_some_and(|so_far| so_far.said.is_empty()));
 
     // A stop ends that work, and it's an answer without words.
-    runs::stop(&nano, owner(&nano).await?).await?;
+    runs::stop(&nano, Room::MAIN, owner(&nano).await?).await?;
     let run = Run::find_or_fail(run.id).await?;
     assert_eq!(run.status, RunStatus::Stopped);
     let given = answer(&run, &nano).await?.expect("an answer");

@@ -6,12 +6,14 @@ use app::actions::mail::{accounts, inbox, mailbox, others, outbox};
 use app::actions::messaging::asked::{self, Part};
 use app::actions::nanos::open_conversation;
 use app::actions::runs::Answer;
-use app::actions::{approvals, chats, members, nano_choices, routine_runs, runs, subagents, uploads};
+use app::actions::{
+    approvals, chats, groups, members, nano_choices, routine_runs, runs, side_chats, subagents, uploads,
+};
 use app::ai::NanoAgent;
 use app::models::{
-    ApprovalMode, FromOthers, IncomingMail, KeptMail, MailAccount, MailCode, MailInbox, Mailbox, MessageRequest, Nano,
-    Notify, OutgoingMail, Person, Proven, PushMessage, Routine, Run, RunStatus, SentMail, Skill, Space, SpaceMember,
-    SubagentKind, Trigger, User, WaitingMail,
+    ApprovalMode, ChatId, FromOthers, IncomingMail, KeptMail, MailAccount, MailCode, MailInbox, Mailbox,
+    MessageRequest, Nano, Notify, OutgoingMail, Person, Proven, PushMessage, Room, Routine, Run, RunStatus, SentMail,
+    Skill, Space, SpaceMember, SubagentKind, Trigger, User, WaitingMail,
 };
 use app::services::mail::message::Mail;
 use app::services::mail::room::Mailroom;
@@ -1467,6 +1469,7 @@ async fn a_subagent_of_a_mail_goes_by_the_same_rules(app: Application) -> larave
 
     for (trigger, is_mail) in [(Trigger::Message, false), (Trigger::Mail, true)] {
         let run = create!(Run {
+            room: Room::MAIN,
             nano: &nano,
             user_id: user.id,
             trigger: trigger,
@@ -1485,6 +1488,7 @@ async fn a_subagent_of_a_mail_goes_by_the_same_rules(app: Application) -> larave
             .await?;
         // What it says comes back in a run like this...
         let report = create!(Run {
+            room: Room::MAIN,
             nano: &nano,
             user_id: user.id,
             trigger: Trigger::Report,
@@ -2046,7 +2050,7 @@ async fn a_nano_hears_of_a_change_in_a_step_that_was_cut_off(app: Application) -
         shown.contains("We open at nine.") && !shown.contains(WRITTEN),
         "{shown}"
     );
-    runs::stop(&home.nano, Person::from(&home.user)).await?;
+    runs::stop(&home.nano, Room::MAIN, Person::from(&home.user)).await?;
     settle(&home.nano).await?;
     runs::enqueue(&home.nano, &home.user, Trigger::Message, "What did you write?").await?;
     let sent = home.go_round(&app).await?;
@@ -2595,6 +2599,20 @@ async fn nobody_outside_gets_a_mail_twice(app: Application) -> laravel::Result<(
     Ok(())
 }
 
+/// Let this person's browser hear what happens.
+async fn turn_on_notifications(app: &Application, user: &User) {
+    app.post("/settings/notifications/devices")
+        .acting_as(user)
+        .json(json!({
+            "endpoint": "https://push.test/send/abc",
+            "key": "BCVxsr7N_eNgVRqvHtD0zTZsEc6-VV-JvLexhqUzORcxaOzi6-AYWXvTBHm4bjyPjs7Vd8pZGH6SRpkNtoIAiw4",
+            "auth": "BTBZMqHH6r4Tts7J_aSIgg",
+            "device": "Firefox on Linux",
+        }))
+        .await
+        .assert_redirect();
+}
+
 /// What this person's browser was told, oldest first. It's gone after that.
 async fn heard() -> laravel::Result<Vec<Value>> {
     let messages = PushMessage::query().order_by(PushMessage::id.asc()).get().await?;
@@ -2614,16 +2632,7 @@ async fn someone_hears_once_that_a_mail_did_not_get_out(app: Application) -> lar
         private_notifications: false
     })
     .await?;
-    app.post("/settings/notifications/devices")
-        .acting_as(&user)
-        .json(json!({
-            "endpoint": "https://push.test/send/abc",
-            "key": "BCVxsr7N_eNgVRqvHtD0zTZsEc6-VV-JvLexhqUzORcxaOzi6-AYWXvTBHm4bjyPjs7Vd8pZGH6SRpkNtoIAiw4",
-            "auth": "BTBZMqHH6r4Tts7J_aSIgg",
-            "device": "Firefox on Linux",
-        }))
-        .await
-        .assert_redirect();
+    turn_on_notifications(&app, &user).await;
     take_from_others(&app, &user, &home.nano, "kept").await;
     let_them_write(&app, &home, 20).await;
     let to = address_of(&home.nano).await?;
@@ -2690,6 +2699,71 @@ async fn someone_hears_once_that_a_mail_did_not_get_out(app: Application) -> lar
     home.provider.now().refuses_recipient = Some("550 Never\r\n");
     assert!(home.go_round(&app).await?.is_empty());
     assert_eq!(heard().await?, Vec::<Value>::new());
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_mail_that_did_not_get_out_leads_to_the_chat_it_was_written_in(app: Application) -> laravel::Result<()> {
+    let home = home(&app).await?;
+    let mut user = home.user.clone();
+    update!(user {
+        private_notifications: false
+    })
+    .await?;
+    turn_on_notifications(&app, &user).await;
+    take_from_others(&app, &user, &home.nano, "kept").await;
+    let_them_write(&app, &home, 20).await;
+    let question =
+        from_stranger(&address_of(&home.nano).await?, "Opening hours", "When do you open?").sign(&home.other_key);
+    home.hear(&app, &question).await?;
+    let mugs = side_chats::open(&home.nano, &user).await?;
+    let path = format!("/chats/{}", mugs.id);
+    let there = groups::present(&home.nano, ChatId::Side(mugs.id))
+        .await?
+        .expect("the nano there");
+
+    for (tool, call) in [
+        ("write_mail", letter(&[SHOP])),
+        ("answer_mail", json!({ "id": 1, "to": STRANGER, "text": "At nine." })),
+    ] {
+        let _model = NanoAgent::fake()
+            .script([Reply::call(tool, call), Reply::text("Sent.")])
+            .prevent_stray_prompts();
+        app.post(format!("{path}/messages"))
+            .acting_as(&user)
+            .json(json!({ "message": "Mugs" }))
+            .await
+            .assert_redirect();
+        settle(&home.nano).await?;
+        let shown: Value = serde_json::from_str(&chat(&there).await?)?;
+        let card = &shown["cards"][0];
+        app.post(format!("/nanos/{}/approvals", home.nano.id))
+            .acting_as(&user)
+            .json(json!({
+                "message_id": card["message_id"],
+                "calls": [first(card)],
+                "approve": true,
+                "always": false,
+            }))
+            .await
+            .assert_redirect();
+        settle(&home.nano).await?;
+        heard().await?;
+        home.provider.now().refuses_recipient = Some("550 Never\r\n");
+        assert!(home.go_round(&app).await?.is_empty());
+        home.provider.now().refuses_recipient = None;
+
+        let told = heard().await?;
+        assert_eq!(told.len(), 1, "{told:?}");
+        assert_eq!(told[0]["url"], path);
+        assert_eq!(told[0]["title"], "Ada’s mail from “Mugs” may not have arrived");
+    }
+
+    // With the chat gone, the nano's main one has to do...
+    let mail = last_sent().await?;
+    app.delete(&path).acting_as(&user).await.assert_redirect();
+    assert_eq!(SentMail::find_or_fail(mail.id).await?.side_chat_id, None);
 
     Ok(())
 }

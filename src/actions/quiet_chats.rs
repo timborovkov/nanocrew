@@ -10,8 +10,8 @@ use laravel::time::{SignedDuration, Timestamp};
 use crate::actions::delegation::{self, Aftermath};
 use crate::actions::messaging::answers;
 use crate::actions::runs::Place;
-use crate::actions::{learning, routine_runs, runs, spaces, spending, work_history};
-use crate::models::{Nano, Person, Run, RunStatus, Trigger};
+use crate::actions::{groups, learning, routine_runs, runs, spaces, spending, work_history};
+use crate::models::{ChatId, Nano, Person, Room, Run, RunStatus, Trigger};
 
 /// How long nothing may have happened in a chat before its nano looks back.
 const QUIET_FOR: SignedDuration = SignedDuration::from_mins(10);
@@ -58,10 +58,16 @@ async fn look_back_if_due(nano: &Nano) -> laravel::Result<()> {
     let is_added = db::transaction(async |_tx| {
         // One after the other, so a report is about the work and not about what was learned from it...
         for why in Trigger::LOOKS_BACK {
-            if let Some(person) = whose_turn(nano, why).await? {
-                add(nano, person, why).await?;
+            for chat in chats_of(nano).await? {
+                let Some(here) = groups::present(nano, chat).await? else {
+                    continue;
+                };
 
-                return Ok(true);
+                if let Some(person) = whose_turn(&here, chat, why).await? {
+                    add(nano, chat, person, why).await?;
+
+                    return Ok(true);
+                }
             }
         }
 
@@ -76,28 +82,44 @@ async fn look_back_if_due(nano: &Nano) -> laravel::Result<()> {
     Ok(())
 }
 
-/// Have a nano look back at what it did for someone, whether or not it's time for that.
+/// Its main chat, and each other one where something happened lately.
+async fn chats_of(nano: &Nano) -> laravel::Result<Vec<ChatId>> {
+    let (nano_id, since) = (nano.id, laravel::now().timestamp() - RECENT);
+    let others: Vec<(u64,)> = db::query!(
+        "SELECT id FROM side_chats
+        WHERE nano_id = {nano_id}
+            AND EXISTS (SELECT 1 FROM runs WHERE runs.side_chat_id = side_chats.id AND runs.updated_at >= {since})
+        ORDER BY id"
+    )
+    .select_as()
+    .await?;
+
+    Ok(std::iter::once(ChatId::Nano(nano.id))
+        .chain(others.into_iter().map(|(id,)| ChatId::Side(id)))
+        .collect())
+}
+
+/// Have a nano look back at what it did for someone in its main chat, whether or not it's time for that.
 pub async fn look_back(nano: &Nano, person: impl Into<Person>, why: Trigger) -> laravel::Result<()> {
-    add(nano, person.into(), why).await?;
+    add(nano, ChatId::Nano(nano.id), person.into(), why).await?;
 
     runs::start(nano).await
 }
 
-async fn add(nano: &Nano, person: Person, why: Trigger) -> laravel::Result<Run> {
+async fn add(nano: &Nano, chat: ChatId, person: Person, why: Trigger) -> laravel::Result<Run> {
     let place = Place {
         may_pass: true,
-        ..Place::default()
+        ..Place::in_room(Room::of(chat).unwrap_or(Room::MAIN))
     };
 
     runs::add(nano, person, why, prompt(why), place).await
 }
 
-/// Whose work in its own chat a nano should look back at now.
-async fn whose_turn(nano: &Nano, why: Trigger) -> laravel::Result<Option<Person>> {
+/// Whose work in one of its own chats a nano should look back at now. It's loaded for that chat.
+async fn whose_turn(nano: &Nano, chat: ChatId, why: Trigger) -> laravel::Result<Option<Person>> {
     let latest = Run::query()
         .filter(Run::nano_id.eq(nano.id))
-        .filter(Run::group_id.is_null())
-        .filter(Run::nanos_own())
+        .filter(Run::in_conversation(chat))
         .filter(Run::trigger.ne(Trigger::Routine))
         .order_by(Run::id.desc())
         .limit(LATEST_RUNS)
@@ -113,6 +135,7 @@ async fn whose_turn(nano: &Nano, why: Trigger) -> laravel::Result<Option<Person>
         return Ok(None);
     }
 
+    // Its chats take turns, so one that's busy anywhere has no time for this...
     let mut unfinished = runs::unfinished(vec![nano.id]).await?;
     // What guests have it do is beside its chat...
     unfinished.retain(|run| run.guest_id.is_none());
@@ -133,7 +156,7 @@ async fn whose_turn(nano: &Nano, why: Trigger) -> laravel::Result<Option<Person>
         seen.push(person);
 
         // It isn't over while it waits for them...
-        if !unfinished.iter().any(|run| Person::from(run) == person) && is_due(nano, person, why).await? {
+        if !unfinished.iter().any(|run| Person::from(run) == person) && is_due(nano, chat, person, why).await? {
             return Ok(Some(person));
         }
     }
@@ -141,9 +164,10 @@ async fn whose_turn(nano: &Nano, why: Trigger) -> laravel::Result<Option<Person>
     Ok(None)
 }
 
-async fn is_due(nano: &Nano, person: Person, why: Trigger) -> laravel::Result<bool> {
+async fn is_due(nano: &Nano, chat: ChatId, person: Person, why: Trigger) -> laravel::Result<bool> {
     let looks = Run::query()
         .filter(Run::nano_id.eq(nano.id))
+        .filter(Run::in_conversation(chat))
         .filter(Run::user_id.eq(person.id()))
         .filter(Run::trigger.eq(why))
         .order_by(Run::id.desc());
@@ -155,8 +179,8 @@ async fn is_due(nano: &Nano, person: Person, why: Trigger) -> laravel::Result<bo
         .await?
         .map_or(0, |run| run.id);
 
-    Ok(messages_since(nano, person, latest).await? > 0
-        && messages_since(nano, person, whole).await? >= worth_a_look(why)
+    Ok(messages_since(nano, chat, person, latest).await? > 0
+        && messages_since(nano, chat, person, whole).await? >= worth_a_look(why)
         && is_wanted(nano, person, why).await?
         && spaces::role(person, nano.space_id).await?.is_some()
         && spending::hold_on(nano, person).await?.is_none())
@@ -169,16 +193,17 @@ async fn is_wanted(nano: &Nano, person: Person, why: Trigger) -> laravel::Result
     }
 }
 
-/// How many messages came of a person's work in a nano's own chat after a run. What routines did there has
+/// How many messages came of a person's work in one of a nano's own chats after a run. What routines did there has
 /// instructions of its own.
-async fn messages_since(nano: &Nano, person: Person, run_id: u64) -> laravel::Result<u64> {
+async fn messages_since(nano: &Nano, chat: ChatId, person: Person, run_id: u64) -> laravel::Result<u64> {
+    let side_chat_id = Room::of(chat).and_then(Room::in_side);
     let (nano_id, user_id, conversation_id) = (nano.id, person.id(), nano.conversation_id.as_str());
 
     // The `+` lets the index find the messages of each run, as in `Transcript::load`...
     let count = db::query!(
         "SELECT COUNT(*) FROM (
             SELECT id FROM runs WHERE nano_id = {nano_id} AND id > {run_id} AND user_id = {user_id}
-            AND group_id IS NULL AND subagent_id IS NULL AND guest_id IS NULL AND trigger NOT IN ('routine', 'learning', 'work_report')
+            AND group_id IS NULL AND side_chat_id IS {side_chat_id} AND subagent_id IS NULL AND guest_id IS NULL AND trigger NOT IN ('routine', 'learning', 'work_report')
             ORDER BY id DESC LIMIT {LATEST_RUNS}
         ) AS work CROSS JOIN agent_conversation_messages AS messages
         ON messages.conversation_id = {conversation_id} AND json_extract(messages.meta, '$.run_id') = +work.id"

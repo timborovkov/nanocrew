@@ -6,7 +6,7 @@ use laravel::model::{create, update};
 
 use crate::actions::devices::Login;
 use crate::actions::{subagents, uploads};
-use crate::models::{Nano, Person, Role, Run, RunStatus, SpaceMember, Subagent, SubagentKind, Trigger, User};
+use crate::models::{Nano, Person, Role, Room, Run, RunStatus, SpaceMember, Subagent, SubagentKind, Trigger, User};
 use crate::services::runner::Runner;
 
 /// How often to look whether a nano is done. A minute in all, which is far longer than it takes, because the machine
@@ -80,6 +80,7 @@ pub fn space_of(user: &User) -> u64 {
 pub async fn hand_off(nano: &Nano, name: &str, task: &str) -> laravel::Result<Subagent> {
     let mut run = create!(Run {
         nano: nano,
+        room: Room::MAIN,
         user_id: nano.creator_id,
         trigger: Trigger::Message,
         status: RunStatus::Running,
@@ -145,6 +146,7 @@ pub async fn settle_all() -> laravel::Result<()> {
 pub async fn hear(nano: &Nano, user: &User, said: &str) -> laravel::Result<()> {
     let run = create!(Run {
         nano: nano,
+        room: Room::MAIN,
         user_id: user.id,
         trigger: Trigger::Meeting,
         status: RunStatus::Completed,

@@ -9,7 +9,7 @@ use serde::Serialize;
 
 use crate::actions::delegation::{Aftermath, plain};
 use crate::actions::{coding_sessions, pull_requests, runs, shared_files, spaces};
-use crate::models::{AwaitedCommand, Nano, Person, Run, Trigger, User};
+use crate::models::{AwaitedCommand, Nano, Person, Room, Run, Trigger, User};
 use crate::services::runner::Runner;
 use crate::services::sandbox::{CommandOutput, Sandbox};
 
@@ -23,7 +23,7 @@ pub async fn wait(nano: &Nano, run_id: Option<u64>, command: &str, what: &str) -
     let elsewhere = || {
         laravel::abort_with(
             422,
-            "You can't be woken for it here, only in your own chat with your owner. Wait for it with `wait`.",
+            "You can't be woken for it here, only in a chat with just your owner. Wait for it with `wait`.",
         )
     };
 
@@ -32,8 +32,7 @@ pub async fn wait(nano: &Nano, run_id: Option<u64>, command: &str, what: &str) -
         let run = shared_files::still_running(run_id.ok_or_else(elsewhere)?).await?;
 
         // Elsewhere someone expects its answer from this very turn...
-        if run.group_id.is_some() || !run.is_nanos_own() || run.exchange_id.is_some() || run.trigger == Trigger::Routine
-        {
+        if !run.is_in_own_chat() || run.exchange_id.is_some() || run.trigger == Trigger::Routine {
             return Err(elsewhere());
         }
 
@@ -49,6 +48,7 @@ pub async fn wait(nano: &Nano, run_id: Option<u64>, command: &str, what: &str) -
         create!(AwaitedCommand {
             nano_id: nano.id,
             user_id: run.user_id,
+            side_chat_id: run.room.in_side(),
             chain: run.chain.as_str(),
             command: command,
             what: what,
@@ -71,9 +71,9 @@ pub async fn heard(nano: &Nano, command: &str) -> laravel::Result<()> {
     Ok(())
 }
 
-/// This person said stop. The commands still have to end, once that's saved.
-pub async fn stopped(nano: &Nano, person: Person, spared: Option<&str>) -> laravel::Result<Aftermath> {
-    let mut awaited = theirs(nano, person).get().await?;
+/// This person said stop in one of the nano's chats. The commands still have to end, once that's saved.
+pub async fn stopped(nano: &Nano, room: Room, person: Person, spared: Option<&str>) -> laravel::Result<Aftermath> {
+    let mut awaited = theirs(nano, room, person).get().await?;
     awaited.retain(|awaited| spared != Some(awaited.chain.as_str()));
 
     ending(awaited).await
@@ -150,9 +150,18 @@ pub async fn end(nano: &Nano, command: &str) {
     }
 }
 
-/// Whether the nano goes on for this person by itself.
-pub async fn has_any(nano: &Nano, person: Person) -> laravel::Result<bool> {
-    theirs(nano, person).exists().await
+/// What everyone's commands in one of a nano's chats are part of.
+pub async fn chains_in(nano: &Nano, room: Room) -> laravel::Result<Vec<String>> {
+    AwaitedCommand::query()
+        .filter(AwaitedCommand::nano_id.eq(nano.id))
+        .filter(AwaitedCommand::side_chat_id.eq(room.in_side()))
+        .pluck(AwaitedCommand::chain)
+        .await
+}
+
+/// Whether the nano goes on for this person by itself in that chat.
+pub async fn has_any(nano: &Nano, room: Room, person: Person) -> laravel::Result<bool> {
+    theirs(nano, room, person).exists().await
 }
 
 /// Something in the background that the nano goes on after.
@@ -164,8 +173,11 @@ pub struct Shown {
     pub computer: Option<String>,
 }
 
-pub async fn shown(nano: &Nano, viewer: Person) -> laravel::Result<Vec<Shown>> {
-    let awaited = theirs(nano, viewer).order_by(AwaitedCommand::id.asc()).get().await?;
+pub async fn shown(nano: &Nano, room: Room, viewer: Person) -> laravel::Result<Vec<Shown>> {
+    let awaited = theirs(nano, room, viewer)
+        .order_by(AwaitedCommand::id.asc())
+        .get()
+        .await?;
 
     Ok(awaited
         .into_iter()
@@ -177,9 +189,10 @@ pub async fn shown(nano: &Nano, viewer: Person) -> laravel::Result<Vec<Shown>> {
         .collect())
 }
 
-fn theirs(nano: &Nano, person: Person) -> db::Builder<AwaitedCommand> {
+fn theirs(nano: &Nano, room: Room, person: Person) -> db::Builder<AwaitedCommand> {
     waiting()
         .filter(AwaitedCommand::nano_id.eq(nano.id))
+        .filter(AwaitedCommand::side_chat_id.eq(room.in_side()))
         .filter(AwaitedCommand::user_id.eq(person.id()))
 }
 
@@ -294,7 +307,7 @@ async fn wake(nano: &Nano, awaited: &AwaitedCommand, outcome: &str) -> laravel::
         };
         let place = runs::Place {
             chain: awaited.chain.clone(),
-            ..runs::Place::default()
+            ..runs::Place::in_room(awaited.side_chat_id.map_or(Room::MAIN, Room::side))
         };
         let person = User::find_or_fail(awaited.user_id).await?;
         let mut run = runs::add(nano, &person, Trigger::Command, &prompt, place).await?;

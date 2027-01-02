@@ -108,6 +108,7 @@ pub mod runs;
 pub mod search;
 pub mod shared_files;
 pub mod sheets;
+pub mod side_chats;
 pub mod sign_ins;
 pub mod skill_imports;
 pub mod skills;

@@ -14,7 +14,9 @@ use uuid::Uuid;
 use crate::actions::awaited_commands::Shown;
 use crate::actions::delegation::Aftermath;
 use crate::actions::own_computers;
-use crate::models::{AskedComputer, CheckResult, Nano, OwnCommand, OwnCommandState, OwnComputer, Person, Run, Trigger};
+use crate::models::{
+    AskedComputer, CheckResult, Nano, OwnCommand, OwnCommandState, OwnComputer, Person, Room, Run, Trigger,
+};
 use crate::services::own_computers::Lines;
 use crate::services::own_computers::protocol::{Report, Start, State, ToComputer};
 
@@ -27,9 +29,9 @@ const ANSWERS_WITHIN: Duration = Duration::from_secs(5);
 /// What a computer can send is limited too, but not by us.
 const MOST_CHARS: usize = 70_000;
 
-/// Whether nanos can use these computers in a run: in their own chat with someone, and in that person's routines.
+/// Whether nanos can use these computers in a run: in their own chats with someone, and in that person's routines.
 pub fn can_run(run: &Run) -> bool {
-    run.group_id.is_none() && run.is_nanos_own() && run.exchange_id.is_none() && !run.trigger.looks_back()
+    run.is_in_own_chat() && run.exchange_id.is_none() && !run.trigger.looks_back()
 }
 
 /// Whether something from outside started a run, or any before it in its chain. Then its owner says yes to every
@@ -160,6 +162,7 @@ pub async fn start(
             user_id: run.user_id,
             own_computer_id: computer.id,
             nano_id: Some(nano.id),
+            side_chat_id: run.room.in_side(),
             run_id: Some(run.id),
             chain: run.chain.as_str(),
             number: Uuid::new_v4().to_string(),
@@ -352,10 +355,9 @@ async fn close(command: &OwnCommand, state: OwnCommandState) -> laravel::Result<
         .map(|_| ())
 }
 
-/// This person said stop. The commands still have to end, once that's saved.
-pub async fn stopped(nano: &Nano, person: Person, spared: Option<&str>) -> laravel::Result<Aftermath> {
-    let mut commands = open()
-        .filter(OwnCommand::nano_id.eq(nano.id))
+/// This person said stop in one of the nano's chats. The commands still have to end, once that's saved.
+pub async fn stopped(nano: &Nano, room: Room, person: Person, spared: Option<&str>) -> laravel::Result<Aftermath> {
+    let mut commands = here(nano, room)
         .filter(OwnCommand::user_id.eq(person.id()))
         .get()
         .await?;
@@ -416,9 +418,8 @@ pub async fn end(command: &OwnCommand) -> laravel::Result<()> {
     Ok(())
 }
 
-pub async fn has_any(nano: &Nano, person: Person) -> laravel::Result<bool> {
-    open()
-        .filter(OwnCommand::nano_id.eq(nano.id))
+pub async fn has_any(nano: &Nano, room: Room, person: Person) -> laravel::Result<bool> {
+    here(nano, room)
         .filter(OwnCommand::user_id.eq(person.id()))
         .filter(OwnCommand::stopping.eq(false))
         .exists()
@@ -426,9 +427,8 @@ pub async fn has_any(nano: &Nano, person: Person) -> laravel::Result<bool> {
 }
 
 /// What still runs for whoever looks at a nano's chat, so they can stop it there.
-pub async fn shown(nano: &Nano, viewer: Person) -> laravel::Result<Vec<Shown>> {
-    let commands = open()
-        .filter(OwnCommand::nano_id.eq(nano.id))
+pub async fn shown(nano: &Nano, room: Room, viewer: Person) -> laravel::Result<Vec<Shown>> {
+    let commands = here(nano, room)
         .filter(OwnCommand::user_id.eq(viewer.id()))
         .filter(OwnCommand::stopping.eq(false))
         .order_by(OwnCommand::id.asc())
@@ -458,6 +458,18 @@ pub async fn forget_old() -> laravel::Result<()> {
         .delete()
         .await
         .map(|_| ())
+}
+
+/// What everyone's commands in one of a nano's chats are part of.
+pub async fn chains_in(nano: &Nano, room: Room) -> laravel::Result<Vec<String>> {
+    here(nano, room).pluck(OwnCommand::chain).await
+}
+
+/// What a nano still runs from one of its chats.
+fn here(nano: &Nano, room: Room) -> db::Builder<OwnCommand> {
+    open()
+        .filter(OwnCommand::nano_id.eq(nano.id))
+        .filter(OwnCommand::side_chat_id.eq(room.in_side()))
 }
 
 fn open() -> db::Builder<OwnCommand> {

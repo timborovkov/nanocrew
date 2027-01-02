@@ -25,7 +25,7 @@ use super::transcripts::{Entry, Transcript};
 use super::{approvals, delegation, groups, people, routines, runs, spaces, spending, voice};
 use crate::ai::chosen_model;
 use crate::models::{
-    ListedModel, ModelConnection, Nano, Person, Provider, Purpose, Run, RunStatus, Trigger, UsageRecord, User,
+    ChatId, ListedModel, ModelConnection, Nano, Person, Provider, Purpose, Run, RunStatus, Trigger, UsageRecord, User,
     VoiceChoice,
 };
 use crate::services::feed::{Feed, FeedEvent};
@@ -705,8 +705,8 @@ impl Desk {
             .filter(Run::chain.eq(work.chain.as_str()))
             .filter(Run::id.ge(work.id))
             .filter(Run::exchange_id.is_null())
-            .filter(Run::group_id.is_null())
-            .filter(Run::nanos_own())
+            // It talks in the main chat so far...
+            .filter(Run::in_conversation(ChatId::Nano(self.talker.nano.id)))
             .order_by(Run::id.asc())
             .get()
             .await?;

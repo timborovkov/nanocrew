@@ -5,8 +5,8 @@ use app::actions::nanos::open_conversation;
 use app::actions::{chats, group_chats, groups, members, message_queue, runs};
 use app::ai::NanoAgent;
 use app::models::{
-    ChatId, Exchange, Group, GroupMessage, Nano, Pause, QueuedMessage, Run, RunStatus, SpaceMember, Subagent, Trigger,
-    Upload, User,
+    ChatId, Exchange, Group, GroupMessage, Nano, Pause, QueuedMessage, Room, Run, RunStatus, SpaceMember, Subagent,
+    Trigger, Upload, User,
 };
 use app::services::runner::Runner;
 use app::services::sandbox::Sandbox;
@@ -930,7 +930,7 @@ async fn an_archived_nano_keeps_its_queue_on_hold(app: Application) -> laravel::
 }
 
 /// Give a nano a subagent whose command never ends, for its owner.
-async fn start_subagent(nano: &Nano, group: Option<u64>, sandbox: &Sandbox) -> laravel::Result<Run> {
+async fn start_subagent(nano: &Nano, room: Room, sandbox: &Sandbox) -> laravel::Result<Run> {
     let conversation_id = laravel::str::uuid7().to_string();
     open_conversation(&Nano {
         conversation_id: conversation_id.clone(),
@@ -940,7 +940,7 @@ async fn start_subagent(nano: &Nano, group: Option<u64>, sandbox: &Sandbox) -> l
     let subagent = create!(Subagent {
         nano_id: nano.id,
         user_id: nano.creator_id,
-        group_id: group,
+        room: room,
         conversation_id: conversation_id,
         name: "Research",
     })
@@ -948,7 +948,7 @@ async fn start_subagent(nano: &Nano, group: Option<u64>, sandbox: &Sandbox) -> l
     let run = create!(Run {
         nano: nano,
         user_id: nano.creator_id,
-        group_id: group,
+        room: room,
         subagent_id: subagent.id,
         trigger: Trigger::Recovery,
         status: RunStatus::Queued,
@@ -1002,7 +1002,7 @@ async fn a_queue_does_not_wait_for_subagents(app: Application) -> laravel::Resul
     let (user, nano) = nano().await?;
     let sandbox = app.swap(Sandbox::fake_that_never_finishes());
     let fake = NanoAgent::fake().script([lists_files()]);
-    let subagents = start_subagent(&nano, None, &sandbox).await?;
+    let subagents = start_subagent(&nano, Room::MAIN, &sandbox).await?;
     drop(fake);
     let _fake = NanoAgent::fake()
         .script([lists_files()])
@@ -1050,7 +1050,7 @@ async fn a_group_does_not_wait_for_subagents(app: Application) -> laravel::Resul
     let crew = crew().await?;
     let sandbox = app.swap(Sandbox::fake_that_never_finishes());
     let fake = NanoAgent::fake().script([lists_files()]);
-    let subagents = start_subagent(&crew.scout, Some(crew.group.id), &sandbox).await?;
+    let subagents = start_subagent(&crew.scout, Room::group(crew.group.id), &sandbox).await?;
     drop(fake);
     let _fake = NanoAgent::fake().reply_with(|_| "Done.".to_owned());
 

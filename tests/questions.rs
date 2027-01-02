@@ -7,7 +7,7 @@ use app::actions::{
 use app::ai::{NanoAgent, Reviewer};
 use app::models::{
     ApprovalMode, ChatId, Choice, Goal, GoalStatus, GroupMessage, Nano, OnBehalf, PushMessage, Question,
-    QuestionStatus, QueuedMessage, Run, RunStatus, Skill, Trigger, User,
+    QuestionStatus, QueuedMessage, Room, Run, RunStatus, Skill, Trigger, User,
 };
 use app::services::runner::Runner;
 use app::services::sandbox::Sandbox;
@@ -252,6 +252,7 @@ async fn a_newer_question_takes_the_place_of_an_older_one(app: Application) -> l
     assert_eq!(Question::query().count().await?, 1);
 
     let later = create!(Run {
+        room: Room::MAIN,
         nano: &nano,
         user_id: user.id,
         trigger: Trigger::Routine,
@@ -479,6 +480,7 @@ async fn a_click_is_held_to_what_held_the_work_that_asked(app: Application) -> l
 
         // However many questions later, and while it's busy with something that isn't held to that...
         create!(Run {
+            room: Room::MAIN,
             nano: &nano,
             user_id: user.id,
             trigger: Trigger::Message,
@@ -554,6 +556,7 @@ async fn a_question_that_a_crash_took_from_the_chat_can_be_asked_again(app: Appl
     .await?;
     let text = lost.text.as_str();
     create!(Question {
+        room: Room::MAIN,
         nano_id: nano.id,
         user_id: user.id,
         run_id: run.id,
@@ -595,7 +598,7 @@ async fn in_a_group_only_the_nano_that_asked_goes_on(app: Application) -> larave
         .assert_redirect();
     settle_all().await?;
     let question = latest().await?;
-    assert_eq!(question.group_id, Some(group.id));
+    assert_eq!(question.room, Room::group(group.id));
     let page = serde_json::to_value(group_chats::load(&group, &user).await?)?;
     assert!(page["lines"].to_string().contains("\"status\":\"open\""), "{page}");
 
@@ -604,8 +607,8 @@ async fn in_a_group_only_the_nano_that_asked_goes_on(app: Application) -> larave
 
     let run = latest_run().await?;
     assert_eq!(
-        (run.nano_id, run.trigger, run.group_id),
-        (pip.id, Trigger::Group, Some(group.id))
+        (run.nano_id, run.trigger, run.room),
+        (pip.id, Trigger::Group, Room::group(group.id))
     );
     assert_eq!(Run::query().filter(Run::nano_id.eq(scout.id)).count().await?, 0);
     let message = GroupMessage::query()
@@ -676,7 +679,7 @@ async fn someone_who_left_or_a_nano_that_is_gone_ends_it(app: Application) -> la
     let run = create!(Run {
         nano: &pip,
         user_id: user.id,
-        group_id: Some(group.id),
+        room: Room::group(group.id),
         trigger: Trigger::Group,
         status: RunStatus::Completed,
         prompt: "Paint the door",
@@ -687,7 +690,7 @@ async fn someone_who_left_or_a_nano_that_is_gone_ends_it(app: Application) -> la
     .await?;
     let question = create!(Question {
         nano_id: pip.id,
-        group_id: Some(group.id),
+        room: Room::group(group.id),
         user_id: user.id,
         run_id: run.id,
         text: "Which colour?",
@@ -973,6 +976,7 @@ async fn a_later_click_says_nothing_about_a_routines_work(app: Application) -> l
         runs::enqueue(&nano, &user, trigger, "List my files").await?;
         // As if they clicked while that waited for something...
         create!(Run {
+            room: Room::MAIN,
             nano: &nano,
             user_id: user.id,
             trigger: Trigger::Message,

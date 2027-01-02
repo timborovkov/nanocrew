@@ -9,7 +9,7 @@ use serde_json::Value;
 
 use crate::ai::summary::Summary;
 
-use super::{CodingAgent, GithubEvent, Nano, OnBehalf, Reply, User};
+use super::{CodingAgent, GithubEvent, Nano, OnBehalf, Reply, Room, User};
 
 /// One piece of work for a nano, from the message that asked for it to the final reply.
 use crate::services::approvals::Declared;
@@ -53,8 +53,10 @@ pub struct Run {
     /// How many nanos the request passed through before this one.
     #[default]
     pub depth: u32,
-    /// The group this happens in, or None for the nano's own chat.
-    pub group_id: Option<u64>,
+    /// The chat it happens in. See `chat` and `conversation`.
+    #[embed(prefix = "")]
+    #[serde(skip)]
+    pub room: Room,
     /// The nano's subagent that does this, or None for the nano itself.
     pub subagent_id: Option<u64>,
     /// The `PageGuest` who wrote to the nano, or None for everyone else. It's in a conversation of theirs, and
@@ -231,7 +233,7 @@ impl Run {
     /// Where people see it. What a subagent does shows in the chat it was started in.
     pub fn chat(&self) -> ChatId {
         self.guest_id
-            .map_or_else(|| ChatId::shared(self.nano_id, self.group_id), ChatId::Guest)
+            .map_or_else(|| self.room.chat(self.nano_id), ChatId::Guest)
     }
 
     /// Whether the nano itself does it, for the people of its space: no subagent, and nothing for a guest.
@@ -244,16 +246,27 @@ impl Run {
         Self::subagent_id.is_null() & Self::guest_id.is_null()
     }
 
-    /// Whether it's in the nano's own chat.
+    /// Whether the nano itself does it in a chat of its own, its main one or another: no group, subagent or guest.
     pub fn is_in_own_chat(&self) -> bool {
-        self.conversation() == ChatId::Nano(self.nano_id)
+        self.room.is_nanos() && self.is_nanos_own()
+    }
+
+    /// The same, for all runs in a query.
+    pub fn in_own_chats() -> db::Condition {
+        Self::room.is_nanos() & Self::nanos_own()
+    }
+
+    /// Where people see them, with what subagents do there. Filter by the nano too.
+    pub fn in_room(room: Room) -> db::Condition {
+        Self::room.eq(&room) & Self::guest_id.is_null()
     }
 
     /// The runs of one conversation of a nano. Filter by the nano too.
     pub fn in_conversation(chat: ChatId) -> db::Condition {
         match chat {
-            ChatId::Nano(_) => Self::group_id.is_null() & Self::nanos_own(),
-            ChatId::Group(id) => Self::group_id.eq(id) & Self::nanos_own(),
+            ChatId::Nano(_) => Self::room.eq(&Room::MAIN) & Self::nanos_own(),
+            ChatId::Side(id) => Self::room.eq(&Room::side(id)) & Self::nanos_own(),
+            ChatId::Group(id) => Self::room.eq(&Room::group(id)) & Self::nanos_own(),
             ChatId::Subagent(id) => Self::subagent_id.eq(id),
             ChatId::Guest(id) => Self::guest_id.eq(id),
         }
@@ -286,27 +299,26 @@ pub enum Wait {
     Late,
 }
 
-/// Where a run's words are: the nano's own chat, its part in a group, one of its subagents, or what it says to a
-/// guest.
+/// Where a run's words are: the nano's main chat, another one with it, its part in a group, one of its subagents, or
+/// what it says to a guest.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum ChatId {
+    /// The main chat of this nano.
     Nano(u64),
+    /// A `SideChat`.
+    Side(u64),
     Group(u64),
     Subagent(u64),
     Guest(u64),
 }
 
 impl ChatId {
-    /// The chat of a group, or the nano's own without one.
-    pub fn shared(nano_id: u64, group_id: Option<u64>) -> Self {
-        group_id.map_or(Self::Nano(nano_id), Self::Group)
-    }
-
     /// The address of its page in the app. A subagent has none, because it shows in the chat that
     /// `Run::chat` gives.
     pub fn path(self) -> String {
         match self {
             Self::Nano(id) => format!("/nanos/{id}"),
+            Self::Side(id) => format!("/chats/{id}"),
             Self::Group(id) => format!("/groups/{id}"),
             Self::Subagent(_) => "/".to_owned(),
             // For whoever invited them...

@@ -30,6 +30,8 @@ export interface Found {
 export interface Place {
     path: string;
     name: string;
+    /** The nano it's with, if it's another chat than its main one. */
+    with: string | null;
     /** For someone who has several. */
     space: string | null;
     archived: boolean;
@@ -71,7 +73,7 @@ export function writerOf({ by }: Found, place: Place): string | undefined {
         case 'mail':
             return 'Mail';
         default:
-            return by.kind === 'nano' && !place.is_group && by.name === place.name
+            return by.kind === 'nano' && !place.is_group && by.name === (place.with ?? place.name)
                 ? undefined
                 : by.name;
     }

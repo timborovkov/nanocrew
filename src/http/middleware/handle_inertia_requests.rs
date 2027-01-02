@@ -7,8 +7,10 @@ use tokio::sync::OnceCell;
 
 use crate::actions::models::MainModel;
 use crate::actions::spaces::{self, SpaceCard};
-use crate::actions::{approval_queue, crew, expiries, groups, models, pins, push, spending, telemetry, voice, welcome};
-use crate::models::{Group, Nano, User};
+use crate::actions::{
+    approval_queue, crew, expiries, groups, models, pins, push, side_chats, spending, telemetry, voice, welcome,
+};
+use crate::models::{Group, Nano, SideChat, User};
 use crate::services::own_sites;
 
 use super::is_for_outsiders;
@@ -61,6 +63,7 @@ impl inertia::Middleware for HandleInertiaRequests {
             groups => prop(&shell, async move |shell: Arc<Shell>| groups::list(shell.space().await?.id, &shell.user).await),
             pinnedPages => prop(&shell, async move |shell: Arc<Shell>| pins::pages(shell.space().await?.id, &shell.user).await),
             archived => prop(&shell, async move |shell: Arc<Shell>| crew::archived(shell.space().await?.id).await),
+            moreChats => side_chats::is_on(),
             toApprove => prop(&shell, async move |shell: Arc<Shell>| approval_queue::count(&shell.user).await),
             mainModel => prop(&shell, async move |shell: Arc<Shell>| shell.main_model().await.cloned().map(Some)),
             voice => prop(&shell, async move |shell: Arc<Shell>| voice::card(&shell.user).await.map(Some)),
@@ -126,6 +129,10 @@ impl Shell {
                 let space_id = match self.about {
                     About::Nano(id) => Nano::find(id).await?.map(|nano| nano.space_id),
                     About::Group(id) => Group::find(id).await?.map(|group| group.space_id),
+                    About::SideChat(id) => match SideChat::find(id).await? {
+                        Some(chat) => Nano::find(chat.nano_id).await?.map(|nano| nano.space_id),
+                        None => None,
+                    },
                     About::Space(id) => Some(id),
                     About::Nothing => None,
                 };
@@ -145,6 +152,7 @@ impl Shell {
 enum About {
     Nano(u64),
     Group(u64),
+    SideChat(u64),
     Space(u64),
     Nothing,
 }
@@ -156,6 +164,7 @@ impl About {
         id("nano")
             .map(Self::Nano)
             .or_else(|| id("group").map(Self::Group))
+            .or_else(|| id("side_chat").map(Self::SideChat))
             .or_else(|| id("space").map(Self::Space))
             .unwrap_or(Self::Nothing)
     }

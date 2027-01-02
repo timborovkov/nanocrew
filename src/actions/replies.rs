@@ -406,7 +406,7 @@ impl Original {
 
 /// What to tell the model about the messages a run answers, if it answers any.
 pub async fn framed(nano: &Nano, run: &Run) -> laravel::Result<Option<String>> {
-    let (within, replies) = match (run.group_id, run.group_message_id) {
+    let (within, replies) = match (run.room.in_group(), run.group_message_id) {
         (Some(group_id), Some(id)) => {
             let message = GroupMessage::find(id).await?;
 

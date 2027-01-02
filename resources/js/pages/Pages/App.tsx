@@ -60,7 +60,7 @@ export default function App(props: Props) {
     const [error, setError] = useState<string>();
     const base = `/pages/${page.id}`;
     const isOwn = useOwnWindow(base);
-    const chat = besideChat(nano.id, page.id);
+    const chat = besideChat(`/nanos/${nano.id}`, page.id);
 
     useOwnApp(base, app);
     const data = useArtifactData(page, artifactData);

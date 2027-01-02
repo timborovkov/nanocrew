@@ -19,9 +19,10 @@ use crate::actions::marks::{self, Mark};
 use crate::actions::messaging::answers;
 use crate::actions::runs::{self, Place};
 use crate::actions::transcripts::Entry;
-use crate::actions::{approvals, delegation};
+use crate::actions::{approvals, delegation, side_chats};
 use crate::models::{
-    ApprovalMode, ChatId, Choice, Group, GroupMessage, Nano, OnBehalf, Person, Question, QuestionStatus, Run, Trigger,
+    ApprovalMode, ChatId, Choice, Group, GroupMessage, Nano, OnBehalf, Person, Question, QuestionStatus, Room, Run,
+    Trigger,
 };
 use crate::services::feed::Feed;
 use crate::services::hidden::reveal;
@@ -129,7 +130,7 @@ pub async fn ask(nano: &Nano, run_id: u64, text: &str, options: Vec<Choice>) -> 
 
         create!(Question {
             nano_id: nano.id,
-            group_id: run.group_id,
+            room: run.room,
             user_id: run.user_id,
             run_id: run.id,
             text: text.trim(),
@@ -148,12 +149,13 @@ pub fn open_in(chat: ChatId, person: Person) -> db::Builder<Question> {
         .filter(Question::status.eq(QuestionStatus::Open));
 
     match chat {
-        ChatId::Group(id) => open.filter(Question::group_id.eq(id)),
-        ChatId::Nano(id) | ChatId::Subagent(id) => open
-            .filter(Question::group_id.is_null())
+        ChatId::Nano(id) => open
+            .filter(Question::room.eq(&Room::MAIN))
             .filter(Question::nano_id.eq(id)),
+        ChatId::Side(id) => open.filter(Question::room.eq(&Room::side(id))),
+        ChatId::Group(id) => open.filter(Question::room.eq(&Room::group(id))),
         // Nobody is asked there...
-        ChatId::Guest(_) => open.filter(db::raw!("FALSE")),
+        ChatId::Subagent(_) | ChatId::Guest(_) => open.filter(db::raw!("FALSE")),
     }
 }
 
@@ -250,9 +252,13 @@ pub async fn record_answer(question: &Question, nano: &Nano, option: u32) -> lar
     }
 
     let person = Person::from(question);
-    let (trigger, place) = match question.group_id {
+    let (trigger, place) = match question.room.in_group() {
         Some(id) => (Trigger::Group, in_group(question, nano, id, &label).await?),
-        None => (Trigger::Message, Place::default()),
+        None => {
+            side_chats::written(question.chat(), &label, &[]).await?;
+
+            (Trigger::Message, Place::in_room(question.room))
+        }
     };
     let mut run = runs::add(nano, person, trigger, "", place).await?;
     let on_behalf = held_to(question, nano).await?;
@@ -299,7 +305,7 @@ async fn held_to(question: &Question, nano: &Nano) -> laravel::Result<Option<OnB
 
 /// Whether the nano is still in the group it asked in, if it was one.
 pub async fn is_still_there(question: &Question, nano: &Nano) -> laravel::Result<bool> {
-    let Some(group_id) = question.group_id else {
+    let Some(group_id) = question.room.in_group() else {
         return Ok(true);
     };
     let group = Group::find_or_fail(group_id).await?;
@@ -325,9 +331,8 @@ async fn in_group(question: &Question, nano: &Nano, group_id: u64, label: &str) 
     .await?;
 
     Ok(Place {
-        group_id: Some(group_id),
         group_message_id: Some(message.id),
-        ..Place::default()
+        ..Place::in_room(Room::group(group_id))
     })
 }
 

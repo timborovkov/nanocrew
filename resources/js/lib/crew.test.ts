@@ -16,6 +16,7 @@ const nano = (id: number, name: string, role = '', pinned: number | null = null)
     used_at: '2026-12-26T09:00:00Z',
     pinned,
     unread: false,
+    chats: [],
 });
 const group = (
     id: number,

@@ -302,6 +302,8 @@ pub struct SentMail {
     pub mail_inbox_id: Option<u64>,
     /// What it answers.
     pub kept_mail_id: Option<u64>,
+    /// The chat it was written in, unless that's the nano's main one.
+    pub side_chat_id: Option<u64>,
     /// Without angle brackets.
     pub message_id: String,
     pub recipients: Json<Vec<String>>,

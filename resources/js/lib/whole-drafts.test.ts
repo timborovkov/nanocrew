@@ -2,7 +2,7 @@ import { expect, test } from 'bun:test';
 
 import { createDrafts } from '@/lib/whole-drafts';
 
-const where = { nano_id: 1, group_id: null, subagent_id: null };
+const where = { nano_id: 1, group_id: null, side_chat_id: null, subagent_id: null };
 const call = (id: string, output: string | null = null) => ({ id, output });
 const whole = (version: number, text: string, tools: object[] = []) =>
     JSON.stringify({ type: 'draft', ...where, draft: { version, run_id: 7, text, tools } });

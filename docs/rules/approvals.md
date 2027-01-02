@@ -34,7 +34,7 @@ paths:
 ## Cards that wait
 
 - A message is never an answer to a card, whatever it says.
-- A nano can have several `waiting` runs, and still works on one run at a time. So `waiting` says nothing about whether it's busy, and nothing may expect a single card. They can be in different chats: `waiting::open` has all of them, and `waiting::open_here` those of the chat the nano is loaded for.
+- A nano can have several `waiting` runs, and still works on one run at a time. So `waiting` says nothing about whether it's busy, and nothing may expect a single card. They can be in different chats: `waiting::open` has all of them, and `waiting::open_here` those of the chat the nano is loaded for. The very same call waiting in another chat is a card of its own there.
 - A card is one run and its `waits_in`, the saved message its calls are in, which stays the same for as long as it waits. Providers reuse the IDs of calls, so always name a card by that message and all the calls it shows. Answer it with `runs::answer`, and end one nobody will answer with `waiting::close`.
 - A routine's card expires by queueing its run with a no, and keeps its `waits_in`, so the step still moves and is refused.
 - Read cards from `chats::load`, or `chats::cards` for a nano in a group. `approval_queue::load` has those of one person from all chats, for the page with everything that waits (`/approvals`). It only gathers what's theirs to answer, and nothing there answers several at once.

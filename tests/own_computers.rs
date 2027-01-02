@@ -9,7 +9,7 @@ use app::actions::own_computers::{self, Wire};
 use app::actions::{approvals, chats, members, own_commands, runs, spaces};
 use app::ai::{NanoAgent, Reviewer};
 use app::models::{
-    ApprovalMode, Nano, OwnCommand, OwnCommandState, OwnComputer, OwnComputerCode, Run, RunStatus, SpaceMember,
+    ApprovalMode, Nano, OwnCommand, OwnCommandState, OwnComputer, OwnComputerCode, Room, Run, RunStatus, SpaceMember,
     Trigger, User,
 };
 use app::services::own_computers::Lines;
@@ -558,6 +558,7 @@ async fn what_came_from_outside_always_asks(app: Application) -> laravel::Result
     let (user, nano, _laptop) = set_up(ApprovalMode::Never, false).await?;
     let run = async |chain: &str, bytes: Option<u64>| {
         create!(Run {
+            room: Room::MAIN,
             nano_id: nano.id,
             user_id: user.id,
             trigger: Trigger::Routine,
@@ -636,6 +637,7 @@ async fn nothing_starts_there_once_the_work_was_stopped(app: Application) -> lar
     let _line = laptop.works("one").await?;
     let computer = computer(&user).await?;
     let mut run = create!(Run {
+        room: Room::MAIN,
         nano_id: nano.id,
         user_id: user.id,
         trigger: Trigger::Message,

@@ -12,12 +12,12 @@ interface Props extends Omit<ComponentProps<typeof Link>, 'href' | 'id'> {
 
 /** Opens an artifact beside its nano's chat if that's on the screen, and otherwise on its own. */
 export default function ArtifactLink({ id, isOthers = false, ...rest }: Props) {
-    const { component, props } = usePage<{ nano?: Nano }>();
+    const { component, props, url } = usePage<{ nano?: Nano }>();
 
     return component === 'Nanos/Show' && props.nano && !isOthers ? (
         <Link
             {...rest}
-            href={besideChat(props.nano.id, id)}
+            href={besideChat(url, id)}
             // It takes the place of a subagent, a file or a pull request...
             only={[
                 'artifact',

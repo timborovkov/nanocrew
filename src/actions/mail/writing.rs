@@ -12,9 +12,10 @@ use serde_json::Value;
 use super::mailbox::{self, named};
 use super::{others, outbox};
 use crate::actions::devices;
+use crate::actions::groups::room_of;
 use crate::actions::places::told_in_chat;
 use crate::actions::uploads::safe_name;
-use crate::models::{AskedFile, AskedMail, KeptFile, KeptMail, MailInbox, Mailbox, Nano, OutgoingMail, SentMail};
+use crate::models::{AskedFile, AskedMail, KeptFile, KeptMail, MailInbox, Mailbox, Nano, OutgoingMail, Room, SentMail};
 use crate::services::mail::letter::{self, Attached};
 use crate::services::mail::message::{self, Thread};
 use crate::services::sandbox::{Sandbox, plain_path};
@@ -354,6 +355,7 @@ pub async fn send(
         return Err(laravel::abort_with(409, ANOTHER));
     }
 
+    let side_chat_id = room_of(nano).await?.in_side();
     let files: Vec<_> = files
         .into_iter()
         .map(|(file, bytes)| Attached { name: file.name, bytes })
@@ -368,6 +370,7 @@ pub async fn send(
         let sent = create!(SentMail {
             mail_inbox_id: Some(inbox.id),
             kept_mail_id: answers.as_ref().map(|answers| answers.id),
+            side_chat_id: side_chat_id,
             message_id: outbox::new_id(&mailbox),
             recipients: Json(asked.to.clone()),
             copies: Json(asked.cc.clone()),
@@ -528,6 +531,11 @@ pub(super) async fn note_unsent(kept: Option<u64>, sent: Option<u64>, why: Unsen
         (None, mail) => mail.as_ref().and_then(|mail| mail.mail_inbox_id),
     };
 
+    let room = sent
+        .as_ref()
+        .and_then(|mail| mail.side_chat_id)
+        .map_or(Room::MAIN, Room::side);
+
     if let Some(mut mail) = kept {
         update!(mail {
             answer_problem: Some(for_nano.clone())
@@ -543,7 +551,7 @@ pub(super) async fn note_unsent(kept: Option<u64>, sent: Option<u64>, why: Unsen
     }
 
     match inbox.zip(number) {
-        Some((inbox, mail)) => others::tell_unsent(inbox, mail, &for_owner).await,
+        Some((inbox, mail)) => others::tell_unsent(inbox, room, mail, &for_owner).await,
         None => Ok(()),
     }
 }

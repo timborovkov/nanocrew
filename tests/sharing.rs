@@ -10,8 +10,8 @@ use app::actions::shared_files::Form;
 use app::actions::{approvals, chats, delegation, group_chats, groups, nano_choices, runs, shared_files};
 use app::ai::NanoAgent;
 use app::models::{
-    ApprovalMode, ChatId, Exchange, ExchangeStatus, Group, GroupMessage, ModelConnection, Nano, Run, RunStatus, Seat,
-    SharedFile, Trigger, Upload, User,
+    ApprovalMode, ChatId, Exchange, ExchangeStatus, Group, GroupMessage, ModelConnection, Nano, Room, Run, RunStatus,
+    Seat, SharedFile, Trigger, Upload, User,
 };
 use app::services::runner::Runner;
 use app::services::sandbox::{MAX_WRITE_BYTES, Sandbox};
@@ -118,6 +118,7 @@ async fn on_disk() -> laravel::Result<Vec<String>> {
 /// A run of a nano that's in the middle of something.
 async fn running(nano: &Nano, trigger: Trigger) -> laravel::Result<Run> {
     create!(Run {
+        room: Room::MAIN,
         nano: nano,
         user_id: nano.creator_id,
         trigger: trigger,
@@ -535,7 +536,7 @@ async fn only_a_nano_that_is_still_there_gives_a_group_files(app: Application) -
     sandbox.write_file(&pip.sandbox, "a.txt", b"a").await?;
     let mut run = running(&pip, Trigger::Group).await?;
     update!(run {
-        group_id: Some(group.id)
+        room: Room::group(group.id)
     })
     .await?;
     let member = groups::present(&pip, ChatId::Group(group.id)).await?.expect("a member");
@@ -558,7 +559,7 @@ async fn only_a_nano_that_is_still_there_gives_a_group_files(app: Application) -
 async fn at_work_in(group: &Group, nano: &Nano) -> laravel::Result<(Nano, Run)> {
     let mut run = running(nano, Trigger::Group).await?;
     update!(run {
-        group_id: Some(group.id),
+        room: Room::group(group.id),
         chain: format!("request {}", run.id)
     })
     .await?;
@@ -723,6 +724,7 @@ async fn meanwhile<T>(
 /// Scout at work on a request from Pip.
 async fn at_work_for(pip: &Nano, scout: &Nano) -> laravel::Result<(Exchange, Run)> {
     let exchange = create!(Exchange {
+        room: Room::MAIN,
         asker_id: Some(pip.id),
         user_id: pip.creator_id,
         depth: 1_u32,
@@ -1207,6 +1209,7 @@ async fn the_sweep_clears_what_nobody_gets_and_old_files(app: Application) -> la
         })
         .await?;
         let ask = create!(Exchange {
+            room: Room::MAIN,
             asker_id: Some(pip.id),
             user_id: user.id,
             depth: 1_u32,
@@ -1236,7 +1239,7 @@ async fn the_sweep_clears_what_nobody_gets_and_old_files(app: Application) -> la
     // ...and one is in a group.
     let mut run = running(&pip, Trigger::Group).await?;
     update!(run {
-        group_id: Some(group.id)
+        room: Room::group(group.id)
     })
     .await?;
     let member = groups::present(&pip, ChatId::Group(group.id)).await?.expect("a member");

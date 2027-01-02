@@ -1,7 +1,7 @@
 use super::{accounts, mailbox, outbox};
 use crate::actions::messaging::answers::{self, Origin};
 use crate::actions::messaging::{chat_address, written};
-use crate::models::{IncomingMail, MailAccount, Mailbox, MessageRequest, Nano, Run, RunStatus};
+use crate::models::{IncomingMail, MailAccount, Mailbox, MessageRequest, Nano, Room, Run, RunStatus};
 
 /// How long an answer may be. The rest is in the app.
 const MAX_CHARS: usize = 20_000;
@@ -40,7 +40,7 @@ pub async fn ask(run: &Run, nano: &Nano) -> laravel::Result<()> {
 /// The nano a mail about a run is from, if that's the one they wrote to. What another one asks on its way
 /// isn't in its name, or an answer would go to that.
 fn mail_nano<'a>(run: &Run, nano: &'a Nano) -> Option<&'a Nano> {
-    (run.exchange_id.is_none() && run.group_id.is_none()).then_some(nano)
+    (run.exchange_id.is_none() && run.room == Room::MAIN).then_some(nano)
 }
 
 /// Answer the mails that a run took care of. Returns whether there were any.

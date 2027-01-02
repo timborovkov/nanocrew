@@ -17,10 +17,10 @@ interface Props {
 
 /** What one nano asks, just as its chat shows it, and where that is. */
 export default function ApprovalItem({ approval, services }: Props) {
-    const { nano, card, held, said, group, since } = approval;
+    const { nano, card, held, said, since } = approval;
     const id = approvalId(card.message_id);
     const place = placeOf(approval);
-    const note = approvalNote(nano.name, card.errand, group?.name);
+    const note = approvalNote(nano.name, card.errand, approval.place?.name);
 
     return (
         <li

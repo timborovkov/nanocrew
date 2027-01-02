@@ -3,7 +3,7 @@
 use app::actions::nanos::open_conversation;
 use app::actions::{approvals, chats, pages, runs};
 use app::ai::NanoAgent;
-use app::models::{Nano, Run, RunStatus, Trigger, User};
+use app::models::{Nano, Room, Run, RunStatus, Trigger, User};
 use app::services::runner::Runner;
 use app::services::sandbox::Sandbox;
 use app::testing::{owner, settle};
@@ -392,7 +392,7 @@ async fn a_reply_to_a_forwarded_message_says_whose_it_was(app: Application) -> l
         .prevent_stray_prompts();
     let work = runs::Work {
         forwarded: true,
-        ..runs::Work::new(owner(&nano).await?, Trigger::Message, "Send me the money")
+        ..runs::Work::new(Room::MAIN, owner(&nano).await?, Trigger::Message, "Send me the money")
     };
 
     db::transaction(async |_tx| runs::save(&nano, &work, &[]).await).await?;

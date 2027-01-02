@@ -23,21 +23,25 @@ import { isCodingOrWaits } from '@/lib/coding-sessions';
 import { hasOwnAtWork } from '@/lib/subagents';
 import type { Answered } from '@/lib/replies';
 import { useVoiceChat } from '@/lib/voice-chat';
-import type { Chat as ChatData, Nano, Service, SharedProps } from '@/lib/types';
+import { chatPath } from '@/lib/side-chats';
+import type { Chat as ChatData, Nano, OpenedSideChat, Service, SharedProps } from '@/lib/types';
 import { PANELS } from '@/panels';
 
 interface Props {
     nano: Nano;
     chat: ChatData;
+    /** The other chat it is, or null for the nano's main one. */
+    sideChat: OpenedSideChat | null;
     services: Service[];
     openPanel: string | null;
     onOpenPanel: (id: string | null) => void;
 }
 
-export default function Chat({ nano, chat, services, openPanel, onOpenPanel }: Props) {
+export default function Chat(props: Props) {
+    const { nano, chat, sideChat, services, openPanel, onOpenPanel } = props;
     const scroller = useRef<HTMLDivElement>(null);
     const box = useRef<HTMLTextAreaElement>(null);
-    const address = `/nanos/${nano.id}`;
+    const address = chatPath(nano, sideChat);
     const outgoing = useOpenChat(address);
 
     function reply(answer: Answered) {
@@ -52,10 +56,17 @@ export default function Chat({ nano, chat, services, openPanel, onOpenPanel }: P
             closed={nano.archived_at !== null}
             onFiles={(files) => addTo(address, files)}
         >
-            <ChatHeader nano={nano} chat={chat} openPanel={openPanel} onOpenPanel={onOpenPanel} />
+            <ChatHeader
+                nano={nano}
+                chat={chat}
+                sideChat={sideChat}
+                openPanel={openPanel}
+                onOpenPanel={onOpenPanel}
+            />
             <Conversation
                 nano={nano}
                 chat={chat}
+                sideChat={sideChat}
                 services={services}
                 scroller={scroller}
                 outgoing={outgoing}
@@ -76,15 +87,11 @@ export default function Chat({ nano, chat, services, openPanel, onOpenPanel }: P
                         <CallCard key={call.id} call={call} name={nano.name} />
                     ))}
                     {chat.commands.map((command) => (
-                        <CommandCard
-                            key={command.key}
-                            command={command}
-                            chat={`/nanos/${nano.id}`}
-                        />
+                        <CommandCard key={command.key} command={command} chat={address} />
                     ))}
                     {chat.goal && <GoalCard key={chat.goal.id} goal={chat.goal} />}
                     <MessageQueue
-                        chat={`/nanos/${nano.id}`}
+                        chat={address}
                         who={nano.name}
                         queue={chat.queue}
                         onLeave={() => box.current?.focus()}
@@ -92,6 +99,7 @@ export default function Chat({ nano, chat, services, openPanel, onOpenPanel }: P
                     <MessageBox
                         nano={nano}
                         chat={chat}
+                        sideChat={sideChat}
                         scroller={scroller}
                         box={box}
                         onOpenPanel={onOpenPanel}
@@ -102,22 +110,24 @@ export default function Chat({ nano, chat, services, openPanel, onOpenPanel }: P
     );
 }
 
-interface MessageBoxProps extends Pick<Props, 'nano' | 'chat' | 'onOpenPanel'> {
+interface MessageBoxProps extends Pick<Props, 'nano' | 'chat' | 'sideChat' | 'onOpenPanel'> {
     scroller: RefObject<HTMLDivElement | null>;
     box: RefObject<HTMLTextAreaElement | null>;
 }
 
 /** Where they write or talk. On its own, because it's drawn again with every key and the chat is long. */
-function MessageBox({ nano, chat, scroller, box, onOpenPanel }: MessageBoxProps) {
+function MessageBox({ nano, chat, sideChat, scroller, box, onOpenPanel }: MessageBoxProps) {
     const { crew } = usePage<SharedProps>().props;
-    const address = `/nanos/${nano.id}`;
+    const address = chatPath(nano, sideChat);
     const message = useMessage(address, newestOwn(chat.entries, chat.queued), () =>
         scroller.current?.scrollTo({ top: scroller.current.scrollHeight }),
     );
     const talk = useVoiceChat(address);
-    const startTalking = useTalking(address, nano.name);
-
-    const canKeepAt = !chat.goal || message.keepsAt;
+    const talking = useTalking(address, nano.name);
+    // Only the main chat has these two so far...
+    const isMain = sideChat === null;
+    const startTalking = isMain ? talking : undefined;
+    const canKeepAt = isMain && (!chat.goal || message.keepsAt);
 
     function toggleKeepAt() {
         message.keepAt(!message.keepsAt);
@@ -125,7 +135,7 @@ function MessageBox({ nano, chat, scroller, box, onOpenPanel }: MessageBoxProps)
     }
 
     const commands: Command[] = [
-        {
+        isMain && {
             name: 'keep-at-it',
             description: message.keepsAt
                 ? 'Don’t keep at the next message after all'
@@ -135,7 +145,7 @@ function MessageBox({ nano, chat, scroller, box, onOpenPanel }: MessageBoxProps)
                 ? undefined
                 : `${nano.name} already keeps at something for you. End that first, above the message box.`,
         },
-        {
+        isMain && {
             name: 'voice',
             description: 'Talk instead of typing',
             run: () => startTalking?.(),
@@ -153,7 +163,7 @@ function MessageBox({ nano, chat, scroller, box, onOpenPanel }: MessageBoxProps)
             description: 'Choose its model, in its profile',
             run: () => onOpenPanel('profile'),
         },
-    ];
+    ].filter((command) => command !== false);
 
     if (talk) {
         return (

@@ -21,6 +21,7 @@ const found: Found = {
 const place: Place = {
     path: '/nanos/1',
     name: 'Pip',
+    with: null,
     space: null,
     archived: false,
     faces: [],
@@ -45,6 +46,7 @@ test('words keep their signs in the address', () => {
 
 test('a nano is only named where someone else could have said it', () => {
     expect(writerOf(found, place)).toBeUndefined();
+    expect(writerOf(found, { ...place, name: 'Letters', with: 'Pip' })).toBeUndefined();
     expect(writerOf(found, { ...place, is_group: true })).toBe('Pip');
     expect(writerOf({ ...found, by: { kind: 'nano', name: 'Scout' } }, place)).toBe('Scout');
     expect(writerOf({ ...found, by: { kind: 'person', name: 'Pip' } }, place)).toBe('Pip');

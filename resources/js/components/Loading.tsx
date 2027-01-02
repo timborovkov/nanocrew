@@ -16,7 +16,7 @@ interface Props {
 
 /** What's sure about a page that's still loading. What isn't is left empty, or it would jump once it's there. */
 export default function Loading({ path, nano, group }: Props) {
-    const isChat = /^\/(nanos|groups)\/\d+$/.test(path);
+    const isChat = /^\/(nanos|groups|chats)\/\d+$/.test(path);
     const name = nano?.name ?? group?.name;
 
     return (

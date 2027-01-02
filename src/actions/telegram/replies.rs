@@ -67,7 +67,7 @@ pub async fn answer(
 
     let place = place_of(&answer.requests, account);
     pass_on(run, nano, account, place, &answer.said).await?;
-    send_cards_at(account, nano, place, &answer.made).await?;
+    send_cards_at(account, nano, run.chat(), place, &answer.made).await?;
 
     if let Some(error) = answer.error {
         // Why is only for them...
@@ -103,18 +103,24 @@ async fn pass_on(
 
 /// Say where to find the cards a run left in the app, because Telegram can't show them. A question is written out,
 /// with buttons if nobody else can press them.
-pub async fn send_cards(account: &TelegramAccount, nano: &Nano, made: &Made) -> laravel::Result<()> {
-    send_cards_at(account, nano, Place::alone(account.telegram_id), made).await
+pub async fn send_cards(account: &TelegramAccount, nano: &Nano, chat: ChatId, made: &Made) -> laravel::Result<()> {
+    send_cards_at(account, nano, chat, Place::alone(account.telegram_id), made).await
 }
 
-async fn send_cards_at(account: &TelegramAccount, nano: &Nano, place: Place, made: &Made) -> laravel::Result<()> {
+async fn send_cards_at(
+    account: &TelegramAccount,
+    nano: &Nano,
+    chat: ChatId,
+    place: Place,
+    made: &Made,
+) -> laravel::Result<()> {
     for file in &made.files {
         send_file(nano, place, file).await?;
     }
 
-    send_pages(account, nano, place, &made.pages).await?;
-    send_offers(account, nano, place, &made.apps).await?;
-    send_pulls(account, nano, place, &made.pulls).await?;
+    send_pages(account, nano, chat, place, &made.pages).await?;
+    send_offers(account, nano, chat, place, &made.apps).await?;
+    send_pulls(account, nano, chat, place, &made.pulls).await?;
 
     for question in &made.questions {
         // Anyone in a group could press a button...
@@ -152,6 +158,7 @@ async fn send_file(nano: &Nano, place: Place, file: &SharedFile) -> laravel::Res
 async fn send_pulls(
     account: &TelegramAccount,
     nano: &Nano,
+    chat: ChatId,
     place: Place,
     pulls: &[PullRequest],
 ) -> laravel::Result<()> {
@@ -165,11 +172,17 @@ async fn send_pulls(
         .collect();
     let text = Rich::plain(&lines.join("\n\n"));
 
-    send_at(place, nano, ChatId::Nano(nano.id), &headed(account, nano, text)).await
+    send_at(place, nano, chat, &headed(account, nano, text)).await
 }
 
 /// Say where to connect the apps it offered.
-async fn send_offers(account: &TelegramAccount, nano: &Nano, place: Place, apps: &[Offer]) -> laravel::Result<()> {
+async fn send_offers(
+    account: &TelegramAccount,
+    nano: &Nano,
+    chat: ChatId,
+    place: Place,
+    apps: &[Offer],
+) -> laravel::Result<()> {
     if apps.is_empty() {
         return Ok(());
     }
@@ -180,11 +193,17 @@ async fn send_offers(account: &TelegramAccount, nano: &Nano, place: Place, apps:
         .collect();
     let text = Rich::plain(&lines.join("\n\n"));
 
-    send_at(place, nano, ChatId::Nano(nano.id), &headed(account, nano, text)).await
+    send_at(place, nano, chat, &headed(account, nano, text)).await
 }
 
 /// Say where to read the pages it made or changed.
-async fn send_pages(account: &TelegramAccount, nano: &Nano, place: Place, pages: &[Page]) -> laravel::Result<()> {
+async fn send_pages(
+    account: &TelegramAccount,
+    nano: &Nano,
+    chat: ChatId,
+    place: Place,
+    pages: &[Page],
+) -> laravel::Result<()> {
     if pages.is_empty() {
         return Ok(());
     }
@@ -200,7 +219,7 @@ async fn send_pages(account: &TelegramAccount, nano: &Nano, place: Place, pages:
         text.push("”");
     }
 
-    send_at(place, nano, ChatId::Nano(nano.id), &headed(account, nano, text)).await
+    send_at(place, nano, chat, &headed(account, nano, text)).await
 }
 
 /// Say who's talking, if that isn't who they picked.

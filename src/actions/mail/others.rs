@@ -17,7 +17,7 @@ use crate::actions::delegation::{plain, shortened};
 use crate::actions::{notices, runs};
 use crate::models::{
     AskedMail, FromOthers, IncomingMail, KeptFile, KeptMail, MailAccount, MailInbox, Mailbox, Nano, NanoPolicy, Person,
-    Proven, Run, Trigger, User,
+    Proven, Room, Run, Trigger, User,
 };
 use crate::services::feed::Feed;
 use crate::services::hidden::reveal;
@@ -152,7 +152,7 @@ pub async fn set(nano: &Nano, person: Person, mode: FromOthers) -> laravel::Resu
 
 /// The inbox a nano can read in a run: that of the person it works for, and only where nobody else reads along.
 pub async fn for_run(run: &Run) -> laravel::Result<Option<MailInbox>> {
-    if run.group_id.is_some() || !run.is_nanos_own() {
+    if !run.is_in_own_chat() {
         return Ok(None);
     }
 
@@ -317,7 +317,7 @@ pub(super) async fn take(
             return Ok(false);
         }
 
-        let mut work = runs::Work::new(&user, Trigger::Inbox, "");
+        let mut work = runs::Work::new(Room::MAIN, &user, Trigger::Inbox, "");
         let prompt = said(&kept);
         work.prompt = &prompt;
         work.seen.outside = true;
@@ -544,15 +544,16 @@ pub async fn answer(
     Ok(())
 }
 
-/// Tell whoever an inbox is for that this mail from there didn't get out, or may not have.
-pub(super) async fn tell_unsent(inbox: u64, mail: u64, problem: &str) -> laravel::Result<()> {
+/// Tell whoever an inbox is for that this mail from there didn't get out, or may not have. `room` is where it was
+/// written.
+pub(super) async fn tell_unsent(inbox: u64, room: Room, mail: u64, problem: &str) -> laravel::Result<()> {
     let Some(inbox) = MailInbox::find(inbox).await? else {
         return Ok(());
     };
     note(&inbox, problem).await?;
 
     match open(&inbox).await? {
-        Some((nano, user)) => notices::mail_unsent(&user, &nano, mail, problem).await,
+        Some((nano, user)) => notices::mail_unsent(&user, &nano, room, mail, problem).await,
         None => Ok(()),
     }
 }

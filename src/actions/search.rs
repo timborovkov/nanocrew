@@ -15,9 +15,10 @@ use unicode_normalization::UnicodeNormalization;
 
 use crate::actions::groups::{self, Face};
 use crate::actions::replies;
+use crate::actions::side_chats;
 use crate::actions::spaces::{self, SpaceCard};
 use crate::actions::transcripts::{Entry, Transcript};
-use crate::models::{Exchange, Group, GroupMessage, Nano, Person, Trigger};
+use crate::models::{ChatId, Exchange, Group, GroupMessage, Nano, Person, SideChat, Trigger};
 use crate::services::shown;
 
 /// How many it shows at first, how many more each time, and at most.
@@ -92,12 +93,32 @@ struct Piece {
 struct Place {
     path: String,
     name: String,
+    /// The nano it's with, if it's another chat than its main one. That one goes by the nano's name.
+    with: Option<String>,
     /// The space it's in, for someone who has several.
     space: Option<String>,
     archived: bool,
     /// The nano, or all that are in the group.
     faces: Vec<Face>,
     is_group: bool,
+}
+
+/// A chat that someone has with a nano.
+struct Chat {
+    /// As it is in this chat.
+    nano: Nano,
+    /// Which one it is, unless it's the main one.
+    side: Option<SideChat>,
+}
+
+impl Chat {
+    fn path(&self) -> String {
+        match &self.side {
+            Some(chat) => ChatId::Side(chat.id),
+            None => ChatId::Nano(self.nano.id),
+        }
+        .path()
+    }
 }
 
 #[derive(db::FromRow)]
@@ -123,11 +144,11 @@ pub async fn search(person: impl Into<Person>, query: &str, wanted: usize) -> la
     let wanted = wanted.clamp(AT_ONCE, MAX_FOUND);
     let spaces = spaces::of(person).await?;
     let space_ids: Vec<u64> = spaces.iter().map(|space| space.id).collect();
-    let nanos = spaces::nanos_of(person).await?;
+    let chats = chats_with(spaces::nanos_of(person).await?).await?;
     let groups = Group::query().filter(Group::space_id.is_in(space_ids)).get().await?;
 
     // One more than it shows says whether there are any...
-    let mut found = in_nanos(person, &words, &nanos, wanted + 1).await?;
+    let mut found = in_nanos(person, &words, &chats, wanted + 1).await?;
     found.extend(in_groups(person, &words, &groups, wanted + 1).await?);
     found.sort_by_key(|found| std::cmp::Reverse(found.at));
 
@@ -135,15 +156,39 @@ pub async fn search(person: impl Into<Person>, query: &str, wanted: usize) -> la
     found.truncate(wanted);
 
     Ok(Results {
-        chats: places(&found, nanos, groups, &spaces).await?,
+        chats: places(&found, chats, groups, &spaces).await?,
         found,
         more,
     })
 }
 
-async fn in_nanos(person: Person, words: &Words, nanos: &[Nano], wanted: usize) -> laravel::Result<Vec<Found>> {
+/// All chats with these nanos that somebody wrote in.
+async fn chats_with(nanos: Vec<Nano>) -> laravel::Result<Vec<Chat>> {
+    let sides = side_chats::used_with(nanos.iter().map(|nano| nano.id).collect()).await?;
+    let by_id: HashMap<u64, &Nano> = nanos.iter().map(|nano| (nano.id, nano)).collect();
+    let mut chats: Vec<Chat> = sides
+        .into_iter()
+        .filter_map(|side| {
+            let nano = Nano {
+                conversation_id: side.conversation_id.clone(),
+                ..(*by_id.get(&side.nano_id)?).clone()
+            };
+
+            Some(Chat { nano, side: Some(side) })
+        })
+        .collect();
+
+    chats.extend(nanos.into_iter().map(|nano| Chat { nano, side: None }));
+
+    Ok(chats)
+}
+
+async fn in_nanos(person: Person, words: &Words, chats: &[Chat], wanted: usize) -> laravel::Result<Vec<Found>> {
     // Only their own chats with people. What a nano reads in a group or hands to a subagent is in others...
-    let by_chat: HashMap<&str, &Nano> = nanos.iter().map(|nano| (nano.conversation_id.as_str(), nano)).collect();
+    let by_chat: HashMap<&str, &Chat> = chats
+        .iter()
+        .map(|chat| (chat.nano.conversation_id.as_str(), chat))
+        .collect();
     let chats = serde_json::to_string(&by_chat.keys().collect::<Vec<_>>())?;
     let pattern = words.to_look_for();
     let mut before = i64::MAX as u64;
@@ -189,13 +234,13 @@ async fn in_nanos(person: Person, words: &Words, nanos: &[Nano], wanted: usize) 
 async fn said_in_nanos(
     person: Person,
     words: &Words,
-    by_chat: &HashMap<&str, &Nano>,
+    by_chat: &HashMap<&str, &Chat>,
     candidates: &[Candidate],
 ) -> laravel::Result<Vec<Found>> {
-    let mut by_nano: HashMap<&str, Vec<u64>> = HashMap::new();
+    let mut ids_in: HashMap<&str, Vec<u64>> = HashMap::new();
 
     for candidate in candidates {
-        by_nano
+        ids_in
             .entry(candidate.conversation_id.as_str())
             .or_default()
             .push(candidate.id);
@@ -203,13 +248,13 @@ async fn said_in_nanos(
 
     let mut said = Vec::new();
 
-    for (conversation_id, ids) in by_nano {
-        let Some(nano) = by_chat.get(conversation_id) else {
+    for (conversation_id, ids) in ids_in {
+        let Some(chat) = by_chat.get(conversation_id) else {
             continue;
         };
 
-        for (row, entry) in Transcript::said(nano, ids, person).await? {
-            said.push((row, *nano, entry));
+        for (row, entry) in Transcript::said(&chat.nano, ids, person).await? {
+            said.push((row, *chat, entry));
         }
     }
 
@@ -232,12 +277,12 @@ async fn said_in_nanos(
 
     Ok(said
         .into_iter()
-        .filter_map(|(_, nano, entry)| in_entry(words, nano, entry, &exchanges))
+        .filter_map(|(_, chat, entry)| in_entry(words, chat, entry, &exchanges))
         .collect())
 }
 
 /// The words in what a nano's chat shows, and who it says wrote them.
-fn in_entry(words: &Words, nano: &Nano, entry: Entry, exchanges: &HashMap<u64, Exchange>) -> Option<Found> {
+fn in_entry(words: &Words, chat: &Chat, entry: Entry, exchanges: &HashMap<u64, Exchange>) -> Option<Found> {
     let Entry::Said {
         key,
         by,
@@ -254,7 +299,7 @@ fn in_entry(words: &Words, nano: &Nano, entry: Entry, exchanges: &HashMap<u64, E
     };
 
     let (by, text) = match (by, trigger) {
-        (Role::Assistant, _) => (By::Nano(nano.name.clone()), shown::text(&text)),
+        (Role::Assistant, _) => (By::Nano(chat.nano.name.clone()), shown::text(&text)),
         // The chat takes these from the exchange itself. An answer that never came has no words of anyone...
         (_, Trigger::Request) => {
             let exchange = exchanges.get(&exchange_id?)?;
@@ -278,7 +323,7 @@ fn in_entry(words: &Words, nano: &Nano, entry: Entry, exchanges: &HashMap<u64, E
     };
 
     Some(Found {
-        chat: format!("/nanos/{}", nano.id),
+        chat: chat.path(),
         key,
         by,
         excerpt: words.excerpt(&text)?,
@@ -356,7 +401,7 @@ async fn in_groups(person: Person, words: &Words, groups: &[Group], wanted: usiz
 /// The chats these are in.
 async fn places(
     found: &[Found],
-    nanos: Vec<Nano>,
+    chats: Vec<Chat>,
     groups: Vec<Group>,
     spaces: &[SpaceCard],
 ) -> laravel::Result<Vec<Place>> {
@@ -373,12 +418,14 @@ async fn places(
         .collect();
     let mut faces = groups::faces(groups.iter().map(|(_, group)| group.id).collect()).await?;
 
-    let of_nanos = nanos.into_iter().filter_map(|nano| {
-        let path = format!("/nanos/{}", nano.id);
+    let of_nanos = chats.into_iter().filter_map(|chat| {
+        let path = chat.path();
+        let Chat { nano, side } = chat;
 
         shown.contains(path.as_str()).then(|| Place {
             path,
-            name: nano.name.clone(),
+            with: side.is_some().then(|| nano.name.clone()),
+            name: side.map_or_else(|| nano.name.clone(), |side| side.title),
             space: space(nano.space_id),
             archived: nano.archived_at.is_some(),
             faces: vec![Face::from(nano)],
@@ -388,6 +435,7 @@ async fn places(
     let of_groups = groups.into_iter().map(|(path, group)| Place {
         path,
         name: group.name,
+        with: None,
         space: space(group.space_id),
         archived: false,
         faces: faces.remove(&group.id).unwrap_or_default(),

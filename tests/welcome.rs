@@ -3,8 +3,8 @@
 use app::actions::welcome::Greeter;
 use app::actions::{invites, usage};
 use app::models::{
-    Computer, McpServer, ModelConnection, Nano, Place, Provider, Purpose, Run, RunStatus, Space, Trigger, UsageRecord,
-    User,
+    Computer, McpServer, ModelConnection, Nano, Place, Provider, Purpose, Room, Run, RunStatus, Space, Trigger,
+    UsageRecord, User,
 };
 use app::services::sandbox::Sandbox;
 use app::testing::{join, login, space_of};
@@ -327,6 +327,7 @@ async fn the_list_says_what_is_left(app: Application) -> laravel::Result<()> {
     join(&other, nano.space_id).await?;
     let run = async |person: &User, trigger, status| {
         create!(Run {
+            room: Room::MAIN,
             nano: &nano,
             user_id: person.id,
             trigger: trigger,

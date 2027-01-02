@@ -7,7 +7,7 @@ use app::actions::nanos::open_conversation;
 use app::actions::{chats, goals, nano_choices, nanos, runs, special_models};
 use app::ai::NanoAgent;
 use app::models::{
-    Goal, GoalStatus, ModelConnection, Nano, PushMessage, Run, RunStatus, SpaceMember, Specialty, Trigger, User,
+    Goal, GoalStatus, ModelConnection, Nano, PushMessage, Room, Run, RunStatus, SpaceMember, Specialty, Trigger, User,
 };
 use app::services::sandbox::Sandbox;
 use app::testing::{join, settle};
@@ -538,7 +538,7 @@ async fn a_stop_pauses_it_while_it_works(app: Application) -> laravel::Result<()
         .json(json!({ "message": TEXT, "keep_at_it": true }))
         .await
         .assert_redirect();
-    runs::stop(&nano, &user).await?;
+    runs::stop(&nano, Room::MAIN, &user).await?;
     settle(&nano).await?;
 
     assert_eq!(latest().await?.status, GoalStatus::Paused);

@@ -808,7 +808,7 @@ impl Transcript {
         })
     }
 
-    /// What the nano's own chat shows this person of each of these messages, without files and quotes. Each comes
+    /// What the chat this nano is loaded for shows this person of each of these messages, without files and quotes. Each comes
     /// with the message it's in. Nothing that a quiet run left is there.
     pub async fn said(nano: &Nano, ids: Vec<u64>, viewer: Person) -> laravel::Result<Vec<(u64, Entry)>> {
         let rows = rows_of(nano)
@@ -833,6 +833,7 @@ impl Transcript {
             .into_iter()
             .map(|run| (run.id, run.prompt))
             .collect();
+        let chat = groups::chat_of(nano).await?;
 
         Ok(messages
             .into_iter()
@@ -840,7 +841,7 @@ impl Transcript {
                 let id = saved.id;
                 let alone = Self {
                     messages: vec![saved],
-                    chat: ChatId::Nano(nano.id),
+                    chat,
                     awaiting_approval: false,
                     may_pass: may_pass.clone(),
                 };

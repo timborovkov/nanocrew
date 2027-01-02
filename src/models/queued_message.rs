@@ -6,7 +6,7 @@ use laravel::time::Timestamp;
 use serde::{Deserialize, Serialize};
 
 use super::nano::for_members;
-use super::{ChatId, Group, Nano, Reply, User};
+use super::{ChatId, Group, Nano, Reply, SideChat, User};
 use crate::actions::uploads::Kept;
 
 /// A message that someone wrote while a chat was busy, and that waits for its turn. It's no run yet, so
@@ -14,8 +14,9 @@ use crate::actions::uploads::Kept;
 #[model]
 pub struct QueuedMessage {
     pub id: u64,
-    /// The nano whose own chat it's for, unless it's for a group.
+    /// The nano whose main chat it's for, or one of the others below.
     pub nano_id: Option<u64>,
+    pub side_chat_id: Option<u64>,
     pub group_id: Option<u64>,
     pub user_id: u64,
     pub text: String,
@@ -42,7 +43,10 @@ pub struct QueuedMessage {
 
 impl QueuedMessage {
     pub fn chat(&self) -> Option<ChatId> {
-        self.group_id.map(ChatId::Group).or(self.nano_id.map(ChatId::Nano))
+        self.group_id
+            .map(ChatId::Group)
+            .or(self.side_chat_id.map(ChatId::Side))
+            .or(self.nano_id.map(ChatId::Nano))
     }
 }
 
@@ -66,6 +70,11 @@ impl QueuedMessagePolicy {
 
         let space_id = match message.chat() {
             Some(ChatId::Nano(id)) => Nano::find_or_fail(id).await?.space_id,
+            Some(ChatId::Side(id)) => {
+                let nano_id = SideChat::find_or_fail(id).await?.nano_id;
+
+                Nano::find_or_fail(nano_id).await?.space_id
+            }
             Some(ChatId::Group(id)) => Group::find_or_fail(id).await?.space_id,
             Some(ChatId::Subagent(_) | ChatId::Guest(_)) | None => return Ok(Access::deny_as_not_found()),
         };

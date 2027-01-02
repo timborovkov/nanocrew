@@ -48,8 +48,8 @@ test('a drawing is an image, whatever is in it', () => {
 });
 
 test('an artifact has an address beside its chat and one of its own', () => {
-    expect(besideChat(1, 2)).toBe('/nanos/1?artifact=2');
-    expect(besideChat(1, 2, 3)).toBe('/nanos/1?artifact=2&revision=3');
+    expect(besideChat('/nanos/1', 2)).toBe('/nanos/1?artifact=2');
+    expect(besideChat('/chats/4?subagent=9', 2, 3)).toBe('/chats/4?artifact=2&revision=3');
     expect(fullScreen(2)).toBe('/pages/2');
     expect(fullScreen(2, 3)).toBe('/pages/2?revision=3');
 });

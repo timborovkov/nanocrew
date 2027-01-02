@@ -12,10 +12,10 @@ use app::actions::{
 };
 use app::ai::{ChosenModel, NanoAgent, Reviewer};
 use app::models::{
-    ApprovalMode, ApprovalRule, Effect, Exchange, Group, ModelConnection, Nano, Person, Provider, Routine, RuleKind,
-    Run, RunStatus, SpaceMember, SubagentKind, Trigger, User, When, Whens,
+    ApprovalMode, ApprovalRule, Effect, Exchange, Group, ModelConnection, Nano, Person, Provider, Room, Routine,
+    RuleKind, Run, RunStatus, SpaceMember, SubagentKind, Trigger, User, When, Whens,
 };
-use app::services::feed::{Audience, Feed, FeedEvent};
+use app::services::feed::{Audience, Feed, FeedEvent, Writer};
 use app::services::runner::Runner;
 use app::services::sandbox::Sandbox;
 use app::testing::{join, owner, settle, settle_all, space_of};
@@ -358,7 +358,7 @@ async fn stopping_and_catching_up_keep_to_ones_own_messages(app: Application) ->
     wait_for_command(&nano).await?;
     runs::enqueue(&nano, &ann, Trigger::Message, "Ann's next").await?;
     runs::enqueue(&nano, &ben, Trigger::Message, "Ben's").await?;
-    runs::stop(&nano, &ann).await?;
+    runs::stop(&nano, Room::MAIN, &ann).await?;
     settle(&nano).await?;
 
     // Ben's turn came, and it left what Ann had stopped for her...
@@ -390,7 +390,7 @@ async fn what_one_person_was_asked_is_nothing_to_the_next(app: Application) -> l
     drop(_fake);
 
     // And the model that checks for Ben hears nothing of what waits for Ann...
-    runs::stop(&nano, &ben).await?;
+    runs::stop(&nano, Room::MAIN, &ben).await?;
     update!(ben {
         approval_mode: ApprovalMode::Auto,
         approval_model_name: app::ai::chosen_model::server_model()
@@ -599,9 +599,11 @@ async fn only_the_one_it_works_for_sees_what_a_nano_asks(app: Application) -> la
     feed.publish(
         Audience::Space(nano.space_id),
         FeedEvent::Draft {
-            nano_id: nano.id,
-            group_id: None,
-            subagent_id: None,
+            writer: Writer {
+                nano_id: nano.id,
+                room: Room::MAIN,
+                subagent_id: None,
+            },
             draft,
         },
     );
@@ -1428,7 +1430,7 @@ async fn a_call_that_never_got_a_yes_stays_private_after_a_crash(app: Applicatio
         tokio::time::sleep(Duration::from_millis(10)).await;
     }
 
-    runs::stop(&nano, &ann).await?;
+    runs::stop(&nano, Room::MAIN, &ann).await?;
     settle(&nano).await?;
     drop(fake);
     let _fake = ai::fake()
@@ -1609,7 +1611,7 @@ async fn work_in_a_group_is_for_whoever_wrote_there(_app: Application) -> larave
 
     // What waits for Ben isn't Ann's to stop, also not from there...
     runs::stop_group(&group, &ann).await?;
-    runs::stop(&pip, &ann).await?;
+    runs::stop(&pip, Room::MAIN, &ann).await?;
     settle_all().await?;
     assert_eq!(statuses(&rex).await?, [RunStatus::Waiting]);
 
@@ -1631,11 +1633,11 @@ async fn stopping_a_nano_leaves_what_it_asked_for_someone_else(_app: Application
     runs::enqueue(&pip, &ben, Trigger::Message, "Do this").await?;
     settle_all().await?;
 
-    runs::stop(&pip, &ann).await?;
+    runs::stop(&pip, Room::MAIN, &ann).await?;
     settle_all().await?;
     assert_eq!(statuses(&rex).await?, [RunStatus::Waiting]);
 
-    runs::stop(&pip, &ben).await?;
+    runs::stop(&pip, Room::MAIN, &ben).await?;
     settle_all().await?;
     assert_eq!(statuses(&rex).await?, [RunStatus::Stopped]);
 
@@ -1657,6 +1659,7 @@ async fn subagents_use_the_key_of_whoever_asked(_app: Application) -> laravel::R
 
     let http = client::fake().with("api.anthropic.com/*", anthropic_says("Hello."));
     let mut run = create!(Run {
+        room: Room::MAIN,
         nano: &nano,
         user_id: ben.id,
         trigger: Trigger::Message,

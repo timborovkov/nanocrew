@@ -150,9 +150,15 @@ pub async fn queue_for_page(person: impl Into<Person>, path: &str, notice: &Noti
     put(person, None, path, path, notice).await
 }
 
-/// The same about one mail of a nano, so that one about another mail doesn't take its place.
-pub async fn queue_for_mail(person: impl Into<Person>, nano: &Nano, mail: u64, notice: &Notice) -> laravel::Result<()> {
-    let path = ChatId::Nano(nano.id).path();
+/// The same about one mail a nano wrote in a chat, so that one about another mail doesn't take its place.
+pub async fn queue_for_mail(
+    person: impl Into<Person>,
+    nano: &Nano,
+    chat: ChatId,
+    mail: u64,
+    notice: &Notice,
+) -> laravel::Result<()> {
+    let path = chat.path();
 
     put(person, Some(nano.id), &format!("{path}#{mail}"), &path, notice).await
 }

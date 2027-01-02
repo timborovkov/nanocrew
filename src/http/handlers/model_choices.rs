@@ -7,7 +7,7 @@ use laravel::validation::invalid;
 use crate::actions::devices::Login;
 use crate::actions::{making_pictures, nano_choices, special_models};
 use crate::ai::chosen_model::server_model_for;
-use crate::http::handlers::{approval_settings, model_connections, nanos};
+use crate::http::handlers::{approval_settings, model_connections};
 use crate::models::{Effort, ModelConnection, ModelConnectionPolicy, Nano, NanoPolicy, Provider, Specialty, User};
 use crate::services::feed::Feed;
 use crate::services::image_models;
@@ -166,7 +166,8 @@ pub async fn nano(
     nano_choices::set_model(&nano, &user, model).await?;
     feed.changed(&nano);
 
-    Ok(redirect!(nanos::show, &nano))
+    // It can be open in any of its chats...
+    Ok(Redirect::back())
 }
 
 /// The connection and model they picked, if it's one of theirs.

@@ -6,7 +6,7 @@ use crate::actions::app_offers::{Offer, offered};
 use crate::actions::transcripts::{self, page_in};
 use crate::actions::{delegation, groups, pull_requests, questions, shared_files};
 use crate::models::{
-    ChatId, IncomingMail, MessageRequest, Nano, Page, PullRequest, Question, Run, RunStatus, SharedFile,
+    ChatId, IncomingMail, MessageRequest, Nano, Page, PullRequest, Question, Room, Run, RunStatus, SharedFile,
 };
 
 /// Something the nano said, exactly as it is. Whoever shows it spells out hidden characters
@@ -219,7 +219,11 @@ impl Open {
     /// Whether this run answers it: its own, the one it joined, or one that brings what the nano
     /// asked another for.
     fn is_answered_by(&self, run: &Run) -> bool {
-        let own = ChatId::Nano(self.run.nano_id);
+        let own = self
+            .run
+            .room
+            .in_side()
+            .map_or(ChatId::Nano(self.run.nano_id), ChatId::Side);
         let is_reply = run.conversation() == own && run.exchange_id.is_none();
 
         self.run.id == run.id || is_reply && self.led_to(run)
@@ -326,12 +330,13 @@ pub async fn answer(
 
     over.retain(|open| open.is_answered_by(run));
 
-    // In a group, which only a pressed option leads to, it said that in its conversation there...
-    let in_group = match run.group_id {
-        Some(_) if !over.is_empty() => groups::present(nano, run.chat()).await?,
-        _ => None,
+    // Anywhere but in its main chat, which only a pressed option leads to, it said that in its conversation there...
+    let there = if run.room == Room::MAIN || over.is_empty() {
+        None
+    } else {
+        groups::present(nano, run.chat()).await?
     };
-    let nano = in_group.as_ref().unwrap_or(nano);
+    let nano = there.as_ref().unwrap_or(nano);
     let asked = over.iter().map(|open| open.asked(run)).min();
     let (said, made, error) = match asked {
         Some(asked) if status != RunStatus::Stopped => (

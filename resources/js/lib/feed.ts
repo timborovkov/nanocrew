@@ -6,6 +6,7 @@ import type { ArtifactComments } from '@/lib/comments';
 import { DATA_PROPS } from '@/lib/artifact-data';
 import type { ArtifactData } from '@/lib/artifact-data';
 import type { Kind } from '@/lib/artifacts';
+import { isSideChat } from '@/lib/side-chats';
 import { listen } from '@/lib/feed-line';
 import { checkConnection } from '@/lib/online';
 import { oncePerFrame } from '@/lib/once-per-frame';
@@ -435,6 +436,7 @@ const LIVE_PROPS = [
     'chat',
     'services',
     'nano',
+    'sideChat',
     'memories',
     'memoryFitsShared',
     'accountApprovalMode',
@@ -516,6 +518,7 @@ const LIVE_PROPS = [
  */
 const OWN_PROPS = [
     'nano',
+    'sideChat',
     'memories',
     'nanoUsage',
     'nanoSpent',
@@ -559,6 +562,11 @@ export function untouchedBy(event: FeedEvent, path: string): ReadonlySet<string>
         return NOTHING;
     }
 
+    // Which nano another chat is with isn't in its address, so it may be this one...
+    if (isSideChat(path)) {
+        return UNTOUCHED;
+    }
+
     const shown = nanoAt(path);
 
     // Other pages can be about a nano too, but don't say which in their address...
@@ -584,12 +592,20 @@ function subscribe(listener: () => void): () => void {
 
 interface Writer {
     nano_id: number;
-    group_id: number | null;
-    subagent_id: number | null;
+    group_id?: number | null;
+    side_chat_id?: number | null;
+    subagent_id?: number | null;
 }
 
-function draftKey({ nano_id: nano, group_id: group, subagent_id: subagent }: Writer): string {
-    return subagent === null ? `${nano}/${group ?? ''}` : `subagent/${subagent}`;
+/** Which chat someone writes in, as one key. */
+export function draftKey(writer: Writer): string {
+    const { nano_id: nano, group_id: group, side_chat_id: chat, subagent_id: subagent } = writer;
+
+    if (subagent) {
+        return `subagent/${subagent}`;
+    }
+
+    return chat ? `chat/${chat}` : `${nano}/${group ?? ''}`;
 }
 
 function useDraftOf(key: string): Draft | undefined {
@@ -600,14 +616,14 @@ function useDraftOf(key: string): Draft | undefined {
     );
 }
 
-/** What a nano is writing in its own chat right now, as streamed to this page. */
-export function useDraft(nanoId: number): Draft | undefined {
-    return useDraftOf(draftKey({ nano_id: nanoId, group_id: null, subagent_id: null }));
+/** What a nano is writing right now in its main chat or another one, as streamed to this page. */
+export function useDraft(nanoId: number, sideChat?: { id: number } | null): Draft | undefined {
+    return useDraftOf(draftKey({ nano_id: nanoId, side_chat_id: sideChat?.id }));
 }
 
 /** The same for one subagent. */
 export function useSubagentDraft({ id, nano_id: nanoId }: Pick<Subagent, 'id' | 'nano_id'>) {
-    return useDraftOf(draftKey({ nano_id: nanoId, group_id: null, subagent_id: id }));
+    return useDraftOf(draftKey({ nano_id: nanoId, subagent_id: id }));
 }
 
 /** The same for everyone in a group. Returns a function that finds one nano's draft. */
@@ -618,6 +634,5 @@ export function useGroupDrafts(groupId: number): (nanoId: number) => Draft | und
         () => drafts,
     );
 
-    return (nanoId) =>
-        current.get(draftKey({ nano_id: nanoId, group_id: groupId, subagent_id: null }));
+    return (nanoId) => current.get(draftKey({ nano_id: nanoId, group_id: groupId }));
 }

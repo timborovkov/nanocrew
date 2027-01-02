@@ -1,6 +1,6 @@
 import { expect, test } from 'bun:test';
 
-import { createReloader, untouchedBy } from '@/lib/feed';
+import { createReloader, draftKey, untouchedBy } from '@/lib/feed';
 import { watchTyping } from '@/lib/typing';
 
 const pause = () => new Promise((resolve) => setTimeout(resolve, 120));
@@ -78,10 +78,27 @@ test("a nano's work leaves alone what's only about another one", () => {
 test("a nano's work changes its own page, and any page that may show it", () => {
     const event = { type: 'changed', nano_id: 12 } as const;
 
-    for (const path of ['/nanos/12', '/pages/3', '/nanos/new']) {
+    for (const path of ['/nanos/12', '/chats/4', '/pages/3', '/nanos/new']) {
         expect(untouchedBy(event, path).has('nano')).toBe(false);
         expect(untouchedBy(event, path).has('passkeys')).toBe(true);
     }
+});
+
+test('what a nano writes in one chat never shows in another', () => {
+    const main = draftKey({ nano_id: 1 });
+    const others = [
+        draftKey({ nano_id: 2 }),
+        draftKey({ nano_id: 1, side_chat_id: 1 }),
+        draftKey({ nano_id: 1, side_chat_id: 2 }),
+        draftKey({ nano_id: 1, group_id: 1 }),
+        draftKey({ nano_id: 1, side_chat_id: 1, subagent_id: 1 }),
+    ];
+
+    expect(new Set([main, ...others]).size).toBe(6);
+    // The server says so with null...
+    expect(draftKey({ nano_id: 1, group_id: null, side_chat_id: null, subagent_id: null })).toBe(
+        main,
+    );
 });
 
 test('anything else may have changed everything', () => {

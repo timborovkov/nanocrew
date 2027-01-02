@@ -7,7 +7,9 @@ use std::time::{Duration, Instant};
 use app::actions::nanos::open_conversation;
 use app::actions::{approvals, nano_choices, runs, usage};
 use app::config::services::SandboxConfig;
-use app::models::{Effect, ModelConnection, Nano, Provider, RuleKind, Run, Screenshot, Trigger, UsageRecord, User};
+use app::models::{
+    Effect, ModelConnection, Nano, Provider, Room, RuleKind, Run, Screenshot, Trigger, UsageRecord, User,
+};
 use app::services::prices;
 use app::services::runner::Runner;
 use app::services::sandbox::Sandbox;
@@ -206,7 +208,7 @@ async fn settle(nano: &Nano, user: &User) -> laravel::Result<bool> {
 
     while runner.is_active(nano.id) {
         if started.elapsed() > TIME_LIMIT {
-            runs::stop(nano, user).await?;
+            runs::stop(nano, Room::MAIN, user).await?;
             return Ok(false);
         }
 

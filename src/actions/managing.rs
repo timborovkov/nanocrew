@@ -14,7 +14,7 @@ use serde_json::{Value, json};
 use crate::actions::delegation::Aftermath;
 use crate::actions::nanos::{self, Edit, Profile};
 use crate::actions::{
-    approvals, delegation, groups, models, nano_choices, routines, runs, shared_files, spaces, subagents,
+    approvals, delegation, groups, models, nano_choices, routines, runs, shared_files, side_chats, spaces, subagents,
 };
 use crate::ai::ChosenModel;
 use crate::models::{
@@ -169,7 +169,13 @@ async fn save(call: &Call<'_>, deed: Deed, wanted: Wanted) -> laravel::Result<Na
                 nano
             }
             Some(nano) => {
-                let mut stopped = Box::pin(runs::record_stop(&nano, (&run).into(), Some(&run.chain))).await?;
+                let mut stopped = Aftermath::default();
+
+                // All it does, in whichever of its chats, or setting it aside would still have to wait...
+                for room in side_chats::rooms(&nano).await? {
+                    stopped.add(Box::pin(runs::record_stop(&nano, room, (&run).into(), Some(&run.chain))).await?);
+                }
+
                 stopped.add(Box::pin(delegation::call_off(call.maker, &nano, &run.chain)).await?);
                 aftermath = Some(stopped);
 

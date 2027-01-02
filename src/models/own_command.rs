@@ -11,6 +11,8 @@ pub struct OwnCommand {
     pub user_id: u64,
     pub own_computer_id: u64,
     pub nano_id: Option<u64>,
+    /// The chat it was run in, or None for the main one. It's never in a group.
+    pub side_chat_id: Option<u64>,
     pub run_id: Option<u64>,
     pub chain: String,
     /// What the computer knows it by. It's saved here before it's sent, and never sent twice.

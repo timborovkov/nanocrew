@@ -7,7 +7,7 @@ use app::actions::nanos::{Profile, hire, open_conversation, remove_leftover_comp
 use app::actions::runs;
 use app::actions::transcripts::Transcript;
 use app::ai::NanoAgent;
-use app::models::{Computer, Nano, Run, RunStatus, Trigger, User};
+use app::models::{Computer, Nano, Room, Run, RunStatus, Trigger, User};
 use app::services::feed::{Audience, Feed, FeedEvent};
 use app::services::runner::Runner;
 use app::services::sandbox::Sandbox;
@@ -190,6 +190,7 @@ async fn the_list_knows_when_each_nano_was_last_used(app: Application) -> larave
     app.travel_to(queued);
     create!(Run {
         nano: &waiting,
+        room: Room::MAIN,
         user_id: user.id,
         trigger: Trigger::Message,
         status: RunStatus::Queued,
@@ -383,6 +384,7 @@ async fn a_run_that_keeps_getting_cut_off_is_given_up_on(app: Application) -> la
 
     create!(Run {
         nano: &nano,
+        room: Room::MAIN,
         user_id: nano.creator_id,
         trigger: Trigger::Message,
         status: RunStatus::Running,

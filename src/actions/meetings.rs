@@ -11,7 +11,7 @@ use serde::Serialize;
 
 use crate::actions::runs::{self, Work};
 use crate::actions::{meeting_settings, routines, spaces, uploads};
-use crate::models::{Meeting, MeetingSetting, MeetingStatus, Nano, Person, Run, Trigger, User};
+use crate::models::{Meeting, MeetingSetting, MeetingStatus, Nano, Person, Room, Run, Trigger, User};
 use crate::services::feed::Feed;
 use crate::services::meetings::link;
 use crate::services::meetings::{Line, Said, Seen, Service, Trouble};
@@ -458,7 +458,7 @@ async fn finish(meeting: &Meeting, came_of_it: Result<Vec<Line>, &str>) -> larav
         let Some(mut meeting) = open else {
             return Ok(false);
         };
-        let run = runs::save(&nano, &Work::new(person, Trigger::Meeting, &prompt), &kept).await?;
+        let run = runs::save(&nano, &Work::new(Room::MAIN, person, Trigger::Meeting, &prompt), &kept).await?;
 
         update!(meeting {
             status: status,

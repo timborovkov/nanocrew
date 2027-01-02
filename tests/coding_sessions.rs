@@ -5,7 +5,7 @@ use app::actions::{chats, coding, coding_sessions, coding_steps, groups, history
 use app::ai::{Abilities, NanoAgent};
 use app::models::{
     ApprovalMode, ChatId, CodingAgent, CodingComputer, CodingSession, CodingStep, CodingWorkplace, Errand, McpServer,
-    Nano, Outcome, Run, RunStatus, SignIn, Trigger, User,
+    Nano, Outcome, Room, Run, RunStatus, SignIn, Trigger, User,
 };
 use app::services::runner::Runner;
 use app::services::sandbox::{Browser, Halt, Sandbox};
@@ -278,6 +278,7 @@ async fn a_nano_only_gets_the_workplaces_it_may_use(app: Application) -> laravel
 /// A run in which this nano sends agents off for this person, after a message of theirs.
 async fn at_work(nano: &Nano, user: &User) -> laravel::Result<Run> {
     create!(Run {
+        room: Room::MAIN,
         nano_id: nano.id,
         user_id: user.id,
         trigger: Trigger::Message,
@@ -493,7 +494,7 @@ async fn everyone_has_a_line_of_their_own(app: Application) -> laravel::Result<(
         .acting_as(&other)
         .await
         .assert_forbidden();
-    runs::stop(&nano, &other).await?;
+    runs::stop(&nano, Room::MAIN, &other).await?;
     assert_eq!(states(&nano, &user).await?, ["working", "in_line"]);
 
     Ok(())
@@ -535,7 +536,7 @@ async fn what_waits_in_line_can_be_stopped(app: Application) -> laravel::Result<
         let before = sent(&sandbox).len();
 
         match way {
-            "stop" => runs::stop(&nano, &user).await?,
+            "stop" => runs::stop(&nano, Room::MAIN, &user).await?,
             "pause" => spending::pause(&user).await?,
             _ => nano.clone().delete().await?,
         }
@@ -721,6 +722,7 @@ async fn a_nano_knows_what_a_coding_agent_still_needs(app: Application) -> larav
     let sandbox = app.swap(Sandbox::fake_with_browser());
     let (user, nano) = set_up(&sandbox, false).await?;
     let run = create!(Run {
+        room: Room::MAIN,
         nano_id: nano.id,
         user_id: user.id,
         trigger: Trigger::Message,

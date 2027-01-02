@@ -3,7 +3,7 @@ use laravel::prelude::*;
 use laravel::time::Timestamp;
 use serde::{Deserialize, Serialize};
 
-use super::ApprovalMode;
+use super::{ApprovalMode, Room};
 
 /// One nano asking another for something, and what came back.
 #[model]
@@ -22,8 +22,10 @@ pub struct Exchange {
     pub asker_name: String,
     pub asked_id: Option<u64>,
     pub asked_name: String,
-    /// The group the asker was in, which is where the answer goes.
-    pub group_id: Option<u64>,
+    /// The chat the asker was in, which is where the answer goes.
+    #[embed(prefix = "")]
+    #[serde(skip)]
+    pub room: Room,
     /// How many nanos the owner's request has passed through.
     pub depth: u32,
     /// When the asker had to check with its owner. The nano it asks checks at least as often.

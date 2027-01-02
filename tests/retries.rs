@@ -5,7 +5,8 @@ use std::sync::{Arc, Mutex};
 use app::actions::nanos::open_conversation;
 use app::actions::{nano_choices, quiet_chats, runs, special_models};
 use app::models::{
-    ApprovalMode, ModelConnection, Nano, Provider, Run, RunStatus, Specialty, Subagent, SubagentKind, Trigger, User,
+    ApprovalMode, ModelConnection, Nano, Provider, Room, Run, RunStatus, Specialty, Subagent, SubagentKind, Trigger,
+    User,
 };
 use app::services::sandbox::Sandbox;
 use app::testing::settle;
@@ -483,6 +484,7 @@ async fn task(user: &User, nano: &Nano, kind: SubagentKind) -> laravel::Result<R
     })
     .await?;
     let subagent = create!(Subagent {
+        room: Room::MAIN,
         nano_id: nano.id,
         user_id: user.id,
         conversation_id: conversation_id,
@@ -491,6 +493,7 @@ async fn task(user: &User, nano: &Nano, kind: SubagentKind) -> laravel::Result<R
     })
     .await?;
     let run = create!(Run {
+        room: Room::MAIN,
         nano_id: nano.id,
         user_id: user.id,
         subagent_id: subagent.id,

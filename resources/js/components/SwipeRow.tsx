@@ -99,7 +99,7 @@ export default function SwipeRow({ actions, children }: Props) {
     }
 
     return (
-        <div className={cn('relative', isShown && 'overflow-hidden')}>
+        <div className={cn('group/row relative', isShown && 'overflow-hidden')}>
             {isShown && (
                 <div ref={behind} className="absolute inset-y-0 right-0 flex">
                     {actions(() => setOpen(false))}

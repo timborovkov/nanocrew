@@ -5,7 +5,7 @@ use app::actions::nanos::open_conversation;
 use app::actions::{groups, members, nano_choices, nanos, routine_runs, routines, runs};
 use app::ai::NanoAgent;
 use app::models::{
-    ApprovalMode, ChatId, Nano, Notify, Person, PushKey, PushMessage, PushSubscription, Routine, Run, RunStatus,
+    ApprovalMode, ChatId, Nano, Notify, Person, PushKey, PushMessage, PushSubscription, Room, Routine, Run, RunStatus,
     SpaceMember, Subagent, TelegramAccount, TelegramOutgoing, Trigger, User,
 };
 use app::services::runner::Runner;
@@ -205,7 +205,7 @@ async fn each_nano_has_its_own_choice(app: Application) -> laravel::Result<()> {
     assert_eq!(queued().await?[0]["body"], json!("A nano needs your answer."));
 
     PushMessage::query().delete().await?;
-    runs::stop(&nano, &user).await?;
+    runs::stop(&nano, Room::MAIN, &user).await?;
     choose("nothing").await.assert_redirect();
     assert_eq!(nano_choices::of(&nano, &user).await?.notify, Notify::Nothing);
     long_work(&app, &nano).await?;
@@ -878,6 +878,7 @@ async fn how_a_subagent_ends_is_not_told_as_the_nanos_answer(app: Application) -
         })
         .await?;
         let subagent = create!(Subagent {
+            room: Room::MAIN,
             nano_id: nano.id,
             user_id: nano.creator_id,
             conversation_id: conversation_id,
@@ -887,6 +888,7 @@ async fn how_a_subagent_ends_is_not_told_as_the_nanos_answer(app: Application) -
         let chain = laravel::str::uuid7().to_string();
         let long_ago = laravel::now().timestamp() - laravel::time::SignedDuration::from_mins(30);
         let mut own = create!(Run {
+            room: Room::MAIN,
             nano: &nano,
             user_id: nano.creator_id,
             trigger: Trigger::Message,
@@ -899,6 +901,7 @@ async fn how_a_subagent_ends_is_not_told_as_the_nanos_answer(app: Application) -
         .await?;
         update!(own { created_at: long_ago }).await?;
         create!(Run {
+            room: Room::MAIN,
             nano: &nano,
             user_id: nano.creator_id,
             subagent_id: subagent.id,

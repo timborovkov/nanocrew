@@ -15,9 +15,10 @@ use crate::actions::devices::Login;
 use crate::actions::groups::{Asked, Refusal};
 use crate::actions::replies::{self, Quote, Within};
 use crate::actions::runs::Work;
-use crate::actions::{delegation, groups, routine_runs, runs, spaces, uploads};
+use crate::actions::{delegation, groups, routine_runs, runs, side_chats, spaces, uploads};
 use crate::models::{
-    ChatId, Group, GroupMessage, Nano, Pause, Person, Question, QueuedMessage, Reply, Run, RunStatus, Trigger,
+    ChatId, Group, GroupMessage, Nano, Pause, Person, Question, QueuedMessage, Reply, Room, Run, RunStatus, SideChat,
+    Trigger,
 };
 use crate::services::feed::Feed;
 
@@ -75,11 +76,10 @@ pub async fn load(chat: ChatId, viewer: impl Into<Person>) -> laravel::Result<Qu
     };
     let quotes = match chat {
         _ if keys().next().is_none() => Default::default(),
-        ChatId::Nano(id) => {
-            let nano = Nano::find_or_fail(id).await?;
-
-            replies::quotes(Within::Nano(&nano), viewer, keys()).await?
-        }
+        ChatId::Nano(_) | ChatId::Side(_) => match side_chats::nano_in(chat).await? {
+            Some(nano) => replies::quotes(Within::Nano(&nano), viewer, keys()).await?,
+            None => Default::default(),
+        },
         ChatId::Group(id) => replies::quotes(Within::Group(id), viewer, keys()).await?,
         ChatId::Subagent(_) | ChatId::Guest(_) => Default::default(),
     };
@@ -123,14 +123,18 @@ pub async fn add(
 ) -> laravel::Result<Result<(), Refusal>> {
     let person = person.into();
     let kept = match chat {
-        ChatId::Nano(id) => uploads::keep(id, words.files).await?,
+        ChatId::Nano(_) | ChatId::Side(_) => {
+            let nano = side_chats::nano_in(chat).await?.ok_or_else(|| laravel::abort(404))?;
+
+            uploads::keep(nano.id, words.files).await?
+        }
         ChatId::Group(_) | ChatId::Subagent(_) | ChatId::Guest(_) => Vec::new(),
     };
     let added = login
         .transaction(async || {
             let (space_id, is_archived) = match chat {
-                ChatId::Nano(id) => {
-                    let nano = Nano::find_or_fail(id).await?;
+                ChatId::Nano(_) | ChatId::Side(_) => {
+                    let nano = side_chats::nano_in(chat).await?.ok_or_else(|| laravel::abort(404))?;
                     (nano.space_id, nano.archived_at.is_some())
                 }
                 ChatId::Group(id) => (Group::find_or_fail(id).await?.space_id, false),
@@ -152,10 +156,11 @@ pub async fn add(
                 )));
             }
 
-            let (nano_id, group_id) = match chat {
-                ChatId::Nano(id) => (Some(id), None),
-                ChatId::Group(id) => (None, Some(id)),
-                ChatId::Subagent(_) | ChatId::Guest(_) => (None, None),
+            let (nano_id, side_chat_id, group_id) = match chat {
+                ChatId::Nano(id) => (Some(id), None, None),
+                ChatId::Side(id) => (None, Some(id), None),
+                ChatId::Group(id) => (None, None, Some(id)),
+                ChatId::Subagent(_) | ChatId::Guest(_) => (None, None, None),
             };
             // Settled now, because a nano may ask something else before this goes...
             let asked = match chat {
@@ -171,6 +176,7 @@ pub async fn add(
 
             create!(QueuedMessage {
                 nano_id: nano_id,
+                side_chat_id: side_chat_id,
                 group_id: group_id,
                 user_id: person.id(),
                 text: words.text,
@@ -358,6 +364,10 @@ pub async fn forget(person: Person, space_id: u64) -> laravel::Result<()> {
         .filter(Nano::space_id.eq(space_id))
         .pluck(Nano::id)
         .await?;
+    let side_chats = SideChat::query()
+        .filter(SideChat::nano_id.is_in(nanos.clone()))
+        .pluck(SideChat::id)
+        .await?;
     let groups = Group::query()
         .filter(Group::space_id.eq(space_id))
         .pluck(Group::id)
@@ -365,7 +375,11 @@ pub async fn forget(person: Person, space_id: u64) -> laravel::Result<()> {
 
     QueuedMessage::query()
         .filter(QueuedMessage::user_id.eq(person.id()))
-        .filter(QueuedMessage::nano_id.is_in(nanos) | QueuedMessage::group_id.is_in(groups))
+        .filter(
+            QueuedMessage::nano_id.is_in(nanos)
+                | QueuedMessage::side_chat_id.is_in(side_chats)
+                | QueuedMessage::group_id.is_in(groups),
+        )
         .delete()
         .await?;
 
@@ -382,6 +396,10 @@ pub async fn go_on(nano_id: u64) {
 
 async fn go_on_everywhere(nano_id: u64) -> laravel::Result<()> {
     advance(ChatId::Nano(nano_id)).await?;
+
+    for id in side_chats::of(nano_id).await? {
+        advance(ChatId::Side(id)).await?;
+    }
 
     for group_id in groups::with(nano_id).await? {
         advance(ChatId::Group(group_id)).await?;
@@ -496,8 +514,10 @@ async fn next(chat: ChatId) -> laravel::Result<Option<QueuedMessage>> {
 async fn take(message: &QueuedMessage) -> laravel::Result<Result<Sent, Refusal>> {
     let person = Person::from(message);
     let sent = match message.chat() {
-        Some(ChatId::Nano(id)) => {
-            let nano = Nano::find_or_fail(id).await?;
+        Some(chat @ (ChatId::Nano(_) | ChatId::Side(_))) => {
+            let (Some(nano), Some(room)) = (side_chats::nano_in(chat).await?, Room::of(chat)) else {
+                return Ok(Ok(Vec::new()));
+            };
 
             if nano.archived_at.is_some() {
                 return Ok(Err("This nano is archived. Restore it first.".to_owned()));
@@ -508,7 +528,7 @@ async fn take(message: &QueuedMessage) -> laravel::Result<Result<Sent, Refusal>>
                 // Some of what it answers may be gone by now, and what they say still counts...
                 seen: replies::sight_of(&nano, person, &message.replies).await?,
                 written_at: Some(message.created_at),
-                ..Work::new(person, Trigger::Message, &message.text)
+                ..Work::new(room, person, Trigger::Message, &message.text)
             };
 
             runs::save(&nano, &work, &message.files.0).await?;
@@ -570,13 +590,16 @@ enum Hold {
 /// anyone, and what waits for this person or for another nano's answer to them. That includes what a
 /// routine asks them here. What waits for someone else may take days, and subagents work beside the chat.
 async fn hold(chat: ChatId, person: Person) -> laravel::Result<Hold> {
-    let (unfinished, nano_ids, group_id) = match chat {
-        ChatId::Nano(id) => {
-            let mut unfinished = runs::unfinished(vec![id]).await?;
+    let (unfinished, nano_ids, room) = match chat {
+        ChatId::Nano(_) | ChatId::Side(_) => {
+            let (Some(nano), Some(room)) = (side_chats::nano_in(chat).await?, Room::of(chat)) else {
+                return Ok(Hold::Nothing);
+            };
+            let mut unfinished = runs::unfinished(vec![nano.id]).await?;
             // It stops looking back once there's something to do...
             unfinished.retain(|run| run.conversation() == chat && !run.trigger.looks_back());
 
-            (unfinished, vec![id], None)
+            (unfinished, vec![nano.id], room)
         }
         ChatId::Group(id) => {
             let group = Group::find_or_fail(id).await?;
@@ -589,7 +612,7 @@ async fn hold(chat: ChatId, person: Person) -> laravel::Result<Hold> {
             let mut unfinished = groups::unfinished(&group).await?;
             unfinished.retain(|run| run.conversation() == chat);
 
-            (unfinished, nano_ids, Some(id))
+            (unfinished, nano_ids, Room::group(id))
         }
         ChatId::Subagent(_) | ChatId::Guest(_) => return Ok(Hold::Nothing),
     };
@@ -602,7 +625,7 @@ async fn hold(chat: ChatId, person: Person) -> laravel::Result<Hold> {
         return Ok(Hold::Answer(run.nano_id));
     }
 
-    let asked = delegation::open_among(nano_ids, group_id).await?;
+    let asked = delegation::open_among(nano_ids, room).await?;
     let waits = asked.iter().any(|exchange| Person::from(exchange) == person);
 
     Ok(if waits { Hold::Work } else { Hold::Nothing })
@@ -640,6 +663,7 @@ async fn in_chat(chat: ChatId) -> laravel::Result<Vec<QueuedMessage>> {
 
     match chat {
         ChatId::Nano(id) => messages.filter(QueuedMessage::nano_id.eq(id)).get().await,
+        ChatId::Side(id) => messages.filter(QueuedMessage::side_chat_id.eq(id)).get().await,
         ChatId::Group(id) => messages.filter(QueuedMessage::group_id.eq(id)).get().await,
         ChatId::Subagent(_) | ChatId::Guest(_) => Ok(Vec::new()),
     }
@@ -675,8 +699,8 @@ async fn tell(chat: ChatId) -> laravel::Result<()> {
     let feed = laravel::resolve::<Feed>().await?;
 
     match chat {
-        ChatId::Nano(id) => {
-            if let Some(nano) = Nano::find(id).await? {
+        ChatId::Nano(_) | ChatId::Side(_) => {
+            if let Some(nano) = side_chats::nano_in(chat).await? {
                 feed.changed(&nano);
             }
         }
@@ -695,7 +719,8 @@ async fn tell(chat: ChatId) -> laravel::Result<()> {
 pub async fn files_of(nano_id: Option<u64>) -> laravel::Result<Vec<uploads::Kept>> {
     let messages = QueuedMessage::query();
     let messages = match nano_id {
-        Some(id) => messages.filter(QueuedMessage::nano_id.eq(id)),
+        Some(id) => messages
+            .filter(QueuedMessage::nano_id.eq(id) | QueuedMessage::side_chat_id.is_in(side_chats::of(id).await?)),
         None => messages,
     };
 

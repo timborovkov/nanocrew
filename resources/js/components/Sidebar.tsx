@@ -22,6 +22,7 @@ import GroupFace from '@/components/groups/GroupFace';
 import { Mark } from '@/components/Logo';
 import Problem from '@/components/Problem';
 import { HideSidebar } from '@/components/SidebarButton';
+import SideChats from '@/components/SideChats';
 import SwipeRow from '@/components/SwipeRow';
 import SpaceMenu from '@/components/spaces/SpaceMenu';
 import { buttonVariants } from '@/components/ui/button-variants';
@@ -206,7 +207,7 @@ function Chats({ path }: { path: string }) {
                     <li
                         key={chat.path}
                         data-id={index < pinned.length ? chat.path : undefined}
-                        className={cn('group/row relative', lineAt(index, pinned.length), {
+                        className={cn('relative', lineAt(index, pinned.length), {
                             'mb-3 max-md:mb-2': index === pinned.length - 1,
                             'opacity-50': chat.path === dragged,
                         })}
@@ -244,6 +245,10 @@ function Chats({ path }: { path: string }) {
                                 />
                             )}
                         </SwipeRow>
+                        {/* A search is for nanos and groups... */}
+                        {chat.kind === 'nano' && !isSearching && (
+                            <SideChats nano={chat.nano} path={path} onOpen={clear} />
+                        )}
                     </li>
                 ))}
                 {/* Only a search finds what's set aside. All of it is in the menu of the space... */}
@@ -522,6 +527,21 @@ function rest(event: PointerEvent, onRest: () => void) {
     );
 }
 
+/** How far down a row is in the list, also one that's within another. */
+function topIn(list: HTMLElement | null, row: HTMLElement): number {
+    let top = 0;
+
+    for (
+        let at: Element | null = row;
+        at instanceof HTMLElement && at !== list;
+        at = at.offsetParent
+    ) {
+        top += at.offsetTop;
+    }
+
+    return top;
+}
+
 /**
  * The ground under the row that's open. It glides to the next one, so the eye can follow. Only what
  * draws the rows can use it: a component of its own isn't drawn again when they just change places.
@@ -530,7 +550,9 @@ function useGlider(list: RefObject<HTMLUListElement | null>): RefObject<HTMLLIEl
     const ground = useRef<HTMLLIElement>(null);
 
     function place() {
-        const row = list.current?.querySelector('[aria-current=page]')?.closest('li');
+        // The entry of a nano holds its other chats too, and only its own row is open...
+        const open = list.current?.querySelector('[aria-current=page]');
+        const row = open?.closest<HTMLElement>('.swipe-row, li');
         const glider = ground.current;
 
         if (!glider) {
@@ -542,7 +564,7 @@ function useGlider(list: RefObject<HTMLUListElement | null>): RefObject<HTMLLIEl
 
             // It only glides from one row to another, and is there at once when the app opens...
             glider.style.transition = wasHidden ? 'none' : '';
-            glider.style.translate = `0 ${row.offsetTop}px`;
+            glider.style.translate = `0 ${topIn(list.current, row)}px`;
             glider.style.height = `${row.offsetHeight}px`;
             glider.style.opacity = '1';
 

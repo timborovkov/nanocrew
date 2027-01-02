@@ -13,9 +13,9 @@ use crate::actions::transcripts::{Draft, Entry, ToolUse, Transcript};
 use crate::actions::uploads::{self, Sent};
 use crate::actions::waiting::Step;
 use crate::actions::{
-    awaited_commands, coding_steps, goals, meetings, own_commands, phone_calls, pull_requests, questions, runs,
+    awaited_commands, coding_steps, goals, groups, meetings, own_commands, phone_calls, pull_requests, questions, runs,
 };
-use crate::models::{ChatId, Nano, Person, Run, RunStatus, Trigger, User};
+use crate::models::{Nano, Person, Room, Run, RunStatus, Trigger, User};
 use crate::services::runner::Runner;
 use crate::services::sandbox::Sandbox;
 
@@ -145,8 +145,8 @@ pub fn saved_pages<'a>(
     pages
 }
 
-/// The chat as this person may see it. What a nano asks someone else, and why something of theirs
-/// failed, is only for them.
+/// The chat that this nano is loaded for, as this person may see it. What a nano asks someone else,
+/// and why something of theirs failed, is only for them.
 pub async fn load(nano: &Nano, viewer: impl Into<Person>) -> laravel::Result<Chat> {
     let viewer = viewer.into();
     let runner = laravel::resolve::<Runner>().await?;
@@ -154,10 +154,12 @@ pub async fn load(nano: &Nano, viewer: impl Into<Person>) -> laravel::Result<Cha
 
     // Read before the conversation, so a message that's added to it in between is in both and can
     // be left out here. The other way around, it would be in neither...
-    let queue = message_queue::load(ChatId::Nano(nano.id), viewer).await?;
+    let room = groups::room_of(nano).await?;
+    let chat = room.chat(nano.id);
+    let queue = message_queue::load(chat, viewer).await?;
     let mut unfinished = runs::unfinished(vec![nano.id]).await?;
-    unfinished.retain(|run| run.conversation() == ChatId::Nano(nano.id));
-    let held = runs::held(nano).await?;
+    unfinished.retain(|run| run.conversation() == chat);
+    let held = runs::held(nano, chat).await?;
     let transcript = Transcript::load(nano).await?;
     let read = transcript.run_ids();
     let cards = cards(nano, &unfinished, viewer).await?;
@@ -192,7 +194,7 @@ pub async fn load(nano: &Nano, viewer: impl Into<Person>) -> laravel::Result<Cha
     let mut run_ids = transcript.every_run();
     run_ids.extend(unread.iter().map(|run| run.id));
 
-    let latest = runs::latest(nano, ChatId::Nano(nano.id)).await?;
+    let latest = runs::latest(nano, chat).await?;
     run_ids.extend(latest.as_ref().map(|run| run.id));
 
     let writers = people::writers(&run_ids).await?;
@@ -204,8 +206,8 @@ pub async fn load(nano: &Nano, viewer: impl Into<Person>) -> laravel::Result<Cha
     let latest = latest.filter(|_| !working);
     let other_latest = latest.as_ref().and_then(|run| other(run.id));
     let (error, note) = how_it_went(latest, other_latest);
-    let mut commands = awaited_commands::shown(nano, viewer).await?;
-    commands.extend(own_commands::shown(nano, viewer).await?);
+    let mut commands = awaited_commands::shown(nano, room, viewer).await?;
+    commands.extend(own_commands::shown(nano, room, viewer).await?);
 
     let mut entries = transcript.entries(
         viewer,
@@ -216,15 +218,16 @@ pub async fn load(nano: &Nano, viewer: impl Into<Person>) -> laravel::Result<Cha
         &transcript.hidden(nano).await?,
     );
     questions::fill(&mut entries, viewer).await?;
+    let is_main = room == Room::MAIN;
 
     Ok(Chat {
         entries,
         runs,
         cards,
-        teamwork: Teamwork::load(&[nano.id], None, transcript.exchange_ids(), viewer).await?,
-        subagents: subagents::shown(transcript.subagent_calls(), vec![nano.id], None, viewer).await?,
+        teamwork: Teamwork::load(&[nano.id], room, transcript.exchange_ids(), viewer).await?,
+        subagents: subagents::shown(transcript.subagent_calls(), vec![nano.id], room, viewer).await?,
         pulls: pull_requests::shown(viewer, transcript.every_run()).await?,
-        pass: crate::actions::groups::PASS,
+        pass: groups::PASS,
         working,
         starting_computer: sandbox.starting(&nano.sandbox).is_some(),
         queued: unread
@@ -240,15 +243,28 @@ pub async fn load(nano: &Nano, viewer: impl Into<Person>) -> laravel::Result<Cha
                 files: files.remove(&run.id).unwrap_or_default(),
             })
             .collect(),
-        draft: runner.draft(nano.id, ChatId::Nano(nano.id)).seen_by(viewer),
+        draft: runner.draft(nano.id, chat).seen_by(viewer),
         error,
         note,
         queue,
-        goal: goals::shown(nano, viewer).await?,
-        meetings: meetings::shown(nano, viewer).await?,
-        calls: phone_calls::shown(nano, viewer).await?,
+        // These are only ever in the main chat...
+        goal: if is_main {
+            goals::shown(nano, viewer).await?
+        } else {
+            None
+        },
+        meetings: if is_main {
+            meetings::shown(nano, viewer).await?
+        } else {
+            Vec::new()
+        },
+        calls: if is_main {
+            phone_calls::shown(nano, viewer).await?
+        } else {
+            Vec::new()
+        },
         commands,
-        coding: coding_steps::shown(nano, viewer, transcript.coding_sessions()).await?,
+        coding: coding_steps::shown(nano, room, viewer, transcript.coding_sessions()).await?,
     })
 }
 

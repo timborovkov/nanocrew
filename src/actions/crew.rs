@@ -4,8 +4,8 @@ use laravel::db;
 use laravel::time::Timestamp;
 use serde::Serialize;
 
-use crate::actions::{chat_reads, pins, previews, runs};
-use crate::models::{Nano, Person, Run, RunStatus, Trigger};
+use crate::actions::{chat_reads, pins, previews, runs, side_chats};
+use crate::models::{Nano, Person, Room, Run, RunStatus, Trigger};
 
 const PREVIEW_CHARS: usize = 120;
 
@@ -32,6 +32,8 @@ pub struct Member {
     pinned: Option<u32>,
     /// Whether it finished something they haven't looked at yet.
     unread: bool,
+    /// The other chats people opened with it. Its main one isn't among them.
+    chats: Vec<side_chats::Entry>,
 }
 
 /// One nano set aside, in the shelf below the crew.
@@ -126,6 +128,7 @@ pub async fn load(space_id: u64, viewer: impl Into<Person>) -> laravel::Result<V
     let unfinished = runs::unfinished(ids).await?;
     let pins = pins::of(viewer).await?;
     let unread = chat_reads::unread_nanos(space_id, viewer).await?;
+    let mut chats = side_chats::listed(space_id, &unfinished, viewer).await?;
 
     // Looks back from the end of each chat, because a chat can hold years of messages...
     let latest: Vec<Latest> = db::query!(
@@ -163,14 +166,16 @@ pub async fn load(space_id: u64, viewer: impl Into<Person>) -> laravel::Result<V
                 .iter()
                 .filter(|run| run.nano_id == nano.id && Trigger::WRITTEN.contains(&run.trigger))
                 .map(|run| run.created_at);
+            let chats = chats.remove(&nano.id).unwrap_or_default();
             let used_at = written
+                .chain(chats.iter().filter_map(side_chats::Entry::used_at))
                 .chain(latest.as_ref().map(|message| message.created_at))
                 .fold(nano.created_at, Ord::max);
-            // A group shows what waits for the owner there...
+            // A group and another chat show what waits for the owner there...
             let runs = unfinished
                 .iter()
                 .filter(|run| run.nano_id == nano.id && run.is_nanos_own())
-                .filter(|run| run.group_id.is_none() || run.status != RunStatus::Waiting);
+                .filter(|run| run.room == Room::MAIN || run.status != RunStatus::Waiting);
 
             Member {
                 id: nano.id,
@@ -184,6 +189,7 @@ pub async fn load(space_id: u64, viewer: impl Into<Person>) -> laravel::Result<V
                 unread: unread.contains(&nano.id),
                 at: latest.as_ref().map(|message| message.created_at),
                 used_at,
+                chats,
                 preview: latest.map_or_else(String::new, |message| message.preview()),
             }
         })

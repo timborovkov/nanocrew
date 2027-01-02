@@ -292,7 +292,7 @@ pub async fn give(
         return Err(laravel::abort_with(422, "Name at least one file."));
     }
 
-    if let Some(group_id) = run.group_id {
+    if let Some(group_id) = run.room.in_group() {
         return give_to_group(nano, run.id, group_id, paths, form, message).await;
     }
 
@@ -590,7 +590,7 @@ async fn given_for(run: &Run) -> laravel::Result<Vec<SharedFile>> {
         run_ids = Run::query()
             .filter(Run::nano_id.eq(run.nano_id))
             .filter(Run::chain.eq(run.chain.clone()))
-            .filter(Run::group_id.eq(run.group_id))
+            .filter(Run::room.eq(&run.room))
             .pluck(Run::id)
             .await?;
     }

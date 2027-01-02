@@ -810,9 +810,10 @@ pub fn runs_in_sight(nano: &Nano, transcript: &Transcript, until: Option<Timesta
     let until = until.unwrap_or_else(|| Timestamp::from(laravel::now()));
     let runs = Run::query().filter(Run::created_at.le(until));
 
-    let group_id = match transcript.chat() {
-        ChatId::Nano(_) => None,
-        ChatId::Group(id) => Some(id),
+    let (group_id, side_chat_id) = match transcript.chat() {
+        ChatId::Nano(_) => (None, None),
+        ChatId::Side(id) => (None, Some(id)),
+        ChatId::Group(id) => (Some(id), None),
         chat @ (ChatId::Subagent(_) | ChatId::Guest(_)) => {
             return runs.filter(Run::in_conversation(chat)).filter(db::raw!(
                 "(status IN ('running', 'waiting') OR prompt_saved AND updated_at >= {oldest})"
@@ -824,10 +825,12 @@ pub fn runs_in_sight(nano: &Nano, transcript: &Transcript, until: Option<Timesta
     // two lists, because each has an index and a nano can have a very long past...
     runs.filter(Run::nanos_own()).filter(db::raw!(
         "runs.id IN (
-            SELECT id FROM runs WHERE nano_id = {nano_id} AND group_id IS {group_id} AND guest_id IS NULL
+            SELECT id FROM runs WHERE nano_id = {nano_id} AND group_id IS {group_id}
+            AND side_chat_id IS {side_chat_id} AND guest_id IS NULL
             AND status IN ('running', 'waiting')
             UNION ALL
-            SELECT id FROM runs WHERE nano_id = {nano_id} AND group_id IS {group_id} AND guest_id IS NULL
+            SELECT id FROM runs WHERE nano_id = {nano_id} AND group_id IS {group_id}
+            AND side_chat_id IS {side_chat_id} AND guest_id IS NULL
             AND trigger <> 'routine' AND prompt_saved AND updated_at >= {oldest}
         )"
     ))
@@ -975,9 +978,10 @@ pub async fn settle(run: &Run, nano: &Nano, gate: &Gate, shown: &Shown) -> larav
             // The call was let through already, and no model answers what the server wants to know...
             _ if inquiry.is_some() => Finding::Asked(None),
             Verdict::Allow => Finding::Allowed,
-            _ if same.iter().any(|other| other.is_owners) => Finding::Refused(ALREADY_ASKED.into()),
+            _ if same.iter().any(|other| other.is_owners && !other.is_apart) => Finding::Refused(ALREADY_ASKED.into()),
             // A stranger may have got the nano to ask first. That can't keep the owner from being asked
-            // for their own request, and it's no reason to let a message count as their yes either...
+            // for their own request, and it's no reason to let a message count as their yes either. The same goes
+            // for what waits in another chat, where the answer stays...
             _ if !same.is_empty() => Finding::Asked(Some(ASKED_TWICE.into())),
             Verdict::Ask => Finding::Asked(why_now(&standing, &call)),
             Verdict::Review if for_owner.is_some() => Finding::Asked(for_owner),

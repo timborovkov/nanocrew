@@ -29,8 +29,8 @@ use crate::actions::tries::{Next, Tries, With};
 use crate::actions::waiting::{self, Step};
 use crate::actions::{
     awaited_commands, chat_reads, coding_sessions, computers, connections, delegation, goals, groups, guest_chats,
-    message_queue, own_commands, pull_requests, questions, quiet_chats, routine_checks, subagents, unread_tools,
-    uploads,
+    message_queue, own_commands, pull_requests, questions, quiet_chats, routine_checks, side_chats, subagents,
+    unread_tools, uploads,
 };
 use crate::ai::memory::Shown;
 use crate::ai::nano_agent::ANSWER_TIME;
@@ -40,7 +40,7 @@ use crate::ai::summary::Summarizer;
 use crate::ai::thinking::Thinking;
 use crate::ai::{ChosenModel, Connections, NanoAgent, RunFailure};
 use crate::models::{
-    ChatId, Group, Nano, Page, Pause, Person, Purpose, Reply, Reviewed, Run, RunStatus, Trigger, User, Wait,
+    ChatId, Group, Nano, Page, Pause, Person, Purpose, Reply, Reviewed, Room, Run, RunStatus, Trigger, User, Wait,
 };
 use crate::services::approvals::{Declared, Versions};
 use crate::services::feed::Feed;
@@ -178,13 +178,13 @@ impl LastTurn {
     }
 }
 
-/// Where a run belongs: the chat it's in, and the request it came from.
-#[derive(Default)]
+/// Where a run belongs: the chat it's in, and the request it came from. It begins with `in_room`, so nobody forgets to
+/// say which chat that is.
 pub struct Place {
+    pub room: Room,
     /// Left empty for a new request from the owner.
     pub chain: String,
     pub depth: u32,
-    pub group_id: Option<u64>,
     pub group_message_id: Option<u64>,
     /// The nano's subagent that it's for.
     pub subagent_id: Option<u64>,
@@ -193,6 +193,22 @@ pub struct Place {
     pub may_pass: bool,
     pub exchange_id: Option<u64>,
     pub answer_to: Option<u64>,
+}
+
+impl Place {
+    pub fn in_room(room: Room) -> Self {
+        Self {
+            room,
+            chain: String::new(),
+            depth: 0,
+            group_message_id: None,
+            subagent_id: None,
+            guest_id: None,
+            may_pass: false,
+            exchange_id: None,
+            answer_to: None,
+        }
+    }
 }
 
 /// What a run leaves behind when it's over.
@@ -252,7 +268,7 @@ impl From<bool> for Answer {
 }
 
 /// Queue work for a nano and start on it right away if it's free. The run uses this person's accounts
-/// and rules, and only they can answer what it asks.
+/// and rules, and only they can answer what it asks. It's in the nano's main chat, like all that comes from elsewhere.
 pub async fn enqueue(nano: &Nano, person: impl Into<Person>, trigger: Trigger, prompt: &str) -> laravel::Result<Run> {
     enqueue_with_files(nano, person, trigger, prompt, &[]).await
 }
@@ -270,7 +286,7 @@ pub async fn enqueue_carrying(
     prompt: &str,
     outside: bool,
 ) -> laravel::Result<Run> {
-    let mut work = Work::new(person, trigger, prompt);
+    let mut work = Work::new(Room::MAIN, person, trigger, prompt);
     work.seen.outside = outside;
 
     queue(nano, &work, &[]).await
@@ -283,14 +299,14 @@ pub async fn enqueue_with_files(
     prompt: &str,
     files: &[UploadedFile],
 ) -> laravel::Result<Run> {
-    queue(nano, &Work::new(person, trigger, prompt), files).await
+    queue(nano, &Work::new(Room::MAIN, person, trigger, prompt), files).await
 }
 
 /// `enqueue`, for what someone said in a voice chat.
 pub async fn enqueue_spoken(nano: &Nano, person: impl Into<Person>, prompt: &str) -> laravel::Result<Run> {
     let work = Work {
         spoken: true,
-        ..Work::new(person, Trigger::Message, prompt)
+        ..Work::new(Room::MAIN, person, Trigger::Message, prompt)
     };
 
     queue(nano, &work, &[]).await
@@ -308,7 +324,7 @@ pub async fn enqueue_talked(
     let mut work = Work {
         spoken: true,
         talk: (!talk.is_empty()).then_some(talk),
-        ..Work::new(person, Trigger::Message, prompt)
+        ..Work::new(Room::MAIN, person, Trigger::Message, prompt)
     };
     work.seen.outside = outside && work.talk.is_some();
 
@@ -325,7 +341,7 @@ pub async fn enqueue_from_artifact(
 ) -> laravel::Result<Run> {
     let mut work = Work {
         page_id: Some(page.id),
-        ..Work::new(person, Trigger::Artifact, prompt)
+        ..Work::new(Room::MAIN, person, Trigger::Artifact, prompt)
     };
     work.seen.outside = true;
 
@@ -337,6 +353,7 @@ pub async fn enqueue_from_artifact(
 /// it's done.
 pub async fn enqueue_reply(
     nano: &Nano,
+    room: Room,
     person: impl Into<Person>,
     written: &Written,
     files: &[UploadedFile],
@@ -347,7 +364,7 @@ pub async fn enqueue_reply(
         seen: written.sight(nano, person).await?,
         replies: &written.replies,
         keeps_at,
-        ..Work::new(person, Trigger::Message, &written.text)
+        ..Work::new(room, person, Trigger::Message, &written.text)
     };
 
     queue(nano, &work, files).await
@@ -355,6 +372,8 @@ pub async fn enqueue_reply(
 
 /// What a run is for.
 pub struct Work<'a> {
+    /// The chat it's in, which is never a group. Those have messages of their own.
+    pub room: Room,
     pub person: Person,
     pub trigger: Trigger,
     pub prompt: &'a str,
@@ -381,8 +400,9 @@ pub struct Work<'a> {
 }
 
 impl<'a> Work<'a> {
-    pub fn new(person: impl Into<Person>, trigger: Trigger, prompt: &'a str) -> Self {
+    pub fn new(room: Room, person: impl Into<Person>, trigger: Trigger, prompt: &'a str) -> Self {
         Self {
+            room,
             person: person.into(),
             trigger,
             prompt,
@@ -402,6 +422,8 @@ impl<'a> Work<'a> {
 
 /// Save work together with its files. Do it in a transaction, and call `start` once that's done.
 pub async fn save(nano: &Nano, work: &Work<'_>, kept: &[uploads::Kept]) -> laravel::Result<Run> {
+    let chat = work.room.chat(nano.id);
+
     // Before the run, or its message would count as one that came later...
     let goal = if work.keeps_at {
         Some(goals::set(nano, work.person, work.prompt).await?)
@@ -411,10 +433,11 @@ pub async fn save(nano: &Nano, work: &Work<'_>, kept: &[uploads::Kept]) -> larav
 
     if Trigger::WRITTEN.contains(&work.trigger) {
         let written_at = work.written_at.unwrap_or_else(|| laravel::now().timestamp());
-        questions::pass_over(ChatId::Nano(nano.id), work.person, written_at).await?;
+        questions::pass_over(chat, work.person, written_at).await?;
     }
 
-    let mut run = add(nano, work.person, work.trigger, work.prompt, Place::default()).await?;
+    let mut run = add(nano, work.person, work.trigger, work.prompt, Place::in_room(work.room)).await?;
+    side_chats::written(chat, work.prompt, kept).await?;
 
     update!(run {
         // Others would read the answer to whatever private work it joined...
@@ -482,10 +505,8 @@ pub async fn add(
     };
 
     // Whatever it goes on with in its own chat is answered in the group it began in...
-    let is_own = place.group_id.is_none()
-        && place.subagent_id.is_none()
-        && place.guest_id.is_none()
-        && place.exchange_id.is_none();
+    let is_own =
+        place.room.is_nanos() && place.subagent_id.is_none() && place.guest_id.is_none() && place.exchange_id.is_none();
     let among_others = is_own
         && Run::query()
             .filter(Run::nano_id.eq(nano.id))
@@ -506,10 +527,10 @@ pub async fn add(
         status: RunStatus::Queued,
         prompt: prompt,
         prompt_saved: false,
-        steers: trigger == Trigger::Message && steering::allowed(nano).await?,
+        steers: trigger == Trigger::Message && steering::allowed(nano, place.room.chat(nano.id)).await?,
         chain: chain.as_str(),
         depth: place.depth,
-        group_id: place.group_id,
+        room: place.room,
         group_message_id: place.group_message_id,
         subagent_id: place.subagent_id,
         guest_id: place.guest_id,
@@ -731,37 +752,42 @@ pub async fn latest(nano: &Nano, chat: ChatId) -> laravel::Result<Option<Run>> {
     runs.first().await
 }
 
-/// Stop what a nano is doing in its own chat, everything that set off, and everything this person asked
-/// for before now, answered or not. What others asked for and work that something else started keep
-/// their place, and so does what that asks.
+/// Stop what a nano is doing in one of its own chats, everything that set off, and everything this person asked
+/// for there before now, answered or not. What others asked for and work that something else started keep
+/// their place, and so does what that asks. So does all that goes on in its other chats.
 ///
 /// Messages the nano hasn't read stay in the chat. It reads them when the owner writes again.
-pub async fn stop(nano: &Nano, person: impl Into<Person>) -> laravel::Result<()> {
-    let aftermath = record_stop(nano, person.into(), None).await?;
+pub async fn stop(nano: &Nano, room: Room, person: impl Into<Person>) -> laravel::Result<()> {
+    let aftermath = record_stop(nano, room, person.into(), None).await?;
 
     end_stopped(nano, aftermath).await
 }
 
 /// The part of `stop` that belongs in a transaction. Give what it returns to `end_stopped` once
 /// that's done. The `spared` chain goes on, for a nano that stops another one while it works on that.
-pub async fn record_stop(nano: &Nano, person: Person, spared: Option<&str>) -> laravel::Result<Aftermath> {
+pub async fn record_stop(nano: &Nano, room: Room, person: Person, spared: Option<&str>) -> laravel::Result<Aftermath> {
+    let chat = room.chat(nano.id);
+
     db::transaction(async |_tx| {
         // These may have joined a run that a restart put back in the queue...
-        steering::let_go_of(nano, person).await?;
-        message_queue::pause(ChatId::Nano(nano.id), Some(person), Pause::Stopped).await?;
-        goals::stopped(nano, person).await?;
-        let mut aftermath = awaited_commands::stopped(nano, person, spared).await?;
-        aftermath.add(coding_sessions::stopped(nano, person, spared).await?);
-        aftermath.add(own_commands::stopped(nano, person, spared).await?);
+        steering::let_go_of(nano, chat, person).await?;
+        message_queue::pause(chat, Some(person), Pause::Stopped).await?;
+        goals::stopped(nano, room, person).await?;
+        let mut aftermath = awaited_commands::stopped(nano, room, person, spared).await?;
+        aftermath.add(coding_sessions::stopped(nano, room, person, spared).await?);
+        aftermath.add(own_commands::stopped(nano, room, person, spared).await?);
 
         for run in unfinished(vec![nano.id]).await? {
-            if Person::from(&run) == person && is_message(&run) && run.status != RunStatus::Running {
+            let is_here = run.conversation() == chat;
+
+            if is_here && Person::from(&run) == person && is_message(&run) && run.status != RunStatus::Running {
                 waiting::close(nano, &run).await?;
             }
         }
 
         Run::query()
             .filter(Run::nano_id.eq(nano.id))
+            .filter(Run::in_conversation(chat))
             .filter(Run::user_id.eq(person.id()))
             .filter(Run::status.is_in([RunStatus::Queued, RunStatus::Waiting]))
             .filter(Run::trigger.is_in(Trigger::WRITTEN))
@@ -770,11 +796,10 @@ pub async fn record_stop(nano: &Nano, person: Person, spared: Option<&str>) -> l
             .await?;
 
         // It may have asked another nano, and be waiting for the answer...
-        let asked = delegation::open_for(nano, None, person).await?;
+        let asked = delegation::open_for(nano, room, person).await?;
         let own = Run::unfinished()
             .filter(Run::nano_id.eq(nano.id))
-            .filter(Run::group_id.is_null())
-            .filter(Run::guest_id.is_null())
+            .filter(Run::in_room(room))
             .get()
             .await?;
         // An answer or a report carries on with what the owner asked for...
@@ -827,7 +852,7 @@ pub async fn stop_group(group: &Group, person: impl Into<Person>) -> laravel::Re
             .collect();
 
         for (_, nano) in groups::members(group).await? {
-            let asked = delegation::open_for(&nano, Some(group.id), person).await?;
+            let asked = delegation::open_for(&nano, Room::group(group.id), person).await?;
             chains.extend(asked.into_iter().map(|exchange| exchange.chain));
         }
 
@@ -841,13 +866,13 @@ pub async fn stop_group(group: &Group, person: impl Into<Person>) -> laravel::Re
     Ok(())
 }
 
-/// Whether its person wrote to the nano's own chat, from wherever that was.
+/// Whether its person wrote to the nano alone, from wherever that was.
 fn is_message(run: &Run) -> bool {
     Trigger::WRITTEN.contains(&run.trigger)
 }
 
-/// Whether a run waits with a question about what its owner asked for in the nano's own chat, so a stop
-/// ends it.
+/// Whether a run waits with a question about what its owner asked for in one of the nano's own chats, so a stop
+/// there ends it.
 pub fn asks_for_owner(run: &Run) -> bool {
     run.status == RunStatus::Waiting
         && run.trigger != Trigger::Routine
@@ -855,14 +880,14 @@ pub fn asks_for_owner(run: &Run) -> bool {
         && run.exchange_id.is_none()
 }
 
-/// Messages whose run ended before the nano read them, oldest first. Without a model, for example,
+/// Messages in a chat whose run ended before the nano read them, oldest first. Without a model, for example,
 /// a run fails before it gets that far.
-pub async fn held(nano: &Nano) -> laravel::Result<Vec<Run>> {
+pub async fn held(nano: &Nano, chat: ChatId) -> laravel::Result<Vec<Run>> {
     let mut held = Run::query()
         .filter(Run::nano_id.eq(nano.id))
         .filter(Run::status.is_in([RunStatus::Stopped, RunStatus::Failed]))
         .filter(Run::trigger.is_in(Trigger::WRITTEN))
-        .filter(Run::nanos_own())
+        .filter(Run::in_conversation(chat))
         .filter(Run::prompt_saved.eq(false))
         .get()
         .await?;
@@ -873,9 +898,9 @@ pub async fn held(nano: &Nano) -> laravel::Result<Vec<Run>> {
 }
 
 /// The ones this person wrote. Only their own work may take them in.
-pub async fn held_for(nano: &Nano, person: impl Into<Person>) -> laravel::Result<Vec<Run>> {
+pub async fn held_for(nano: &Nano, chat: ChatId, person: impl Into<Person>) -> laravel::Result<Vec<Run>> {
     let person = person.into();
-    let mut held = held(nano).await?;
+    let mut held = held(nano, chat).await?;
     held.retain(|run| Person::from(run) == person);
 
     Ok(held)
@@ -1008,9 +1033,9 @@ async fn conclude(run: &Run, nano: &Nano, status: RunStatus, ending: Ending) -> 
 
         if steering::takes_in(run) {
             if stopping || status == RunStatus::Stopped {
-                steering::let_go(nano).await?;
+                steering::let_go(nano, run.conversation()).await?;
             } else {
-                steering::release(nano).await?;
+                steering::release(nano, run.conversation()).await?;
             }
         }
 
@@ -1645,7 +1670,7 @@ async fn deliver(
 ) -> laravel::Result<PendingPrompt<NanoAgent>> {
     // The owner is back, so the nano can read what it missed. In a group it could answer that in front of others...
     if is_message(run) && !run.among_others {
-        for held in held_for(nano, run).await? {
+        for held in held_for(nano, run.conversation(), run).await? {
             deliveries::catch_up(nano, &held).await?;
         }
     }

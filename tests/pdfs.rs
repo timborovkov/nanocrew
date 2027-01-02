@@ -6,7 +6,7 @@ use std::time::Duration;
 
 use app::actions::nanos::open_conversation;
 use app::actions::{chats, nano_choices, runs, uploads};
-use app::models::{ModelConnection, Nano, Run, RunStatus, Trigger, Upload, User};
+use app::models::{ModelConnection, Nano, Room, Run, RunStatus, Trigger, Upload, User};
 use app::services::pdf;
 use app::services::runner::Runner;
 use app::services::sandbox::Sandbox;
@@ -363,6 +363,7 @@ async fn a_pdf_from_a_chat_opens_as_its_pages(app: Application) -> laravel::Resu
     let nano = nano(&app).await?;
     let user = User::query().first_or_fail().await?;
     let run = create!(Run {
+        room: Room::MAIN,
         nano_id: nano.id,
         user_id: user.id,
         trigger: Trigger::Message,
@@ -445,6 +446,7 @@ async fn a_very_long_pdf_says_what_is_missing(app: Application) -> laravel::Resu
     let nano = nano(&app).await?;
     let user = User::query().first_or_fail().await?;
     let run = create!(Run {
+        room: Room::MAIN,
         nano_id: nano.id,
         user_id: user.id,
         trigger: Trigger::Message,

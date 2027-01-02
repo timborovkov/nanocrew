@@ -13,7 +13,8 @@ use app::ai::{NanoAgent, Reviewer};
 use app::models::{
     ApprovalMode, ApprovalRule, CallSetting, CodingWorkplace, Effect, FromOthers, HistoryService, MailInbox, Mailbox,
     McpServer, McpTool, MeetingService, MeetingSetting, Memory, ModelConnection, Nano, OwnComputer, PageKind,
-    PaymentCard, Person, Provider, Routine, RuleKind, Run, RunStatus, SavedLogin, Trigger, User, When, WorkHistory,
+    PaymentCard, Person, Provider, Room, Routine, RuleKind, Run, RunStatus, SavedLogin, Trigger, User, When,
+    WorkHistory,
 };
 use app::services::approvals::{Declared, Reach, tools};
 use app::services::own_computers::Lines;
@@ -2520,11 +2521,11 @@ async fn the_checking_model_gets_the_owners_words_from_this_chat(app: Applicatio
     let subagent = hand_off(&nano, "Research", "Look").await?;
     settle(&nano).await?;
     Run::query().delete().await?;
-    let past = async |trigger: Trigger, prompt: &str, group_id: Option<u64>, subagent_id: Option<u64>| {
+    let past = async |trigger: Trigger, prompt: &str, room: Room, subagent_id: Option<u64>| {
         create!(Run {
             nano: &nano,
             user_id: user.id,
-            group_id: group_id,
+            room: room,
             subagent_id: subagent_id,
             trigger: trigger,
             status: RunStatus::Completed,
@@ -2535,14 +2536,14 @@ async fn the_checking_model_gets_the_owners_words_from_this_chat(app: Applicatio
         .await
     };
 
-    past(Trigger::Message, "Never touch the invoices", None, None).await?;
-    past(Trigger::Group, "Said in the group", Some(group.id), None).await?;
-    past(Trigger::Message, "Said to a subagent", None, Some(subagent.id)).await?;
+    past(Trigger::Message, "Never touch the invoices", Room::MAIN, None).await?;
+    past(Trigger::Group, "Said in the group", Room::group(group.id), None).await?;
+    past(Trigger::Message, "Said to a subagent", Room::MAIN, Some(subagent.id)).await?;
 
     // However much else went on since...
     for _ in 0..60 {
-        past(Trigger::Subagent, "A task", None, Some(subagent.id)).await?;
-        past(Trigger::Report, "A report", None, None).await?;
+        past(Trigger::Subagent, "A task", Room::MAIN, Some(subagent.id)).await?;
+        past(Trigger::Report, "A report", Room::MAIN, None).await?;
     }
 
     let fake = ai::fake()
@@ -2607,7 +2608,7 @@ async fn whoever_is_asked_about_an_artifact_sees_which_and_what(app: Application
         assert_eq!(told.contains("Change the artifact “Offer”"), id == own.id, "{told}");
         assert!(told.contains("Nine") && !told.contains("Not yours"), "{told}");
 
-        runs::stop(&nano, owner(&nano).await?).await?;
+        runs::stop(&nano, Room::MAIN, owner(&nano).await?).await?;
         settle(&nano).await?;
     }
 

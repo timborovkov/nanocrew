@@ -3,7 +3,7 @@ import type { DraftAdded, FeedEvent } from '@/lib/types';
 type DraftEvent = Extract<FeedEvent, { type: 'draft' }>;
 
 const keyOf = (event: DraftEvent | DraftAdded) =>
-    [event.nano_id, event.group_id, event.subagent_id].join('/');
+    [event.nano_id, event.group_id, event.side_chat_id, event.subagent_id].join('/');
 
 /**
  * Makes whole drafts of what the server adds to them. It sends each only once in full, and a tab that joins

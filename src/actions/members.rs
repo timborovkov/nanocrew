@@ -11,7 +11,7 @@ use crate::actions::delegation::{self, Aftermath};
 use crate::actions::devices::Login;
 use crate::actions::{
     artifact_data, artifact_problems, chat_apps, chat_reads, guests, mail, message_queue, nanos, own_computers, pins,
-    push, routines, runs, spaces, tailnets, tasks, telegram, uploads,
+    push, routines, runs, side_chats, spaces, tailnets, tasks, telegram, uploads,
 };
 use crate::models::{
     Group, List, Memory, Nano, NanoChoice, Person, Role, Routine, Space, SpaceInvite, SpaceMember, User,
@@ -174,6 +174,7 @@ pub async fn remove(member: &SpaceMember, by: impl Into<Person>) -> laravel::Res
         message_queue::forget(person, space_id).await?;
         forget_choices(&nanos, person).await?;
         pins::forget(person, space_id).await?;
+        side_chats::leave(person, &nanos).await?;
         chat_reads::forget(person, space_id).await?;
         artifact_data::forget(person, space_id).await?;
         artifact_problems::forget(person, space_id).await?;
