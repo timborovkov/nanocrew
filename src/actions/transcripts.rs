@@ -102,12 +102,13 @@ pub struct Offered {
 }
 
 impl ToolUse {
-    /// The page or other artifact this made, which the chat shows a card for.
-    pub fn made_page(&self) -> Option<u64> {
-        let makes = matches!(self.tool.as_str(), "make_page" | "make_artifact");
-        let output = self.output.as_ref().filter(|_| makes)?;
+    /// The page or other artifact this made or changed, which the chat names, and whether it was made here. Only then
+    /// its card shows some of it.
+    pub fn saved_page(&self) -> Option<(u64, bool)> {
+        let output = self.output.as_ref().filter(|_| saves_page(&self.tool))?;
+        let is_made = matches!(self.tool.as_str(), "make_page" | "make_artifact");
 
-        page_in(output)
+        Some((page_in(output)?, is_made))
     }
 }
 

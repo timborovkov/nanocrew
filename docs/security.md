@@ -144,6 +144,10 @@ A link in one opens only after you've seen where it goes. Still, don't type a pa
 
 A guest who can use an artifact can [write to its nano](sharing.md#when-guests-write-to-the-nano), at the cost of whoever invited them. That work gets a few tools for that one artifact and nothing else, whatever the guest writes: not the nano's computer, memory, files, chats, job, connected apps or saved logins, and no web. So there's nothing else a guest could talk it into telling or doing. It knows nothing of who it works for. Everything a guest writes, and every version made for them, is marked as untrusted. Each tool checks again that they're still a guest and what they may do.
 
+Guests can also [comment](sharing.md#what-guests-and-you-say-about-it), which everyone else with the artifact reads. Nanos get that marked as untrusted, and what a nano then says to guests or changes for them is checked like anything else that could give something away. What people in the space said before the first invite isn't sent to guests, nor are words from a list.
+
+A guest who can [manage an artifact](sharing.md#let-a-guest-manage-it) decides about its other guests, at the cost of whoever gave them that role, and can delete it. Only people in the space make one, and only of someone who has joined already. They never get to a public link, the daily limit, another artifact or anything else of the space.
+
 Guests who can edit are people you trust with the artifact. They can have its HTML changed, and that runs for everyone who opens it, in the frame that keeps it from the rest of Nanocrew.
 
 When [something goes wrong in one](using.md#when-an-artifact-is-broken), the frame tells the page around it, and that saves a short text as you, for you alone. Your nano gets it marked as untrusted, because whoever wrote the artifact can also choose what its errors say. None of it goes into logs or [error reports](telemetry.md).

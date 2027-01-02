@@ -4,6 +4,7 @@
 //! only place that says who such a token is for and what they may do. A guest is never a `Person`, so nothing
 //! that works for one can be given to them by mistake.
 
+use std::collections::HashSet;
 use std::time::Duration;
 
 use laravel::db::{self, FromRow};
@@ -20,7 +21,9 @@ use crate::actions::devices::Login;
 use crate::actions::invites::hash;
 use crate::actions::{guest_chats, page_links, pages, spaces};
 use crate::ai::ChosenModel;
-use crate::models::{GuestLink, GuestRole, Nano, Page, PageGuest, PagePicture, PageRevision, Person, User};
+use crate::models::{
+    ArtifactComment, GuestLink, GuestRole, Nano, Page, PageGuest, PagePicture, PageRevision, Person, User,
+};
 use crate::services::feed::{Audience, Envelope, Feed, FeedEvent};
 
 /// Where guests are. The id of the artifact comes after it, and everything they may ask for after that.
@@ -48,6 +51,24 @@ pub struct Terms {
     pub most_uses: Option<u32>,
 }
 
+/// Whose word something is, and who pays for what comes of it.
+#[derive(Clone, Copy, Debug)]
+struct Decider {
+    /// Nobody, if whoever invited a guest who decides has left.
+    payer: Option<u64>,
+    /// The guest, if it's one.
+    guest: Option<u64>,
+}
+
+impl Decider {
+    fn member(by: Person) -> Self {
+        Self {
+            payer: Some(by.id()),
+            guest: None,
+        }
+    }
+}
+
 /// Make a link, and give back its id and token. Nothing if there are too many already.
 pub async fn invite(
     page: &Page,
@@ -55,57 +76,104 @@ pub async fn invite(
     by: impl Into<Person>,
     terms: Terms,
 ) -> laravel::Result<Option<(u64, String)>> {
-    let (by, now) = (by.into(), laravel::now().timestamp());
-    let token = laravel::str::random(TOKEN_CHARS);
-
-    let saved = login
-        .transaction(async || {
-            forget_ended_links(Some(page.id)).await?;
-
-            let open = GuestLink::query()
-                .filter(GuestLink::page_id.eq(page.id))
-                .count()
-                .await?;
-
-            if open >= MAX_LINKS {
-                return Ok(None);
-            }
-
-            // What it said while nobody from outside could open it stays in the space...
-            let is_open = PageGuest::query()
-                .filter(PageGuest::page_id.eq(page.id))
-                .exists()
-                .await?
-                || GuestLink::query()
-                    .filter(GuestLink::page_id.eq(page.id))
-                    .exists()
-                    .await?;
-
-            if !is_open {
-                Page::query()
-                    .filter(Page::id.eq(page.id))
-                    .update()
-                    .guests_since(Some(Page::find_or_fail(page.id).await?.revision))
-                    .await?;
-            }
-
-            let link = create!(GuestLink {
-                page_id: page.id,
-                invited_by: by.id(),
-                role: terms.role,
-                token_hash: hash(&token),
-                expires_at: terms.days.map(|days| now + (i64::from(days) * 24).hours()),
-                most_uses: terms.most_uses,
-            })
-            .await?;
-
-            Ok(Some(link.id))
-        })
-        .await?;
+    let by = Decider::member(by.into());
+    let made = login.transaction(async || add_link(page.id, by, terms).await).await?;
 
     announce(page.id).await?;
 
-    Ok(saved.map(|id| (id, token)))
+    Ok(match made {
+        Invited::Link(id, token) => Some((id, token)),
+        Invited::Full | Invited::NobodyPays => None,
+    })
+}
+
+/// What came of asking for a link.
+pub enum Invited {
+    /// Its id and token.
+    Link(u64, String),
+    /// There are too many already.
+    Full,
+    /// It was a guest who asked, and whoever invited them left.
+    NobodyPays,
+}
+
+/// Call it in a transaction that knows that they may.
+async fn add_link(page_id: u64, by: Decider, terms: Terms) -> laravel::Result<Invited> {
+    // Whoever has such a link would decide about everyone else, whoever they turn out to be...
+    laravel::abort_unless(!terms.role.may_manage(), 422)?;
+
+    let Some(payer) = by.payer else {
+        return Ok(Invited::NobodyPays);
+    };
+    let (now, token) = (laravel::now().timestamp(), laravel::str::random(TOKEN_CHARS));
+    forget_ended_links(Some(page_id)).await?;
+
+    let open = GuestLink::query()
+        .filter(GuestLink::page_id.eq(page_id))
+        .count()
+        .await?;
+
+    if open >= MAX_LINKS {
+        return Ok(Invited::Full);
+    }
+
+    // What it said, and what was said about it, while nobody from outside could open it stays in the space...
+    if !is_open(page_id).await? {
+        let latest = ArtifactComment::query()
+            .filter(ArtifactComment::page_id.eq(page_id))
+            .order_by(ArtifactComment::id.desc())
+            .first()
+            .await?;
+
+        Page::query()
+            .filter(Page::id.eq(page_id))
+            .update()
+            .guests_since(Some(Page::find_or_fail(page_id).await?.revision))
+            .comments_since(Some(latest.map_or(0, |comment| comment.id)))
+            .await?;
+    }
+
+    let link = create!(GuestLink {
+        page_id: page_id,
+        invited_by: payer,
+        guest_id: by.guest,
+        role: terms.role,
+        token_hash: hash(&token),
+        expires_at: terms.days.map(|days| now + (i64::from(days) * 24).hours()),
+        most_uses: terms.most_uses,
+    })
+    .await?;
+
+    Ok(Invited::Link(link.id, token))
+}
+
+/// Whether someone from outside has it or could join it.
+pub async fn is_open(page_id: u64) -> laravel::Result<bool> {
+    let has_guests = PageGuest::query()
+        .filter(PageGuest::page_id.eq(page_id))
+        .exists()
+        .await?;
+
+    Ok(has_guests
+        || GuestLink::query()
+            .filter(GuestLink::page_id.eq(page_id))
+            .exists()
+            .await?)
+}
+
+/// Those of a space that someone from outside has or could join.
+pub async fn open_in(space_id: u64) -> laravel::Result<HashSet<u64>> {
+    let open: Vec<(u64,)> = db::query!(
+        "SELECT pages.id FROM pages JOIN nanos ON nanos.id = pages.nano_id
+        WHERE nanos.space_id = {space_id} AND (
+            EXISTS (SELECT 1 FROM page_guests WHERE page_guests.page_id = pages.id)
+            OR EXISTS (SELECT 1 FROM guest_links WHERE guest_links.page_id = pages.id)
+        )"
+    )
+    .select_as()
+    .await?;
+
+    Ok(open.into_iter().map(|(id,)| id).collect())
 }
 
 /// The link stops working at once. Whoever joined with it stays.
@@ -119,63 +187,78 @@ pub async fn end_link(link: GuestLink) -> laravel::Result<()> {
 /// What someone may do from now on, also where they have it open already. If that's less, the link they came by
 /// ends too, or they could join with it again as what they were.
 ///
-/// Whoever lets a guest write to the nano pays for that, also if someone else invited them to only look.
+/// Whoever lets a guest write to the nano pays for that, also if someone else invited them to only look. The same
+/// goes for whoever lets them invite others.
 pub async fn change_role(
     guest: &PageGuest,
     login: &Login,
     by: impl Into<Person>,
     role: GuestRole,
 ) -> laravel::Result<()> {
-    let by = by.into();
-    let aftermath = login
-        .transaction(async || {
-            let before = PageGuest::find(guest.id).await?.ok_or_else(|| laravel::abort(404))?;
-            update!(PageGuest::query().filter(PageGuest::id.eq(guest.id)) { role }).await?;
-
-            if let Some(link) = link_of(guest).await?
-                && link.role > role
-            {
-                link.delete().await?;
-            }
-
-            if role.may_write() && !before.role.may_write() && before.invited_by != Some(by.id()) {
-                PageGuest::query()
-                    .filter(PageGuest::id.eq(guest.id))
-                    .update()
-                    .invited_by(Some(by.id()))
-                    .await?;
-
-                return guest_chats::start_over(vec![guest.id]).await;
-            }
-
-            // What the nano is doing for them was asked for by someone who could do more...
-            if role < before.role {
-                return guest_chats::end(vec![guest.id]).await;
-            }
-
-            Ok(Aftermath::default())
-        })
-        .await?;
+    let by = Decider::member(by.into());
+    let aftermath = login.transaction(async || give_role(guest.id, by, role).await).await?;
     aftermath.carry_out().await?;
 
     announce(guest.page_id).await
 }
 
-/// They're out at once, and what was only theirs is gone. What they changed for everyone stays. The link they came
-/// by ends too, or they could come back with it.
-pub async fn remove(guest: &PageGuest) -> laravel::Result<()> {
-    db::transaction(async |_tx| {
-        if let Some(link) = link_of(guest).await? {
-            link.delete().await?;
-        }
+/// Call it in a transaction that knows that they may.
+async fn give_role(guest_id: u64, by: Decider, role: GuestRole) -> laravel::Result<Aftermath> {
+    let before = PageGuest::find(guest_id).await?.ok_or_else(|| laravel::abort(404))?;
+    update!(PageGuest::query().filter(PageGuest::id.eq(guest_id)) { role }).await?;
 
-        forget(guest).await
-    })
-    .await?
-    .carry_out()
-    .await?;
+    if let Some(link) = link_of(&before).await?
+        && link.role > role
+    {
+        link.delete().await?;
+    }
+
+    // Who came by those stays, as with anyone else's...
+    if before.role.may_manage() && !role.may_manage() {
+        GuestLink::query()
+            .filter(GuestLink::guest_id.eq(guest_id))
+            .delete()
+            .await?;
+    }
+
+    let costs_more = role.may_write() && !before.role.may_write() || role.may_manage() && !before.role.may_manage();
+
+    if costs_more && before.invited_by != by.payer {
+        laravel::abort_unless(by.payer.is_some(), 403)?;
+        PageGuest::query()
+            .filter(PageGuest::id.eq(guest_id))
+            .update()
+            .invited_by(by.payer)
+            .await?;
+
+        return guest_chats::start_over(vec![guest_id]).await;
+    }
+
+    // What the nano is doing for them was asked for by someone who could do more...
+    if role < before.role {
+        return guest_chats::end(vec![guest_id]).await;
+    }
+
+    Ok(Aftermath::default())
+}
+
+/// They're out at once, and what was only theirs is gone. What they changed for everyone stays. The link they came
+/// by ends too, or they could come back with it, and so do those they made.
+pub async fn remove(guest: &PageGuest) -> laravel::Result<()> {
+    db::transaction(async |_tx| take_out(guest).await)
+        .await?
+        .carry_out()
+        .await?;
 
     announce(guest.page_id).await
+}
+
+async fn take_out(guest: &PageGuest) -> laravel::Result<Aftermath> {
+    if let Some(link) = link_of(guest).await? {
+        link.delete().await?;
+    }
+
+    forget(guest).await
 }
 
 /// They go by themselves, which ends nothing for the others.
@@ -315,6 +398,8 @@ struct GuestCard {
     last_seen_at: Timestamp,
     /// What they came by, if it's still there.
     link_id: Option<u64>,
+    /// The guest who let them in, if one did and is still there.
+    let_in_by: Option<String>,
     /// Who pays for what they write to the nano, and reads it.
     payer_id: Option<u64>,
     payer: Option<String>,
@@ -329,6 +414,8 @@ struct GuestCard {
 struct LinkCard {
     id: u64,
     inviter: String,
+    /// Whether a guest made it.
+    by_guest: bool,
     role: GuestRole,
     created_at: Timestamp,
     expires_at: Option<Timestamp>,
@@ -337,13 +424,14 @@ struct LinkCard {
 }
 
 pub async fn shared(page: &Page, viewer: &User) -> laravel::Result<Shared> {
-    let (page_id, now, oldest) = (page.id, laravel::now().timestamp(), oldest());
+    let (page_id, oldest) = (page.id, oldest());
     let viewer_id = viewer.id;
     let nano = Nano::find_or_fail(page.nano_id).await?;
 
     Ok(Shared {
         guests: db::query!(
             "SELECT page_guests.id, page_guests.name, role, last_seen_at, link_id, invited_by AS payer_id,
+                (SELECT name FROM page_guests AS others WHERE others.id = page_guests.let_in_by) AS let_in_by,
                 users.name AS payer, page_guests.conversation_id IS NOT NULL AS has_written,
                 CASE WHEN invited_by = {viewer_id} THEN (
                     SELECT runs.id || ' ' || status || ' ' || COALESCE((
@@ -357,21 +445,49 @@ pub async fn shared(page: &Page, viewer: &User) -> laravel::Result<Shared> {
         )
         .select_as()
         .await?,
-        links: db::query!(
-            "SELECT guest_links.id, users.name AS inviter, role, guest_links.created_at, expires_at, most_uses, uses
-            FROM guest_links JOIN users ON users.id = invited_by
-            WHERE page_id = {page_id} AND (expires_at IS NULL OR expires_at > {now})
-                AND (most_uses IS NULL OR uses < most_uses)
-            ORDER BY guest_links.id DESC"
-        )
-        .select_as()
-        .await?,
+        links: links(page_id).await?,
         messages_a_day: page.guest_messages_a_day,
         costs: Costs {
             has_no_limit: viewer.spending_limit.is_none(),
             can_answer: ChosenModel::may_serve_guests(&nano, viewer).await?,
         },
     })
+}
+
+/// Those that still work, the newest first.
+async fn links(page_id: u64) -> laravel::Result<Vec<LinkCard>> {
+    let now = laravel::now().timestamp();
+
+    db::query!(
+        "SELECT guest_links.id, COALESCE(page_guests.name, users.name) AS inviter, guest_id IS NOT NULL AS by_guest,
+            guest_links.role, guest_links.created_at, expires_at, most_uses, uses
+        FROM guest_links JOIN users ON users.id = guest_links.invited_by
+        LEFT JOIN page_guests ON page_guests.id = guest_id
+        WHERE guest_links.page_id = {page_id} AND (expires_at IS NULL OR expires_at > {now})
+            AND (most_uses IS NULL OR uses < most_uses)
+        ORDER BY guest_links.id DESC"
+    )
+    .select_as()
+    .await
+}
+
+/// What a guest who decides about the others sees of them. Nothing says what the others wrote, or whether they did.
+#[derive(Serialize)]
+pub struct Managed {
+    guests: Vec<Companion>,
+    links: Vec<LinkCard>,
+    /// Who pays for those they invite. Without one, they can't.
+    payer: Option<String>,
+}
+
+#[derive(Serialize, FromRow)]
+struct Companion {
+    id: u64,
+    name: String,
+    role: GuestRole,
+    last_seen_at: Timestamp,
+    link_id: Option<u64>,
+    is_me: bool,
 }
 
 /// Whether anyone from outside has it, which everyone in the space gets to know.
@@ -388,6 +504,8 @@ pub async fn has_any(page_id: u64) -> laravel::Result<bool> {
 pub struct Offer {
     title: String,
     inviter: String,
+    /// The guest who sent it for them, if one did.
+    guest: Option<String>,
     role: GuestRole,
 }
 
@@ -396,13 +514,15 @@ pub async fn offer(page_id: u64, token_hash: &str) -> laravel::Result<Option<Off
     let now = laravel::now().timestamp();
 
     let offers: Vec<Offer> = db::query!(
-        "SELECT pages.title, users.name AS inviter, guest_links.role FROM guest_links
+        "SELECT pages.title, users.name AS inviter, guest_links.role,
+            (SELECT name FROM page_guests WHERE page_guests.id = guest_links.guest_id) AS guest
+        FROM guest_links
         JOIN pages ON pages.id = guest_links.page_id
         JOIN nanos ON nanos.id = pages.nano_id
         JOIN spaces ON spaces.id = nanos.space_id
         JOIN users ON users.id = guest_links.invited_by
         JOIN space_members ON space_members.space_id = spaces.id AND space_members.user_id = users.id
-        WHERE token_hash = {token_hash} AND page_id = {page_id} AND spaces.deleted_at IS NULL
+        WHERE token_hash = {token_hash} AND guest_links.page_id = {page_id} AND spaces.deleted_at IS NULL
             AND (expires_at IS NULL OR expires_at > {now}) AND (most_uses IS NULL OR uses < most_uses)"
     )
     .select_as()
@@ -457,6 +577,7 @@ pub async fn join(page_id: u64, token_hash: &str, name: &str) -> laravel::Result
         create!(PageGuest {
             page_id,
             link_id: link.id,
+            let_in_by: link.guest_id,
             invited_by: Some(link.invited_by),
             name,
             role: link.role,
@@ -559,7 +680,7 @@ impl Visit {
         Ok(versions)
     }
 
-    fn may_open(&self, number: u32) -> bool {
+    pub fn may_open(&self, number: u32) -> bool {
         // Without it, nobody knows what was there before...
         let since = self.page.guests_since.unwrap_or(self.page.revision);
 
@@ -595,18 +716,138 @@ impl Visit {
             .await
     }
 
-    /// Change the artifact, if they still may. They may have been removed meanwhile.
+    /// Change the artifact, if they still may.
     pub async fn edit<T>(&self, change: impl AsyncFnOnce(Self) -> laravel::Result<T>) -> laravel::Result<T> {
+        self.while_may(GuestRole::may_edit, change).await
+    }
+
+    /// Say something about it, if they still may.
+    pub async fn comment<T>(&self, say: impl AsyncFnOnce(Self) -> laravel::Result<T>) -> laravel::Result<T> {
+        self.while_may(GuestRole::may_comment, say).await
+    }
+
+    /// Do something in the transaction that looks at who they are now. They may have been removed meanwhile, or get
+    /// to do less.
+    async fn while_may<T>(
+        &self,
+        may: fn(GuestRole) -> bool,
+        then: impl AsyncFnOnce(Self) -> laravel::Result<T>,
+    ) -> laravel::Result<T> {
         db::transaction(async |_tx| {
             let visit = visit_of(PageGuest::find(self.guest.id).await?)
                 .await?
                 .ok_or_else(|| laravel::abort(404))?;
 
-            laravel::abort_unless(visit.guest.role.may_edit(), 403)?;
+            laravel::abort_unless(may(visit.guest.role), 403)?;
 
-            Box::pin(change(visit)).await
+            Box::pin(then(visit)).await
         })
         .await
+    }
+
+    /// The others and the links, for a guest who decides about them.
+    pub async fn managed(&self) -> laravel::Result<Option<Managed>> {
+        if !self.guest.role.may_manage() {
+            return Ok(None);
+        }
+
+        let (page_id, me, oldest) = (self.page.id, self.guest.id, oldest());
+
+        Ok(Some(Managed {
+            guests: db::query!(
+                "SELECT id, name, role, last_seen_at, link_id, id = {me} AS is_me FROM page_guests
+                WHERE page_id = {page_id} AND last_seen_at > {oldest} ORDER BY id"
+            )
+            .select_as()
+            .await?,
+            links: links(page_id).await?,
+            payer: match self.guest.invited_by {
+                Some(id) => User::find(id).await?.map(|user| user.name),
+                None => None,
+            },
+        }))
+    }
+
+    /// Make a link for others, at the cost of whoever pays for this guest.
+    pub async fn invite(&self, terms: Terms) -> laravel::Result<Invited> {
+        let made = self
+            .while_may(GuestRole::may_manage, async |visit| {
+                add_link(visit.page.id, visit.decider(), terms).await
+            })
+            .await?;
+
+        announce(self.page.id).await?;
+
+        Ok(made)
+    }
+
+    pub async fn end_link(&self, id: u64) -> laravel::Result<()> {
+        self.while_may(GuestRole::may_manage, async |visit| {
+            let link = GuestLink::find(id).await?.filter(|link| link.page_id == visit.page.id);
+
+            link.ok_or_else(|| laravel::abort(404))?.delete().await
+        })
+        .await?;
+
+        announce(self.page.id).await
+    }
+
+    /// Say what another guest may do, which is never to decide about others.
+    pub async fn change_role(&self, guest_id: u64, role: GuestRole) -> laravel::Result<()> {
+        laravel::abort_unless(!role.may_manage(), 403)?;
+
+        let aftermath = self
+            .while_may(GuestRole::may_manage, async |visit| {
+                let guest = visit.other(guest_id).await?;
+
+                give_role(guest.id, visit.decider(), role).await
+            })
+            .await?;
+        aftermath.carry_out().await?;
+
+        announce(self.page.id).await
+    }
+
+    pub async fn remove(&self, guest_id: u64) -> laravel::Result<()> {
+        let aftermath = self
+            .while_may(GuestRole::may_manage, async |visit| {
+                take_out(&visit.other(guest_id).await?).await
+            })
+            .await?;
+        aftermath.carry_out().await?;
+
+        announce(self.page.id).await
+    }
+
+    /// Delete the artifact, for everyone.
+    pub async fn delete(&self) -> laravel::Result<()> {
+        let (page, aftermath) = self
+            .while_may(GuestRole::may_manage, async |visit| {
+                let page = visit.page.clone();
+
+                Ok((visit.page, pages::record_delete(page).await?))
+            })
+            .await?;
+
+        pages::end_deleted(&page, aftermath).await
+    }
+
+    fn decider(&self) -> Decider {
+        Decider {
+            payer: self.guest.invited_by,
+            guest: Some(self.guest.id),
+        }
+    }
+
+    /// Someone this guest may decide about. Only people in the space decide about those who can do so themselves.
+    async fn other(&self, guest_id: u64) -> laravel::Result<PageGuest> {
+        let guest = PageGuest::find(guest_id)
+            .await?
+            .filter(|guest| guest.page_id == self.page.id)
+            .ok_or_else(|| laravel::abort(404))?;
+        laravel::abort_unless(!guest.role.may_manage(), 403)?;
+
+        Ok(guest)
     }
 
     /// Save some of what the artifact remembers, if they still may. They may have been removed while what they sent
@@ -655,7 +896,12 @@ impl Following {
     pub async fn next(&mut self) -> laravel::Result<Option<FeedEvent>> {
         loop {
             let now = Instant::now();
-            let event = match timeout_at(self.look_at, self.events.recv()).await {
+            let heard = timeout_at(self.look_at, self.events.recv()).await;
+            let is_about_guests = matches!(
+                &heard,
+                Ok(Ok(envelope)) if matches!(envelope.event, FeedEvent::GuestsChanged { .. }) && self.is_about(envelope)
+            );
+            let event = match heard {
                 Ok(Ok(envelope)) if !self.is_about(&envelope) => continue,
                 // Whoever it's about, this only looks at its own guest. And the space may be gone...
                 Ok(Ok(Envelope {
@@ -683,7 +929,8 @@ impl Following {
             self.guest = guest;
             self.a_day = page.guest_messages_a_day;
 
-            if is_changed {
+            // And whoever decides about the others sees them...
+            if is_changed || is_about_guests && self.guest.role.may_manage() {
                 return Ok(Some(FeedEvent::GuestsChanged { page_id: page.id }));
             }
 
@@ -704,6 +951,7 @@ impl Following {
             && match event {
                 FeedEvent::PageChanged { page_id }
                 | FeedEvent::ArtifactDataChanged { page_id }
+                | FeedEvent::CommentsChanged { page_id }
                 | FeedEvent::GuestChatChanged { page_id }
                 | FeedEvent::GuestsChanged { page_id } => *page_id == self.guest.page_id,
                 FeedEvent::SharedChanged => true,

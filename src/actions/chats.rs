@@ -1,4 +1,4 @@
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 
 use laravel::ai::Role;
 use serde::Serialize;
@@ -118,23 +118,29 @@ pub struct Earlier {
 }
 
 impl Chat {
-    /// The pages it shows a card for.
-    pub fn pages(&self) -> HashSet<u64> {
-        made_pages(self.entries.iter(), &self.draft.tools).collect()
+    /// The pages it names, and whether it shows a card with some of each.
+    pub fn pages(&self) -> HashMap<u64, bool> {
+        saved_pages(self.entries.iter(), &self.draft.tools)
     }
 }
 
-/// The pages that a nano made here, which show as cards.
-pub fn made_pages<'a>(
+/// The pages that a nano made or changed here. Those it made show as cards.
+pub fn saved_pages<'a>(
     entries: impl Iterator<Item = &'a Entry>,
     written: impl IntoIterator<Item = &'a ToolUse>,
-) -> impl Iterator<Item = u64> {
+) -> HashMap<u64, bool> {
     let used = entries.filter_map(|entry| match entry {
         Entry::Used(tool) => Some(tool),
         _ => None,
     });
 
-    used.chain(written).filter_map(ToolUse::made_page)
+    let mut pages = HashMap::new();
+
+    for (id, is_made) in used.chain(written).filter_map(ToolUse::saved_page) {
+        *pages.entry(id).or_default() |= is_made;
+    }
+
+    pages
 }
 
 /// The chat as this person may see it. What a nano asks someone else, and why something of theirs

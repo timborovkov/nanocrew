@@ -2,10 +2,10 @@ use laravel::ai::{self, ToolContext};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
-use super::pages::{find, find_own};
+use super::pages::{find, find_for};
 use crate::actions::artifact_data::{self, Change, Part, Saved};
 use crate::ai::NanoAgent;
-use crate::models::{Page, PageKind};
+use crate::models::{NanoRole, Page, PageKind};
 use crate::services::approvals::records_changed;
 
 /// About as much as other tools give at once.
@@ -46,7 +46,7 @@ pub async fn read_artifact_data(
     read_entries(&page, Part::Shared, starting_with, after).await
 }
 
-/// Change what an HTML artifact of yours remembers for everyone in the space, up to 100 entries at a time. All of
+/// Change what an HTML artifact of yours, or one you may use, remembers for everyone in the space, up to 100 entries at a time. All of
 /// it is saved, or nothing. Whoever has it open sees it at once. Read it first with read_artifact_data, and look
 /// at the source to know what the artifact expects. An old value can't come back.
 #[ai::tool(sequential)]
@@ -62,7 +62,7 @@ pub async fn save_artifact_data(
     agent.check(&call, "save_artifact_data", arguments).await?;
 
     let save = async {
-        let page = find_own(agent, id).await?;
+        let page = find_for(agent, id, NanoRole::Participant).await?;
         let changes = changes.iter().map(Change::from).collect();
 
         Ok::<_, laravel::Error>(artifact_data::save(&page, Part::Shared, changes).await??)

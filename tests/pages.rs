@@ -273,7 +273,7 @@ async fn other_nanos_read_a_page_but_only_its_own_changes_it(app: Application) -
     let listed = call(&colleague, "list_pages", json!({})).await?;
     assert_eq!(listed["pages"][0]["made_by"], nano.name.as_str());
     let refused = call(&colleague, "change_page", edit.clone()).await?.to_string();
-    assert!(refused.contains("only change what you made"), "{refused}");
+    assert!(refused.contains("you can only look at it"), "{refused}");
 
     let hidden = call(&stranger, "look_at_page", look).await?.to_string();
     assert!(hidden.contains("nothing with that id"), "{hidden}");

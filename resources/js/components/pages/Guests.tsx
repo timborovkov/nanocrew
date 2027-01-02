@@ -1,18 +1,20 @@
-import { Link, router, useHttp, usePage } from '@inertiajs/react';
-import { useState } from 'react';
-import type { FormEvent } from 'react';
+import { Link, router, usePage } from '@inertiajs/react';
+import { MessageCircleIcon } from 'lucide-react';
+import { useId, useState } from 'react';
 
 import Choice from '@/components/Choice';
-import CopyLine from '@/components/CopyLine';
-import Field from '@/components/Field';
 import ReadGuest from '@/components/guests/ReadGuest';
+import GuestLinks from '@/components/pages/GuestLinks';
+import GuestRow from '@/components/pages/GuestRow';
+import NewGuestLink from '@/components/pages/NewGuestLink';
 import Problem from '@/components/Problem';
 import { Button } from '@/components/ui/button';
-import { DAYS, leftOf, limitsWith, meaningOf, ROLES, USES } from '@/lib/guests';
+import { DropdownMenuItem } from '@/components/ui/dropdown-menu';
+import { Label } from '@/components/ui/label';
+import { ALL_ROLES, limitsWith } from '@/lib/guests';
 import type { FromOutside, Guest, GuestRole } from '@/lib/guests';
 import { reveal } from '@/lib/reveal';
-import { inBackground, NOT_SAVED, orSay } from '@/lib/saves';
-import { shortTime } from '@/lib/time';
+import { inBackground, orSay } from '@/lib/saves';
 import type { SharedProps } from '@/lib/types';
 
 interface Props {
@@ -26,7 +28,12 @@ interface Props {
 /** People without an account who have this one artifact, and the links that let them in. */
 export default function Guests({ page, nanoName, isApp, shared }: Props) {
     const [error, setError] = useState<string>();
-    const mayWrite = shared.messages_a_day > 0;
+    const [next, setNext] = useState<GuestRole>('viewer');
+    // What it costs only matters once someone can write...
+    const someoneWrites = [
+        next,
+        ...[...shared.guests, ...shared.links].map(({ role }) => role),
+    ].some((role) => role !== 'viewer');
     const options = {
         ...inBackground,
         ...orSay(setError),
@@ -34,103 +41,109 @@ export default function Guests({ page, nanoName, isApp, shared }: Props) {
     };
 
     return (
-        <section aria-label="Guests" className="space-y-4">
-            <div className="space-y-1">
-                <h3 className="text-body font-medium">Guests</h3>
-                <p className="text-body-sm text-muted-foreground">
-                    Invite people with a link. They join with just a name, and see only this
-                    {isApp && ', with everything it saved for everyone'}. Whatever {nanoName}{' '}
-                    changes shows up for them at once.
-                </p>
+        <section aria-label="Guests" className="grid grid-cols-1 gap-5">
+            <div className="space-y-2">
+                <h3 className="text-body font-medium">Invite a guest</h3>
+                <NewGuestLink
+                    address={`/pages/${page}/guest-links`}
+                    only={['page', 'artifact']}
+                    isApp={isApp}
+                    nanoName={nanoName}
+                    open={shared.links.map(({ id }) => id)}
+                    onRole={setNext}
+                />
             </div>
-            {shared.guests.length > 0 && (
-                <ul className="divide-y rounded-xl border bg-card">
-                    {shared.guests.map((guest) => (
-                        <Row
-                            key={guest.id}
-                            guest={guest}
-                            isApp={isApp}
-                            nanoName={nanoName}
-                            hasLink={shared.links.some(({ id }) => id === guest.link_id)}
-                            onRole={(role) =>
-                                router.patch(`/guests/${guest.id}`, { role }, options)
-                            }
-                            onRemove={() => router.delete(`/guests/${guest.id}`, options)}
-                            onPay={() => router.post(`/guests/${guest.id}/chat`, {}, options)}
-                        />
-                    ))}
-                </ul>
-            )}
-            {shared.links.length > 0 && (
-                <ul className="divide-y rounded-xl border bg-card">
-                    {shared.links.map((link) => (
-                        <li key={link.id} className="flex items-center gap-2 px-3 py-2">
-                            <div className="min-w-0 flex-1">
-                                <p className="truncate text-body">
-                                    Link from {link.inviter}, {shortTime(link.created_at)}
-                                </p>
-                                <p className="text-body-sm text-muted-foreground">
-                                    {labelOf(link.role)}.{leftOf(link)}
-                                </p>
-                            </div>
-                            <Button
-                                variant="ghost"
-                                size="sm"
-                                aria-label={`End the link from ${shortTime(link.created_at)}`}
-                                onClick={() => router.delete(`/guest-links/${link.id}`, options)}
-                            >
-                                End
-                            </Button>
-                        </li>
-                    ))}
-                </ul>
-            )}
-            <Problem text={error} />
-            <Field
-                label={`Messages to ${nanoName} a day, for each guest`}
-                hint={
-                    mayWrite
-                        ? `${nanoName} answers them with your model and at your cost, for those you invited. It gets nothing there but this, and only you and the guest read what’s said.`
-                        : `Guests can’t write to ${nanoName}.`
-                }
-            >
-                {(control) => (
-                    <Choice
-                        {...control}
-                        value={shared.messages_a_day}
-                        options={limitsWith(shared.messages_a_day)}
-                        onChange={(messages_a_day) =>
-                            router.put(`/pages/${page}/guest-limit`, { messages_a_day }, options)
-                        }
-                    />
+            <div className="space-y-2 empty:hidden">
+                {shared.guests.length > 0 && (
+                    <ul aria-label="Guests" className="space-y-2">
+                        {shared.guests.map((guest) => (
+                            <Row
+                                key={guest.id}
+                                guest={guest}
+                                isApp={isApp}
+                                nanoName={nanoName}
+                                hasLink={shared.links.some(({ id }) => id === guest.link_id)}
+                                onRole={(role) =>
+                                    router.patch(`/guests/${guest.id}`, { role }, options)
+                                }
+                                onRemove={() => router.delete(`/guests/${guest.id}`, options)}
+                                onPay={() => router.post(`/guests/${guest.id}/chat`, {}, options)}
+                            />
+                        ))}
+                    </ul>
                 )}
-            </Field>
-            {mayWrite && !shared.costs.can_answer && (
-                <p className="text-body-sm text-warning">
-                    Guests you invite can’t write to {nanoName}, because you have no model that may
-                    answer them. Choose one with an API key for it, or as your backup, in{' '}
-                    <Link href="/settings/models" className="underline">
-                        Settings
-                    </Link>
-                    . OpenAI doesn’t let a ChatGPT plan answer other people.
-                </p>
+                <GuestLinks
+                    links={shared.links}
+                    onEnd={(id) => router.delete(`/guest-links/${id}`, options)}
+                />
+            </div>
+            <Problem text={error} />
+            {someoneWrites && (
+                <Messages
+                    nanoName={nanoName}
+                    shared={shared}
+                    onChange={(messages_a_day) =>
+                        router.put(`/pages/${page}/guest-limit`, { messages_a_day }, options)
+                    }
+                />
             )}
-            {mayWrite && shared.costs.can_answer && shared.costs.has_no_limit && (
-                <p className="text-body-sm text-warning">
-                    You have no limit on what you spend in a month.{' '}
-                    <Link href="/settings/usage" className="underline">
-                        Set one
-                    </Link>{' '}
-                    before you let people write at your cost.
-                </p>
-            )}
-            <NewLink
-                page={page}
-                isApp={isApp}
-                nanoName={nanoName}
-                open={shared.links.map(({ id }) => id)}
-            />
         </section>
+    );
+}
+
+interface MessagesProps {
+    nanoName: string;
+    shared: FromOutside;
+    onChange: (limit: number) => void;
+}
+
+/** How much guests may write to the nano, and what that means for whoever invites them. */
+function Messages({ nanoName, shared, onChange }: MessagesProps) {
+    const id = useId();
+    const { messages_a_day: limit, costs } = shared;
+
+    return (
+        <div className="space-y-1">
+            <div className="flex items-center justify-between gap-4">
+                <Label htmlFor={id}>Messages to {nanoName}</Label>
+                <Choice
+                    id={id}
+                    aria-describedby={`${id}-note`}
+                    size="sm"
+                    isQuiet
+                    className="-me-1.5"
+                    value={limit}
+                    options={limitsWith(limit)}
+                    onChange={onChange}
+                />
+            </div>
+            <div id={`${id}-note`} className="space-y-1 text-body-sm text-muted-foreground">
+                <p>
+                    {limit > 0
+                        ? 'For each guest. You pay for those you invite, and only you and they read what’s said.'
+                        : `Guests can’t write to ${nanoName}.`}
+                </p>
+                {limit > 0 && !costs.can_answer && (
+                    <p className="text-warning">
+                        Yours can’t write yet: you have no model that may answer them. Pick one with
+                        an API key, or as your backup, in{' '}
+                        <Link href="/settings/models" className="underline">
+                            Settings
+                        </Link>
+                        . OpenAI doesn’t let a ChatGPT plan answer other people.
+                    </p>
+                )}
+                {limit > 0 && costs.can_answer && costs.has_no_limit && (
+                    <p className="text-warning">
+                        You have no limit on your spending.{' '}
+                        <Link href="/settings/usage" className="underline">
+                            Set one
+                        </Link>{' '}
+                        first.
+                    </p>
+                )}
+            </div>
+        </div>
     );
 }
 
@@ -138,7 +151,6 @@ interface RowProps {
     guest: Guest;
     isApp: boolean;
     nanoName: string;
-    /** Whether the link they came by still works, which ends with them. */
     hasLink: boolean;
     onRole: (role: GuestRole) => void;
     onRemove: () => void;
@@ -146,80 +158,35 @@ interface RowProps {
     onPay: () => void;
 }
 
-function Row(props: RowProps) {
-    const { guest, isApp, nanoName, hasLink, onRole, onRemove, onPay } = props;
+function Row({ guest, isApp, nanoName, hasLink, onRole, onRemove, onPay }: RowProps) {
     const { userId } = usePage<SharedProps>().props;
-    // It asks right here, because a second dialog would cover who it's about...
-    const [isAsking, setIsAsking] = useState(false);
     const [isReading, setIsReading] = useState(false);
     const isMine = guest.payer_id !== null && guest.payer_id === userId;
     const writes = guest.role !== 'viewer';
-    const name = reveal(guest.name);
-
-    if (isAsking) {
-        return (
-            <li className="space-y-2 px-3 py-2.5">
-                <p className="text-body">
-                    Remove {name}? They can’t open it from now on
-                    {isApp && ', and what it saved only for them is deleted'}
-                    {guest.has_written && ', with what they wrote'}.
-                    {hasLink && ' The link they joined with ends too, for everyone.'}
-                </p>
-                <div className="flex gap-2">
-                    <Button
-                        ref={(button) => button?.focus()}
-                        variant="outline"
-                        size="sm"
-                        onClick={() => setIsAsking(false)}
-                    >
-                        Cancel
-                    </Button>
-                    <Button variant="destructive" size="sm" onClick={onRemove}>
-                        Remove
-                    </Button>
-                </div>
-            </li>
-        );
-    }
+    const notes = [
+        guest.let_in_by && `Invited by ${reveal(guest.let_in_by)}`,
+        writes && guest.payer && (isMine ? 'You pay' : `${guest.payer} pays`),
+    ];
 
     return (
-        <li className="space-y-2 px-3 py-2">
-            <div className="flex flex-wrap items-center gap-2">
-                <div className="min-w-32 flex-1">
-                    <p className="truncate text-body">{name}</p>
-                    <p className="text-body-sm text-muted-foreground">
-                        Last here {shortTime(guest.last_seen_at)}
-                        {writes && guest.payer && `. ${isMine ? 'You pay' : `${guest.payer} pays`}`}
-                    </p>
-                </div>
-                {isMine && guest.has_written && (
-                    <Button
-                        variant="ghost"
-                        size="sm"
-                        aria-expanded={isReading}
-                        aria-label={`Messages from ${name}`}
-                        onClick={() => setIsReading((isOpen) => !isOpen)}
-                    >
-                        Messages
-                    </Button>
-                )}
-                <Choice
-                    aria-label={`What ${name} may do`}
-                    size="sm"
-                    className="w-auto"
-                    value={guest.role}
-                    options={ROLES}
-                    onChange={onRole}
-                />
-                <Button
-                    variant="ghost"
-                    size="sm"
-                    aria-label={`Remove ${name}`}
-                    onClick={() => setIsAsking(true)}
-                >
-                    Remove
-                </Button>
-            </div>
+        <GuestRow
+            guest={guest}
+            roles={ALL_ROLES}
+            isApp={isApp}
+            hasLink={hasLink}
+            hasWritten={guest.has_written}
+            note={notes.filter(Boolean).join('. ')}
+            menu={
+                isMine &&
+                guest.has_written && (
+                    <DropdownMenuItem onClick={() => setIsReading((isOpen) => !isOpen)}>
+                        <MessageCircleIcon /> {isReading ? 'Hide messages' : 'Read messages'}
+                    </DropdownMenuItem>
+                )
+            }
+            onRole={onRole}
+            onRemove={onRemove}
+        >
             {writes && guest.payer_id === null && (
                 <div className="flex flex-wrap items-center gap-2 text-body-sm text-muted-foreground">
                     <p className="min-w-40 flex-1">
@@ -231,113 +198,6 @@ function Row(props: RowProps) {
                 </div>
             )}
             {isReading && <ReadGuest guest={guest} nanoName={nanoName} />}
-        </li>
+        </GuestRow>
     );
-}
-
-interface Terms {
-    role: GuestRole;
-    days: number;
-    most_uses: number;
-}
-
-interface Made {
-    id: number;
-    link: string;
-}
-
-interface NewLinkProps {
-    page: number;
-    isApp: boolean;
-    nanoName: string;
-    /** The links that are still there. */
-    open: number[];
-}
-
-/** A link only comes back from the request that makes it. */
-function NewLink({ page, isApp, nanoName, open }: NewLinkProps) {
-    const { data, setData, transform, post, processing, errors, response } = useHttp<Terms, Made>({
-        role: 'viewer',
-        days: 7,
-        most_uses: 1,
-    });
-    const [failure, setFailure] = useState<string>();
-    // Once the new one is in the list, it's gone from there when it's used up or ended...
-    const [listed, setListed] = useState<number>();
-    const isOpen = response && (response.id !== listed || open.includes(response.id));
-
-    function make(event: FormEvent) {
-        event.preventDefault();
-        setFailure(undefined);
-        transform(({ role, days, most_uses }) => ({
-            role,
-            days: days || null,
-            most_uses: most_uses || null,
-        }));
-        post(`/pages/${page}/guest-links`, {
-            onSuccess: ({ id }) => {
-                router.reload({
-                    only: ['page', 'artifact'],
-                    onSuccess: () => setListed(id),
-                });
-            },
-            onNetworkError: () => setFailure(NOT_SAVED),
-            onHttpException: () => setFailure(NOT_SAVED),
-        }).catch(() => undefined);
-    }
-
-    return (
-        <form onSubmit={make} className="space-y-3">
-            <div className="grid gap-3 sm:grid-cols-2">
-                <div className="sm:col-span-2">
-                    <Field label="They" hint={meaningOf(data.role, nanoName, isApp)}>
-                        {(control) => (
-                            <Choice
-                                {...control}
-                                value={data.role}
-                                options={ROLES}
-                                onChange={(role) => setData('role', role)}
-                            />
-                        )}
-                    </Field>
-                </div>
-                <Field label="Who can join">
-                    {(control) => (
-                        <Choice
-                            {...control}
-                            value={data.most_uses}
-                            options={USES}
-                            onChange={(uses) => setData('most_uses', uses)}
-                        />
-                    )}
-                </Field>
-                <Field label="The link works">
-                    {(control) => (
-                        <Choice
-                            {...control}
-                            value={data.days}
-                            options={DAYS}
-                            onChange={(days) => setData('days', days)}
-                        />
-                    )}
-                </Field>
-            </div>
-            <Button type="submit" variant="secondary" size="sm" disabled={processing}>
-                Create link
-            </Button>
-            {isOpen && (
-                <div className="space-y-1.5">
-                    <CopyLine label="Link" text={response.link} />
-                    <p role="status" className="text-body-sm text-warning">
-                        Copy it now. You can’t see the link again.
-                    </p>
-                </div>
-            )}
-            <Problem text={failure ?? errors.role} />
-        </form>
-    );
-}
-
-function labelOf(role: GuestRole): string {
-    return ROLES.find(({ value }) => value === role)?.label ?? '';
 }

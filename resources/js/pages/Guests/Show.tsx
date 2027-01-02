@@ -2,6 +2,7 @@ import { Head } from '@inertiajs/react';
 import { useState } from 'react';
 
 import ArtifactView from '@/components/artifacts/ArtifactView';
+import CommentsPane from '@/components/artifacts/CommentsPane';
 import GuestBar from '@/components/guests/GuestBar';
 import GuestChatPanel from '@/components/guests/GuestChatPanel';
 import GuestVersion from '@/components/guests/GuestVersion';
@@ -9,16 +10,20 @@ import Problem from '@/components/Problem';
 import { Button } from '@/components/ui/button';
 import type { ArtifactData, Me, Memory } from '@/lib/artifact-data';
 import type { Kind, Shown } from '@/lib/artifacts';
+import { asGuest } from '@/lib/comments';
+import type { ArtifactComments } from '@/lib/comments';
 import { hasChat } from '@/lib/guest-chat';
 import type { GuestChat } from '@/lib/guest-chat';
 import { useGuestFeed } from '@/lib/guest-feed';
-import type { GuestRole } from '@/lib/guests';
+import { mayEdit } from '@/lib/guests';
+import type { GuestRole, Managed } from '@/lib/guests';
 import type { Version } from '@/lib/pages';
 import { useLightPrint } from '@/lib/print';
 import { reveal } from '@/lib/reveal';
 import type { Editing } from '@/lib/sheets';
 import { useTheme } from '@/lib/theme';
 import { useIsOld } from '@/lib/updates';
+import { useComments } from '@/lib/use-comments';
 import { cn } from '@/lib/utils';
 
 interface Props {
@@ -31,11 +36,14 @@ interface Props {
     /** Nothing for someone who can only look. */
     guestChat?: GuestChat | null;
     artifactData: ArtifactData | null;
+    artifactComments: ArtifactComments | null;
+    /** Only for someone who decides about the other guests. */
+    managed: Managed | null;
 }
 
 /** An artifact, for someone who joined it without an account. There's nothing else here they could get to. */
 export default function Show(props: Props) {
-    const { page, shown, versions, guest, guestChat } = props;
+    const { page, shown, versions, guest, guestChat, artifactComments, managed } = props;
     const address = `/guest/${page.id}`;
     const [error, setError] = useState<string>();
     // Only HTML has something to use, and not only to read...
@@ -45,6 +53,8 @@ export default function Show(props: Props) {
     const newest = versions?.[0]?.number;
     const chat = hasChat(guestChat) ? guestChat : undefined;
     const [isChatting, setIsChatting] = useState(false);
+
+    const commenting = useComments(asGuest(page.id), artifactComments, guest.role === 'viewer');
 
     useGuestFeed(address);
     useTheme();
@@ -85,9 +95,17 @@ export default function Show(props: Props) {
                         pictures={`${address}/pictures/`}
                         editing={editingOf(props)}
                         memory={{ ...memoryOf(props), onSent: () => setIsChatting(true) }}
+                        commenting={commenting.view}
                     />
                 </div>
                 <Problem text={error} className="border-t px-5 py-2 print:hidden" />
+                <CommentsPane
+                    state={commenting}
+                    revision={shown.number}
+                    nanoName={chat ? reveal(chat.nano) : ''}
+                    handsOver={chat?.why_not === null && mayEdit(guest.role)}
+                    className="sticky bottom-0 z-10 max-h-[50dvh]"
+                />
                 <GuestBar
                     page={page}
                     role={guest.role}
@@ -95,6 +113,8 @@ export default function Show(props: Props) {
                     versions={versions}
                     shown={shown.number}
                     chat={chat}
+                    comments={commenting}
+                    managed={managed}
                     isChatting={isChatting}
                     onChat={() => setIsChatting((isOpen) => !isOpen)}
                     onError={setError}
@@ -116,7 +136,7 @@ export default function Show(props: Props) {
 function editingOf({ page, shown, versions, guest }: Props): Editing | undefined {
     const newest = versions?.[0]?.number;
 
-    return guest.role === 'editor' && newest !== undefined && newest === shown.number
+    return mayEdit(guest.role) && newest !== undefined && newest === shown.number
         ? { page: page.id, revision: newest, address: `/guest/${page.id}/sheet` }
         : undefined;
 }

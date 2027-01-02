@@ -76,8 +76,8 @@ export default function SheetView({ source, title, editing, heading, commenting 
                 value={values[at.row]?.[at.column] ?? null}
                 canEdit={editing !== undefined}
                 onComment={
-                    commenting &&
-                    (() => commenting.onPick({ kind: 'cell', sheet: sheet.name, cell }))
+                    commenting?.onPick &&
+                    (() => commenting.onPick?.({ kind: 'cell', sheet: sheet.name, cell }))
                 }
                 onWrite={write}
                 onDone={(goesOn) => focusCell(table.current, at.row + (goesOn ? 1 : 0), at.column)}

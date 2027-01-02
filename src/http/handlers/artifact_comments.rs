@@ -52,6 +52,7 @@ pub async fn store(
         revision: input.revision,
         spot: input.spot.map(read_spot).transpose()?,
         form_key: input.key.as_deref(),
+        for_guest: false,
     };
 
     let saved = match input.answers {
@@ -86,7 +87,7 @@ pub async fn destroy(
     Ok(Redirect::back())
 }
 
-fn read_spot(spot: NewSpot) -> laravel::Result<Spot> {
+pub fn read_spot(spot: NewSpot) -> laravel::Result<Spot> {
     let NewSpot {
         quote,
         before,

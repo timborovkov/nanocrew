@@ -34,14 +34,25 @@ pub async fn store(
         days: input.days,
         most_uses: input.most_uses,
     };
+    if terms.role.may_manage() {
+        invalid!("role" => "Let them join first, then make them an admin.");
+    }
+
     let Some((id, token)) = guests::invite(&page, &Login::of(&session), &user, terms).await? else {
-        invalid!("role" => "There are 20 links already. End one first.");
+        invalid!("role" => FULL);
     };
 
-    // After the #, so it never reaches a server's log, or another site as the page people came from...
-    let address = format!("{}{}/join#{token}", laravel::config().app.url, address(page.id));
+    Ok(Json(link(page.id, id, &token)))
+}
 
-    Ok(Json(json!({ "id": id, "link": address })))
+pub const FULL: &str = "There are 20 links already. End one first.";
+
+/// What whoever asked for a link gets, once.
+pub fn link(page_id: u64, id: u64, token: &str) -> Value {
+    // After the #, so it never reaches a server's log, or another site as the page people came from...
+    let address = format!("{}{}/join#{token}", laravel::config().app.url, address(page_id));
+
+    json!({ "id": id, "link": address })
 }
 
 pub async fn destroy(Authenticated(user): Authenticated<User>, link: GuestLink) -> laravel::Result<Redirect> {

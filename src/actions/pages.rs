@@ -10,9 +10,11 @@ use serde::Serialize;
 use super::pictures::{self, MAX_BYTES, Redrawn};
 use super::sources::{self, Rewrite, Source};
 use super::{artifact_problems, guest_chats, guests, page_lists};
+use crate::actions::delegation::Aftermath;
 use crate::actions::invites::hash;
+use crate::actions::page_nanos;
 use crate::models::{
-    Block, Checked, Nano, NewBlock, Page, PageKind, PagePicture, PageRevision, PictureSource, Screenshot,
+    Block, Checked, Nano, NanoRole, NewBlock, Page, PageKind, PagePicture, PageRevision, PictureSource, Screenshot,
 };
 use crate::services::feed::Feed;
 use crate::services::sandbox::Sandbox;
@@ -107,6 +109,8 @@ pub struct Listed {
     pub pinned: bool,
     pub shared: bool,
     pub saved_at: String,
+    /// Whether another nano made it, so it's only here for its card.
+    pub is_others: bool,
     /// Only for the ones with a card in the chat, because this goes along each time the chat loads.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub preview: Option<Vec<Block>>,
@@ -123,41 +127,60 @@ pub async fn of(nano_id: u64) -> laravel::Result<Vec<Page>> {
         .await
 }
 
-/// A nano's pages. `carded` are the ones that the chat shows a card for.
-pub async fn list(nano_id: u64, carded: &HashSet<u64>) -> laravel::Result<Vec<Listed>> {
-    let pages = of(nano_id).await?;
+/// A nano's pages. `carded` are the ones that the chat names, as in `Chat::pages`. The nano may have changed some that
+/// other nanos made, which come last.
+pub async fn list(nano: &Nano, carded: &HashMap<u64, bool>) -> laravel::Result<Vec<Listed>> {
+    let mut pages = of(nano.id).await?;
+    let own: HashSet<u64> = pages.iter().map(|page| page.id).collect();
 
-    Ok(pages.into_iter().map(|page| listed(page, carded)).collect())
+    if carded.keys().any(|id| !own.contains(id)) {
+        let others = in_space(nano.space_id, carded).await?;
+        pages.extend(others.into_iter().filter(|page| !own.contains(&page.id)));
+    }
+
+    Ok(pages.into_iter().map(|page| listed(page, carded, &[nano.id])).collect())
 }
 
-/// The pages that a group shows a card for, made by any of its nanos.
-pub async fn list_carded(nano_ids: Vec<u64>, carded: &HashSet<u64>) -> laravel::Result<Vec<Listed>> {
-    let pages = Page::query()
-        .filter(Page::nano_id.is_in(nano_ids))
-        .filter(Page::id.is_in(carded.iter().copied()))
+/// The pages that a group's chat names, made by any nano of its space.
+pub async fn list_carded(space_id: u64, nano_ids: &[u64], carded: &HashMap<u64, bool>) -> laravel::Result<Vec<Listed>> {
+    let pages = in_space(space_id, carded).await?;
+
+    Ok(pages.into_iter().map(|page| listed(page, carded, nano_ids)).collect())
+}
+
+async fn in_space(space_id: u64, carded: &HashMap<u64, bool>) -> laravel::Result<Vec<Page>> {
+    let mut pages = Page::query()
+        .filter(Page::id.is_in(carded.keys().copied()))
+        .with(Page::nano)
         .order_by(Page::id.asc())
         .get()
         .await?;
+    pages.retain(|page| page.nano.space_id == space_id);
 
-    Ok(pages.into_iter().map(|page| listed(page, carded)).collect())
+    Ok(pages)
 }
 
-fn listed(page: Page, carded: &HashSet<u64>) -> Listed {
-    let preview = carded.contains(&page.id).then(|| match page.kind {
-        PageKind::Page => Block::preview(&page.preview.0),
-        // A source was cut to size when it was saved...
-        PageKind::Document | PageKind::Code | PageKind::Sheet => page.preview.0,
-        // It may have come from a backup, and nobody asked for it yet...
-        PageKind::Drawing => match page.preview.0.as_slice() {
-            [Block::Text { text }] => sources::preview(page.kind, text),
-            _ => Vec::new(),
-        },
-        // One from when it was kept as code still has the start of that...
-        PageKind::Html => Vec::new(),
-    });
+/// `of` are the nanos whose chat it is.
+fn listed(page: Page, carded: &HashMap<u64, bool>, of: &[u64]) -> Listed {
+    let preview = carded
+        .get(&page.id)
+        .is_some_and(|is_made| *is_made)
+        .then(|| match page.kind {
+            PageKind::Page => Block::preview(&page.preview.0),
+            // A source was cut to size when it was saved...
+            PageKind::Document | PageKind::Code | PageKind::Sheet => page.preview.0,
+            // It may have come from a backup, and nobody asked for it yet...
+            PageKind::Drawing => match page.preview.0.as_slice() {
+                [Block::Text { text }] => sources::preview(page.kind, text),
+                _ => Vec::new(),
+            },
+            // One from when it was kept as code still has the start of that...
+            PageKind::Html => Vec::new(),
+        });
 
     Listed {
         preview,
+        is_others: !of.contains(&page.nano_id),
         id: page.id,
         kind: page.kind,
         language: page.language,
@@ -313,6 +336,7 @@ pub async fn change(
 
     amend(
         page,
+        Some(nano),
         seen,
         title,
         drawn.map(|drawn| (Body::Blocks(drawn), outside)),
@@ -358,7 +382,7 @@ pub async fn change_source(
         None => None,
     };
 
-    amend(page, seen, title, body, outside).await
+    amend(page, Some(nano), seen, title, body, outside).await
 }
 
 /// Save the cells that a person changed in a spreadsheet, as its newest revision. What stays was written by whoever
@@ -370,6 +394,7 @@ pub async fn change_cells(page: &Page, seen: u32, source: String, outside: bool)
 
     amend(
         page,
+        None,
         seen,
         None,
         Some((Body::Source(source, HashMap::new()), old.outside || outside)),
@@ -390,6 +415,7 @@ async fn seen_last(page: &Page, seen: u32) -> laravel::Result<PageRevision> {
 
 async fn amend(
     page: &Page,
+    by: Option<&Nano>,
     seen: u32,
     title: Option<&str>,
     body: Option<(Body, bool)>,
@@ -402,6 +428,16 @@ async fn amend(
 
         if page.revision != seen {
             return Err(changed_meanwhile());
+        }
+
+        // Its pictures may have taken a while, and people may have taken this from it since...
+        if let Some(nano) = by
+            && page_nanos::role(&page, nano).await? < NanoRole::Editor
+        {
+            return Err(laravel::abort_with(
+                403,
+                "You may only look at that now, so nothing was saved.",
+            ));
         }
 
         if let Some(title) = title.as_deref().filter(|title| *title != page.title) {
@@ -451,19 +487,19 @@ pub async fn restore(page: &Page, number: u32) -> laravel::Result<()> {
     announce(page).await
 }
 
-/// What some of a nano's artifacts are called, by id.
+/// What some of the artifacts in a nano's space are called, by id.
 pub async fn titles(nano: &Nano, ids: Vec<u64>) -> laravel::Result<HashMap<u64, String>> {
     if ids.is_empty() {
         return Ok(HashMap::new());
     }
 
-    let pages = Page::query()
-        .filter(Page::nano_id.eq(nano.id))
-        .filter(Page::id.is_in(ids))
-        .get()
-        .await?;
+    let pages = Page::query().filter(Page::id.is_in(ids)).with(Page::nano).get().await?;
 
-    Ok(pages.into_iter().map(|page| (page.id, page.title)).collect())
+    Ok(pages
+        .into_iter()
+        .filter(|page| page.nano.space_id == nano.space_id)
+        .map(|page| (page.id, page.title))
+        .collect())
 }
 
 /// What its owner calls it, which is also what people with the link see from then on.
@@ -492,20 +528,26 @@ pub async fn pin(page: &Page, pinned: bool) -> laravel::Result<()> {
 }
 
 pub async fn delete(page: Page) -> laravel::Result<()> {
-    let nano = Nano::find_or_fail(page.nano_id).await?;
+    let gone = page.clone();
+    let aftermath = db::transaction(async |_tx| record_delete(page).await).await?;
 
-    let id = page.id;
-    let aftermath = db::transaction(async |_tx| {
-        let aftermath = guests::page_goes(id).await?;
-        page.delete().await?;
-        guest_chats::sweep().await?;
+    end_deleted(&gone, aftermath).await
+}
 
-        Ok(aftermath)
-    })
-    .await?;
+/// The part of `delete` that belongs in a transaction. Give what it returns to `end_deleted` once that's done.
+pub(super) async fn record_delete(page: Page) -> laravel::Result<Aftermath> {
+    let aftermath = guests::page_goes(page.id).await?;
+    page.delete().await?;
+    guest_chats::sweep().await?;
+
+    Ok(aftermath)
+}
+
+pub(super) async fn end_deleted(page: &Page, aftermath: Aftermath) -> laravel::Result<()> {
     aftermath.carry_out().await?;
+    let nano = Nano::find_or_fail(page.nano_id).await?;
     // Guests have it open too, and only hear about it itself...
-    laravel::resolve::<Feed>().await?.guests_changed(nano.space_id, id);
+    laravel::resolve::<Feed>().await?.guests_changed(nano.space_id, page.id);
 
     tell(&nano).await
 }

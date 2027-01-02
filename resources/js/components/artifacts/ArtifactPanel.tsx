@@ -15,9 +15,10 @@ import { besideChat, fullScreen, listsOf } from '@/lib/artifacts';
 import type { Opened } from '@/lib/artifacts';
 import type { ArtifactData } from '@/lib/artifact-data';
 import { askToFix, dismiss, problemsOf } from '@/lib/artifact-problems';
+import { inSpace } from '@/lib/comments';
 import type { ArtifactComments } from '@/lib/comments';
 import type { ArtifactProblems } from '@/lib/artifact-problems';
-import { useArtifactData, useListProps } from '@/lib/feed';
+import { useArtifactComments, useArtifactData, useListProps } from '@/lib/feed';
 import { coversChat } from '@/lib/media';
 import { suggest } from '@/lib/message';
 import { RECORD_PROPS } from '@/lib/records';
@@ -49,7 +50,7 @@ interface Props {
 export default function ArtifactPanel(props: Props) {
     const { nano, artifact, views, artifactData, problems, wasOpen, onClose } = props;
     const { page, shown } = artifact;
-    const commenting = useComments(page.id, props.comments);
+    const commenting = useComments(inSpace(page.id), useArtifactComments(page.id, props.comments));
     const [asCode, setAsCode] = useState(false);
     const [error, setError] = useState<string>();
     const { url, props: around } = usePage<SharedProps>();
@@ -154,9 +155,10 @@ export default function ArtifactPanel(props: Props) {
                 />
                 <CommentsPane
                     state={commenting}
-                    page={page.id}
                     revision={shown.number}
-                    nano={nano}
+                    nanoName={nano.name}
+                    handsOver={!nano.archived_at}
+                    guestsRead={page.guests_read}
                 />
             </div>
         </SidePanel>

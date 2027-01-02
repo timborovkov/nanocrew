@@ -10,12 +10,13 @@ use crate::http::handlers::{
     chat_accounts, chat_apps, chat_reads, chatgpt_sign_ins, coding_computers, coding_stops, coding_terminals,
     coding_workplaces, comment_requests, computer_places, computers, confirmations, connection_checks,
     connection_sign_ins, connection_tests, connection_tools, connections, devices, dictations, feed, files,
-    given_files, given_logins, goals, group_files, group_messages, group_stops, groups, guest_chats, guest_data,
-    guest_feed, guest_invites, guest_limits, guest_links, guest_messages, guest_pages, guest_sheets, guest_versions,
-    guests, history_tools, images, imports, incoming_calls, invited_accounts, invites, joins, learning, list_exports,
-    list_imports, lists, live_voice, mail_accounts, mail_codes, mailboxes, managed_apps, meeting_settings, meetings,
-    memories, messages, model_choices, model_connections, model_tests, nano_files, nano_pictures, nanos, notifications,
-    old_files, open_spaces, own_computer_codes, own_computers, page_frames, page_links, page_records, page_sheets,
+    given_files, given_logins, goals, group_files, group_messages, group_stops, groups, guest_artifacts, guest_chats,
+    guest_comment_requests, guest_comments, guest_companions, guest_data, guest_feed, guest_invites, guest_limits,
+    guest_links, guest_made_links, guest_messages, guest_pages, guest_sheets, guest_versions, guests, history_tools,
+    images, imports, incoming_calls, invited_accounts, invites, joins, learning, list_exports, list_imports, lists,
+    live_voice, mail_accounts, mail_codes, mailboxes, managed_apps, meeting_settings, meetings, memories, messages,
+    model_choices, model_connections, model_tests, nano_files, nano_pictures, nanos, notifications, old_files,
+    open_spaces, own_computer_codes, own_computers, page_frames, page_links, page_nanos, page_records, page_sheets,
     page_versions, pages, passkey_logins, passkeys, passwords, pauses, payment_cards, payment_confirmations, payments,
     phone_calls, pin_places, pins, place_computers, place_files, place_keys, place_tests, privacy_notices,
     privacy_settings, push_subscriptions, queued_messages, queued_places, queues, readings, recordings,
@@ -242,6 +243,7 @@ pub fn routes(route: &mut Router) {
         route.put("/pages/{page}/guest-limit", guest_limits::update);
         route.patch("/guests/{page_guest}", guests::update);
         route.delete("/guests/{page_guest}", guests::destroy);
+        route.put("/pages/{page}/nanos/{other}", page_nanos::update);
         route.get("/guests/{page_guest}/chat", guest_chats::show);
         route.post("/guests/{page_guest}/chat", guest_chats::store);
         route.delete("/guests/{page_guest}/chat", guest_chats::destroy);
@@ -590,6 +592,17 @@ pub fn routes(route: &mut Router) {
         route.delete("/guest/{page}/messages", guest_messages::destroy);
         route.post("/guest/{page}/versions", guest_versions::store);
         route.put("/guest/{page}/sheet", guest_sheets::update);
+        route.post("/guest/{page}/comments", guest_comments::store);
+        route.patch("/guest/{page}/comments/{comment}", guest_comments::update);
+        route.delete("/guest/{page}/comments/{comment}", guest_comments::destroy);
+        route.post("/guest/{page}/comment-requests", guest_comment_requests::store);
+        route
+            .post("/guest/{page}/links", guest_made_links::store)
+            .middleware(Throttle::per_hour(60).bucket("links-by-guests"));
+        route.delete("/guest/{page}/links/{link}", guest_made_links::destroy);
+        route.patch("/guest/{page}/guests/{guest}", guest_companions::update);
+        route.delete("/guest/{page}/guests/{guest}", guest_companions::destroy);
+        route.delete("/guest/{page}/artifact", guest_artifacts::destroy);
     });
 
     // Read by the servers people sign in to, which have no account here...

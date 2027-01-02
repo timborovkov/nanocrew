@@ -11,6 +11,8 @@ interface Props<Value> {
     value: Value;
     options: readonly { value: Value; label: string }[];
     size?: 'default' | 'sm';
+    /** Without an edge, for the end of a row in a list. */
+    isQuiet?: boolean;
     disabled?: boolean;
     className?: string;
     id?: string;
@@ -25,6 +27,7 @@ export default function Choice<Value extends string | number>({
     value,
     options,
     disabled,
+    isQuiet = false,
     className,
     onChange,
     ...trigger
@@ -36,7 +39,15 @@ export default function Choice<Value extends string | number>({
             disabled={disabled}
             onValueChange={(next: Value | null) => next !== null && onChange(next)}
         >
-            <SelectTrigger {...trigger} className={cn('w-full', className)}>
+            <SelectTrigger
+                {...trigger}
+                className={cn(
+                    'w-full',
+                    isQuiet &&
+                        'w-auto border-transparent text-muted-foreground hover:bg-muted hover:text-foreground dark:bg-transparent',
+                    className,
+                )}
+            >
                 <SelectValue />
             </SelectTrigger>
             <SelectContent>

@@ -210,6 +210,8 @@ What people say about an artifact is in `artifact_comments`, each with the versi
 
 A nano hears of comments when it looks at the artifact, or when someone presses **Send to** it. That writes an ordinary message, which only has the artifact's number: a message counts as its sender's own words, and comments can be anyone's. `look_at_page` has the comments, and they count as outside content unless all are by the person the run is for. What's been shown to the artifact's own nano is marked as seen, so the button only offers what's new.
 
+Who wrote a comment is its `Author`: a `Byline` for someone inside or a nano, or a guest's number and name. What guests get is in `artifact_comments::for_guests`, for their page and for what the nano tells them alike. `pages.comments_since`, which an invite sets together with `guests_since`, says after which comment that starts, and an answer counts as what it's about. It leaves out the words a comment is about when guests can't have seen those: in a version from before, or in a list. It also leaves out what's around them in anything but a document or code, because whoever picked them doesn't see that it goes along. Guests don't hear whom a nano worked for when it answered, and those who can only look don't hear its name. Known limit: a comment from after the first invite keeps its words for all guests, also for one who joined later and can't open that version.
+
 ### Guests
 
 People without an account can join one artifact (`actions::guests`). A guest is a `PageGuest` and never a `Person`: no policy lets one in. What they may do is their `GuestRole`.
@@ -222,6 +224,9 @@ People without an account can join one artifact (`actions::guests`). A guest is 
 - A guest has up to five open lines (`services::guest_lines`), and a sixth ends the oldest. An event that something was saved goes on without a look in the database, because it only has the page ask again.
 - Removing someone ends the link they came by, and so does taking away what they may change. Otherwise it would let them in again as what they were.
 - An editor can open only versions from `pages.guests_since` on, which an invite sets while there are no guests and no links. So what it said while nobody from outside could open it stays in the space. `Visit::may_open` is the one place that says so, for what's shown, its pictures and what can be restored.
+- An admin works with a `Visit` too. Whatever they decide goes through `Visit::while_may`, which looks at their role in the same transaction. Both they and the space end in `add_link`, `give_role` and `take_out`, and a `Decider` says who pays: the member, or the admin's own payer. No link has the role, and only a member gives it. Links made by an admin have their `guest_id`, so they go with them.
+- An admin's page hears whenever guests changed, and everyone else's only when their own role did.
+- Another nano of the space looks at an artifact without asking anyone. What more it may do is its `NanoRole` in `page_nanos`, which only people set. Every tool that changes an artifact finds it with `find_for`, and names the role that takes.
 - Known limit: an artifact that puts shared data into its page as HTML runs what a guest wrote, for everyone who opens it. The frame keeps that from the app, but not from the other person's own part of the same artifact. Nothing can check a script for it, so nanos are told to use `textContent`.
 - Known limit: what a guest's browser already has can't be taken back.
 - Known limit: who someone is rests on the cookie. Whoever copies it is them, until they're removed.

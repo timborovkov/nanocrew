@@ -1,8 +1,3 @@
-use std::sync::Arc;
-
-use laravel::inertia::{self, Prop};
-use serde::Serialize;
-
 pub mod answers;
 pub mod apis;
 pub mod approval_queue;
@@ -47,12 +42,17 @@ pub mod group_files;
 pub mod group_messages;
 pub mod group_stops;
 pub mod groups;
+pub mod guest_artifacts;
 pub mod guest_chats;
+pub mod guest_comment_requests;
+pub mod guest_comments;
+pub mod guest_companions;
 pub mod guest_data;
 pub mod guest_feed;
 pub mod guest_invites;
 pub mod guest_limits;
 pub mod guest_links;
+pub mod guest_made_links;
 pub mod guest_messages;
 pub mod guest_pages;
 pub mod guest_sheets;
@@ -92,6 +92,7 @@ pub mod own_computer_lines;
 pub mod own_computers;
 pub mod page_frames;
 pub mod page_links;
+pub mod page_nanos;
 pub mod page_records;
 pub mod page_sheets;
 pub mod page_versions;
@@ -178,6 +179,10 @@ pub mod webhooks;
 pub mod welcome;
 pub mod whatsapp;
 pub mod work_histories;
+use std::sync::Arc;
+
+use laravel::inertia::{self, Prop};
+use serde::Serialize;
 
 /// A prop that's only read when a page asks for it, as most do for a few at a time. `state` is what it's read for.
 fn lazy<S, T, F, Fut>(state: &Arc<S>, read: F) -> Prop

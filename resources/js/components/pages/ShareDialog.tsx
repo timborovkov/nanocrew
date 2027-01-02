@@ -1,10 +1,12 @@
 import { router, usePage } from '@inertiajs/react';
 import { GlobeIcon, LockIcon, UsersIcon } from 'lucide-react';
-import { useId, useState } from 'react';
+import { useState } from 'react';
 
-import CopyButton from '@/components/chat/CopyButton';
 import Guests from '@/components/pages/Guests';
+import LinkLine from '@/components/pages/LinkLine';
+import OtherNanos from '@/components/pages/OtherNanos';
 import Problem from '@/components/Problem';
+import SwitchField from '@/components/SwitchField';
 import { Button } from '@/components/ui/button';
 import {
     Dialog,
@@ -13,9 +15,6 @@ import {
     DialogHeader,
     DialogTitle,
 } from '@/components/ui/dialog';
-import { Input } from '@/components/ui/input';
-import { Label } from '@/components/ui/label';
-import { Switch } from '@/components/ui/switch';
 import { KINDS } from '@/lib/artifacts';
 import type { OwnPage, PageLink } from '@/lib/pages';
 import { inBackground, orSay } from '@/lib/saves';
@@ -53,12 +52,12 @@ interface DialogProps extends Props {
 
 /** Who can see it, and all that changes that. Only people in its space get here, and nanos have no way to do any of it. */
 export function ShareDialog({ open, onOpenChange, ...props }: DialogProps) {
-    const { page, nanoName, hasLists, remembers } = props;
+    const { page, nanoName, hasLists } = props;
 
     return (
         <Dialog open={open} onOpenChange={onOpenChange}>
-            <DialogContent>
-                <DialogHeader>
+            <DialogContent className="gap-5 sm:max-w-md sm:p-5">
+                <DialogHeader className="gap-1">
                     <DialogTitle>{titleOf(page)}</DialogTitle>
                     <DialogDescription>
                         <WhoSees page={page} />
@@ -72,19 +71,15 @@ export function ShareDialog({ open, onOpenChange, ...props }: DialogProps) {
                         shared={page.from_outside}
                     />
                 )}
-                <section className="space-y-4 border-t pt-4">
+                <section className="space-y-4 border-t pt-5">
                     <ShareSettings {...props} />
+                    {page.nanos && page.nanos.length > 0 && (
+                        <OtherNanos page={page.id} nanoName={nanoName} nanos={page.nanos} />
+                    )}
                 </section>
                 {hasLists && (
                     <p className="text-body-sm text-muted-foreground">
-                        The lists on it, and everything counted from them, only ever show up for
-                        people in this space.
-                    </p>
-                )}
-                {remembers && page.link && (
-                    <p className="text-body-sm text-muted-foreground">
-                        What it saves in here never shows up with the public link, and nobody can
-                        save anything there.
+                        Only people in this space see what’s in its lists.
                     </p>
                 )}
             </DialogContent>
@@ -110,8 +105,7 @@ function WhoSees({ page }: { page: OwnPage }) {
     return `Only ${isShared ? 'people in this space' : 'you'} can see it now.`;
 }
 
-function ShareSettings({ page, shown, nanoName }: Props) {
-    const id = useId();
+function ShareSettings({ page, shown, nanoName, remembers }: Props) {
     const [error, setError] = useState<string>();
     const [saving, setSaving] = useState(false);
     const url = `/pages/${page.id}/link`;
@@ -129,17 +123,13 @@ function ShareSettings({ page, shown, nanoName }: Props) {
 
     return (
         <>
-            <div className="flex items-center justify-between gap-4">
-                <Label htmlFor={id}>Public link</Label>
-                <Switch
-                    id={id}
-                    checked={page.link !== null}
-                    disabled={saving}
-                    onCheckedChange={(on) =>
-                        on ? share(shown, false) : router.delete(url, options)
-                    }
-                />
-            </div>
+            <SwitchField
+                label="Public link"
+                hint={`Anyone who has it can read a version, without joining.${remembers ? ' What this saves never shows there.' : ''}`}
+                checked={page.link !== null}
+                disabled={saving}
+                onChange={(on) => (on ? share(shown, false) : router.delete(url, options))}
+            />
             {page.link && (
                 <LinkSettings
                     link={page.link}
@@ -165,46 +155,30 @@ interface LinkSettingsProps {
 }
 
 function LinkSettings({ link, shown, newest, nanoName, saving, onShare }: LinkSettingsProps) {
-    const id = useId();
     const address = window.location.origin + link.path;
     const follows = link.revision === null;
 
     return (
         <>
-            <div className="flex items-center gap-1">
-                <Input
-                    readOnly
-                    aria-label="Link"
-                    value={address}
-                    className="min-w-0 flex-1 text-body-sm"
-                    onFocus={(event) => event.target.select()}
-                />
-                <CopyButton label="Copy link" read={() => address} />
-            </div>
-            <div className="space-y-1">
-                <div className="flex items-center justify-between gap-4">
-                    <Label htmlFor={id}>Keep it up to date</Label>
-                    <Switch
-                        id={id}
-                        checked={follows}
-                        disabled={saving}
-                        onCheckedChange={(on) => onShare(on ? newest : shown, on)}
-                    />
-                </div>
-                <p className="text-body-sm text-muted-foreground">
-                    {follows
+            <LinkLine address={address} />
+            <SwitchField
+                label="Keep it up to date"
+                hint={
+                    follows
                         ? `Whatever ${nanoName} changes shows up for everyone at once, before you’ve seen it.`
-                        : `The link shows version ${link.revision}. Later changes stay private until you share them.`}
-                </p>
-            </div>
+                        : `The link shows version ${link.revision}. Later changes stay private until you share them.`
+                }
+                checked={follows}
+                disabled={saving}
+                onChange={(on) => onShare(on ? newest : shown, on)}
+            />
             {!follows && link.revision !== shown && (
                 <Button variant="secondary" disabled={saving} onClick={() => onShare(shown, false)}>
                     Share version {shown} instead
                 </Button>
             )}
             <p className="text-body-sm text-muted-foreground">
-                The link keeps working while {nanoName} is archived. Turning it off stops it at
-                once, and turning it on again makes a new one.
+                Turning it off stops this link at once. Turning it on again makes a new one.
             </p>
         </>
     );

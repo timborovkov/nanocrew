@@ -9,7 +9,7 @@ use serde_json::json;
 use super::guest_invites;
 use super::pages::{content, serve};
 use crate::actions::guests::{self, Joined, PATH, Visit};
-use crate::actions::{artifact_data, guest_chats};
+use crate::actions::{artifact_comments, artifact_data, guest_chats};
 
 /// Holds a guest's token. Each artifact has one of its own, and browsers only send it there.
 pub const COOKIE: &str = "guest";
@@ -20,6 +20,11 @@ pub fn cookie(page_id: u64, token: String) -> Cookie {
 
 fn at_page(page_id: u64, token: String) -> Cookie {
     Cookie::new(COOKIE, token).path(address(page_id))
+}
+
+/// The cookie to take away.
+pub fn signed_out(page_id: u64) -> Cookie {
+    at_page(page_id, String::new())
 }
 
 pub fn address(page_id: u64) -> String {
@@ -66,14 +71,15 @@ pub struct Version {
     pub revision: Option<u32>,
 }
 
-/// The artifact, as a guest sees it. What isn't in here doesn't reach them: not its space, nor who else has it, nor
-/// that there are other versions, unless they may go back to those. Whoever may write hears what its nano is called
+/// The artifact, as a guest sees it. What isn't in here doesn't reach them: not its space, nor who else has it
+/// unless they decide about those, nor that there are other versions unless they may go back to them. Whoever may write hears what its nano is called
 /// and who pays, and nobody else does.
 pub async fn show(Extension(visit): Extension<Visit>, Query(version): Query<Version>) -> laravel::Result<View> {
     let may_edit = visit.guest.role.may_edit();
     let revision = match version.revision {
-        Some(number) => visit.version(number).await?.ok_or_else(|| laravel::abort(404))?,
-        None => visit.shown().await?,
+        Some(number) if may_edit => visit.version(number).await?.ok_or_else(|| laravel::abort(404))?,
+        // Their page may still be at an older one from when they could pick it...
+        _ => visit.shown().await?,
     };
     let mut shown = content(&visit.page, &revision).await?;
     let versions = may_edit.then_some(visit.versions().await?);
@@ -83,7 +89,8 @@ pub async fn show(Extension(visit): Extension<Visit>, Query(version): Query<Vers
         shown.remove("number");
     }
 
-    let (writing, Visit { page, guest }) = (visit.clone(), visit);
+    let (writing, managing, reading) = (visit.clone(), visit.clone(), visit.clone());
+    let Visit { page, guest } = visit;
 
     Ok(inertia::render(
         "Guests/Show",
@@ -101,6 +108,9 @@ pub async fn show(Extension(visit): Extension<Visit>, Query(version): Query<Vers
                 true => guest_chats::load(&writing).await.map(Some),
                 false => Ok(None),
             }),
+            // Only for whoever decides about the others...
+            managed => inertia::lazy(async move || managing.managed().await),
+            artifactComments => inertia::lazy(async move || artifact_comments::load_for_guest(&reading).await),
             artifactData => inertia::lazy(async move || artifact_data::load(&page, &guest).await),
         },
     ))
@@ -110,8 +120,8 @@ pub async fn show(Extension(visit): Extension<Visit>, Query(version): Query<Vers
 pub async fn destroy(Extension(visit): Extension<Visit>) -> laravel::Result<Response> {
     guests::leave(&visit.guest).await?;
 
-    Ok(Redirect::to(format!("{}/join", address(visit.page.id)))
-        .without_cookie(at_page(visit.page.id, String::new()))
+    Ok(Redirect::to(format!("{}/join?after=leaving", address(visit.page.id)))
+        .without_cookie(signed_out(visit.page.id))
         .into_response())
 }
 

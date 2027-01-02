@@ -77,6 +77,7 @@ pub mod own_commands;
 pub mod own_computers;
 pub mod page_links;
 pub mod page_lists;
+pub mod page_nanos;
 pub mod pages;
 pub mod passkeys;
 pub mod payment_cards;

@@ -17,13 +17,15 @@ export interface Comment {
     id: number;
     /** The one it answers. */
     parent: number | null;
-    /** The version it was written on. */
-    revision: number;
+    /** The version it was written on. Not every guest hears of that. */
+    revision: number | null;
     /** What it's about, if that isn't all of it. */
     spot: Spot | null;
     text: string;
     person: string | null;
     nano: string | null;
+    /** What someone from outside the space called themselves. */
+    guest: string | null;
     at: string;
     /** Whether its nano has to hear of it yet. */
     is_new: boolean;
@@ -52,8 +54,8 @@ export interface Commenting {
     active?: Spot;
     /** Counts up each time someone asks to see where a comment belongs. */
     asked: number;
-    /** Start a comment about this. */
-    onPick: (spot?: Spot) => void;
+    /** Start a comment about this. Without it, they can only read them. */
+    onPick?: (spot?: Spot) => void;
     /** Show the comment that belongs there. */
     onOpen: (id: number) => void;
 }
@@ -208,9 +210,32 @@ function sameAtEnd(a: string, b: string): number {
     return same;
 }
 
+/** Where an artifact's comments are kept. People in its space and its guests each have addresses of their own. */
+export interface Place {
+    page: number;
+    comments: string;
+    comment: (id: number) => string;
+    requests: string;
+}
+
+export const inSpace = (page: number): Place => ({
+    page,
+    comments: `/pages/${page}/comments`,
+    comment: (id) => `/artifact-comments/${id}`,
+    requests: `/pages/${page}/comment-requests`,
+});
+
+export const asGuest = (page: number): Place => ({
+    page,
+    comments: `/guest/${page}/comments`,
+    comment: (id) => `/guest/${page}/comments/${id}`,
+    requests: `/guest/${page}/comment-requests`,
+});
+
 export interface NewComment {
     text: string;
-    revision: number;
+    /** Nothing for a guest who only ever has the newest. */
+    revision?: number;
     spot?: Spot;
     answers?: number;
     /** From `formKey`, the same each time it's tried. */
@@ -234,12 +259,8 @@ const visit = ({ onProblem, onSaved, onFinish }: Ways) => ({
     onFinish,
 });
 
-export function addComment(page: number, { spot, ...comment }: NewComment, ways: Ways): void {
-    router.post(
-        `/pages/${page}/comments`,
-        { ...comment, ...(spot && { spot: partsOf(spot) }) },
-        visit(ways),
-    );
+export function addComment(place: Place, { spot, ...comment }: NewComment, ways: Ways): void {
+    router.post(place.comments, { ...comment, ...(spot && { spot: partsOf(spot) }) }, visit(ways));
 }
 
 /** The server tells the kinds apart by what there is. */
@@ -247,9 +268,9 @@ function partsOf({ kind: _, ...parts }: Spot): Record<string, string | number> {
     return parts;
 }
 
-export function setDone(id: number, done: boolean, ways: Ways): void {
+export function setDone(place: Place, id: number, done: boolean, ways: Ways): void {
     router.patch(
-        `/artifact-comments/${id}`,
+        place.comment(id),
         { done },
         {
             ...visit(ways),
@@ -260,8 +281,8 @@ export function setDone(id: number, done: boolean, ways: Ways): void {
     );
 }
 
-export function removeComment(id: number, ways: Ways): void {
-    router.delete(`/artifact-comments/${id}`, {
+export function removeComment(place: Place, id: number, ways: Ways): void {
+    router.delete(place.comment(id), {
         ...visit(ways),
         optimistic: withComments((all) => all.filter((one) => one.id !== id && one.parent !== id)),
     });
@@ -277,11 +298,11 @@ function withComments(change: (all: Comment[]) => Comment[]) {
 }
 
 /** Have its nano see to all that's new to it. */
-export function handOver(page: number, ways: Ways): void {
+export function handOver(place: Place, ways: Ways): void {
     router.post(
-        `/pages/${page}/comment-requests`,
+        place.requests,
         {},
-        { ...visit(ways), only: [...COMMENT_PROPS, 'chat'] },
+        { ...visit(ways), only: [...COMMENT_PROPS, 'chat', 'guestChat'] },
     );
 }
 

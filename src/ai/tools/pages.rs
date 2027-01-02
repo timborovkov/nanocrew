@@ -5,12 +5,12 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use crate::actions::pages::{self, Content, Edit};
-use crate::actions::{artifact_problems, pictures, spaces};
+use crate::actions::{artifact_problems, page_nanos, pictures, spaces};
 use crate::ai::NanoAgent;
 use crate::ai::tools::artifact_comments;
 use crate::ai::tools::files::excerpt;
 use crate::ai::tools::lists::saw_named;
-use crate::models::{Nano, NewBlock, Page, PageKind};
+use crate::models::{Nano, NanoRole, NewBlock, Page, PageKind};
 use crate::services::sandbox::Sandbox;
 
 /// How many pages a nano hears of at once.
@@ -61,7 +61,7 @@ pub async fn make_page(
     Ok(saved(&page))
 }
 
-/// Change one of your pages. Look at it first. The last versions are kept, up to 50, so your
+/// Change one of your pages, or another nano's that you may change. Look at it first. The last versions are kept, up to 50, so your
 /// owner can go back.
 #[ai::tool(sequential)]
 #[expect(clippy::too_many_arguments, reason = "the model fills in each one")]
@@ -81,9 +81,9 @@ pub async fn change_page(
     /// The whole new page instead, if most of it changes.
     blocks: Option<Vec<NewBlock>>,
 ) -> laravel::Result<Value> {
-    agent.check(&call, "change_page", json!({})).await?;
+    agent.check(&call, "change_page", json!({ "id": id })).await?;
 
-    let page = find_own(agent, id).await?;
+    let page = find_for(agent, id, NanoRole::Editor).await?;
 
     if page.kind != PageKind::Page {
         return Err(laravel::abort_with(
@@ -123,7 +123,7 @@ pub async fn change_page(
 }
 
 /// See which artifacts you and the other nanos in your space made: pages, documents, spreadsheets,
-/// HTML, code and drawings.
+/// HTML, code and drawings. `you_may` says what you can do with each.
 #[ai::tool]
 pub async fn list_pages(agent: &NanoAgent, call: ToolContext) -> laravel::Result<Value> {
     agent.check(&call, "list_pages", json!({})).await?;
@@ -146,6 +146,7 @@ pub async fn list_pages(agent: &NanoAgent, call: ToolContext) -> laravel::Result
         agent.gate.saw_outside().await?;
     }
 
+    let roles = page_nanos::roles_of(&agent.nano).await?;
     let listed: Vec<_> = found
         .iter()
         .map(|page| {
@@ -154,6 +155,11 @@ pub async fn list_pages(agent: &NanoAgent, call: ToolContext) -> laravel::Result
                 "title": page.title,
                 "kind": page.kind,
                 "made_by": if page.nano_id == agent.nano.id { "you" } else { page.nano.name.as_str() },
+                "you_may": match page_nanos::role_in(&roles, page, &agent.nano) {
+                    NanoRole::Viewer => "look",
+                    NanoRole::Participant => "look, change what it remembers and answer comments",
+                    NanoRole::Editor => "look and change it",
+                },
                 "changed": page.saved_at.to_string(),
             })
         })
@@ -301,17 +307,20 @@ pub async fn find(agent: &NanoAgent, id: u64) -> laravel::Result<Option<Page>> {
     Ok((page.nano.space_id == agent.nano.space_id).then_some(page))
 }
 
-/// One it made itself, which are the only ones it may change.
-pub async fn find_own(agent: &NanoAgent, id: u64) -> laravel::Result<Page> {
-    find(agent, id)
+/// One it made itself, or one of another nano that people let it do this much with.
+pub async fn find_for(agent: &NanoAgent, id: u64, role: NanoRole) -> laravel::Result<Page> {
+    let page = find(agent, id)
         .await?
-        .filter(|page| page.nano_id == agent.nano.id)
-        .ok_or_else(|| {
-            laravel::abort_with(
-                404,
-                "You made nothing with that id. You can only change what you made yourself.",
-            )
-        })
+        .ok_or_else(|| laravel::abort_with(404, "There's nothing with that id. Look with list_pages."))?;
+
+    if page_nanos::role(&page, &agent.nano).await? < role {
+        return Err(laravel::abort_with(
+            403,
+            "Another nano made that, and you can only look at it. People can let you do more, with Share at its top.",
+        ));
+    }
+
+    Ok(page)
 }
 
 /// Whether someone else may have named a page or asked for what's on it. A page doesn't say, so this
