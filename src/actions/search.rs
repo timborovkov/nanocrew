@@ -5,6 +5,7 @@
 //! tells more than the chat does.
 
 use std::collections::{HashMap, HashSet};
+use std::ops::RangeInclusive;
 
 use laravel::ai::Role;
 use laravel::db;
@@ -42,6 +43,9 @@ const MAX_PLACES: usize = 200;
 
 /// The index has parts of this many characters.
 const PART: usize = 3;
+
+/// The alphabets that have capitals and accents: Latin, Greek and Cyrillic.
+const LETTERS: [RangeInclusive<char>; 3] = ['A'..='\u{24f}', '\u{370}'..='\u{52f}', '\u{1e00}'..='\u{1fff}'];
 
 #[derive(Default, Serialize)]
 pub struct Results {
@@ -141,7 +145,7 @@ async fn in_nanos(person: Person, words: &Words, nanos: &[Nano], wanted: usize) 
     // Only their own chats with people. What a nano reads in a group or hands to a subagent is in others...
     let by_chat: HashMap<&str, &Nano> = nanos.iter().map(|nano| (nano.conversation_id.as_str(), nano)).collect();
     let chats = serde_json::to_string(&by_chat.keys().collect::<Vec<_>>())?;
-    let [lower, upper, title] = words.to_look_for();
+    let pattern = words.to_look_for();
     let mut before = i64::MAX as u64;
     let mut looked_at = 0;
     let mut found = Vec::new();
@@ -155,7 +159,7 @@ async fn in_nanos(person: Person, words: &Words, nanos: &[Nano], wanted: usize) 
                     CROSS JOIN agent_conversation_messages AS messages ON messages.id = chat_words.rowid
                     WHERE chat_words MATCH {parts} AND chat_words.rowid < {before}
                     AND messages.conversation_id IN (SELECT value FROM json_each({chats}))
-                    AND EXISTS (SELECT 1 FROM chat_texts WHERE id = chat_words.rowid AND (words LIKE {lower} ESCAPE '!' OR words LIKE {upper} ESCAPE '!' OR words LIKE {title} ESCAPE '!'))
+                    AND EXISTS (SELECT 1 FROM chat_texts WHERE id = chat_words.rowid AND words GLOB {pattern})
                     ORDER BY chat_words.rowid DESC LIMIT {CANDIDATES}"
                 )
                 .select_as()
@@ -165,7 +169,7 @@ async fn in_nanos(person: Person, words: &Words, nanos: &[Nano], wanted: usize) 
                 db::query!(
                     "SELECT id, conversation_id FROM chat_texts
                     WHERE id < {before} AND conversation_id IN (SELECT value FROM json_each({chats}))
-                    AND (words LIKE {lower} ESCAPE '!' OR words LIKE {upper} ESCAPE '!' OR words LIKE {title} ESCAPE '!')
+                    AND words GLOB {pattern}
                     ORDER BY id DESC LIMIT {CANDIDATES}"
                 )
                 .select_as()
@@ -284,7 +288,7 @@ fn in_entry(words: &Words, nano: &Nano, entry: Entry, exchanges: &HashMap<u64, E
 
 async fn in_groups(person: Person, words: &Words, groups: &[Group], wanted: usize) -> laravel::Result<Vec<Found>> {
     let chats = serde_json::to_string(&groups.iter().map(|group| group.id).collect::<Vec<_>>())?;
-    let [lower, upper, title] = words.to_look_for();
+    let pattern = words.to_look_for();
     let mut before = i64::MAX as u64;
     let mut looked_at = 0;
     let mut found = Vec::new();
@@ -298,7 +302,7 @@ async fn in_groups(person: Person, words: &Words, groups: &[Group], wanted: usiz
                     CROSS JOIN group_messages AS messages ON messages.id = group_words.rowid
                     WHERE group_words MATCH {parts} AND group_words.rowid < {before}
                     AND messages.group_id IN (SELECT value FROM json_each({chats}))
-                    AND EXISTS (SELECT 1 FROM group_texts WHERE id = group_words.rowid AND (words LIKE {lower} ESCAPE '!' OR words LIKE {upper} ESCAPE '!' OR words LIKE {title} ESCAPE '!'))
+                    AND EXISTS (SELECT 1 FROM group_texts WHERE id = group_words.rowid AND words GLOB {pattern})
                     ORDER BY group_words.rowid DESC LIMIT {CANDIDATES}"
                 )
                 .select_as()
@@ -308,7 +312,7 @@ async fn in_groups(person: Person, words: &Words, groups: &[Group], wanted: usiz
                 db::query!(
                     "SELECT id FROM group_texts
                     WHERE id < {before} AND group_id IN (SELECT value FROM json_each({chats}))
-                    AND (words LIKE {lower} ESCAPE '!' OR words LIKE {upper} ESCAPE '!' OR words LIKE {title} ESCAPE '!')
+                    AND words GLOB {pattern}
                     ORDER BY id DESC LIMIT {CANDIDATES}"
                 )
                 .select_as()
@@ -424,26 +428,18 @@ impl Words {
         (!parts.is_empty()).then(|| parts.join(" AND "))
     }
 
-    /// What to look for in the message itself, because the index doesn't have it: the longest of the short words, in
-    /// the usual ways to write it. SQLite only knows that an `A` is an `a` in English. Anything goes without one.
-    fn to_look_for(&self) -> [String; 3] {
+    /// What to look for in the message itself, because the index doesn't have it: the longest of the short words, as a
+    /// pattern with every way to write its letters. Anything goes without one.
+    fn to_look_for(&self) -> String {
         let short = self.0.iter().filter(|word| word.parts().is_empty());
         let longest = short.max_by_key(|word| word.written.chars().count());
-        let word = longest.map(Word::to_ask).unwrap_or_default();
-        let lower = word.to_lowercase();
-        let mut rest = lower.chars();
-        let title: String = rest
-            .next()
-            .into_iter()
-            .flat_map(char::to_uppercase)
-            .chain(rest)
+        let letters: String = longest
+            .iter()
+            .flat_map(|word| word.written.chars())
+            .map(any_way)
             .collect();
 
-        [lower, word.to_uppercase(), title].map(|word| {
-            let word = word.replace('!', "!!").replace('%', "!%").replace('_', "!_");
-
-            format!("%{word}%")
-        })
+        format!("*{letters}*")
     }
 
     /// The part of a text with the most of the words, if it has all of them.
@@ -572,6 +568,27 @@ fn folded(character: char) -> impl Iterator<Item = char> {
         .map(|character| if character == 'ς' { 'σ' } else { character })
 }
 
+/// A letter for SQLite's `GLOB`, with its capital and accents.
+fn any_way(character: char) -> String {
+    let same: Vec<char> = folded(character).collect();
+
+    if same.is_empty() {
+        return String::new();
+    }
+
+    if !character.is_alphabetic() {
+        // Some of these mean something in a pattern...
+        return format!("[{character}]");
+    }
+
+    let others = LETTERS
+        .into_iter()
+        .flatten()
+        .filter(|other| other.is_alphabetic() && folded(*other).eq(same.iter().copied()));
+
+    format!("[{character}{}]", others.collect::<String>())
+}
+
 /// An accent on the letter before it. Other scripts have marks that make another word, so those stay.
 fn is_mark(character: char) -> bool {
     matches!(character, '\u{300}'..='\u{36f}')
@@ -674,8 +691,15 @@ mod tests {
             Some("\"a\"\"b\" AND \"\"\"bc\"")
         );
         assert_eq!(Words::of("ab c").in_index(), None);
-        assert_eq!(Words::of("5%").to_look_for()[0], "%5!%%");
-        assert_eq!(Words::of("plum ÄB c").to_look_for(), ["%äb%", "%ÄB%", "%Äb%"]);
-        assert_eq!(Words::of("plum").to_look_for()[0], "%%");
+        assert_eq!(Words::of("5*").to_look_for(), "*[5][*]*");
+        assert_eq!(Words::of("[^").to_look_for(), "*[[][^]*");
+        assert_eq!(Words::of("plum").to_look_for(), "**");
+
+        let pattern = Words::of("plum áя c").to_look_for();
+        assert!(pattern.starts_with("*[áAa") && pattern.ends_with("]*"), "{pattern}");
+        assert!(
+            ["À", "ạ", "Я"].iter().all(|letter| pattern.contains(letter)),
+            "{pattern}"
+        );
     }
 }

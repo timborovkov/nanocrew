@@ -100,6 +100,9 @@ async fn it_finds_words_in_every_chat_someone_may_open(app: Application) -> lara
         ])
     );
     assert!(found(&stranger, "code word").await?.is_empty());
+    // Accents don't matter in short words either, alone or with longer ones...
+    assert_eq!(found(&ann, "word an").await?, ann_finds[..1]);
+    assert_eq!(found(&ann, "AN").await?, ann_finds[..1]);
 
     // Only someone with several spaces needs to hear which one it is...
     let (one, two) = (results(&ann, "plum angstrom").await?, results(&ben, "code").await?);

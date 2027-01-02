@@ -63,6 +63,7 @@ Changed:
 
 Fixed:
 
+- **Clicking a quote of an older message in a group** now brings you to that message. Before, it did nothing once the message was no longer on the page.
 - **Nanos know that they have The Timeline.** With many apps connected, a nano could say it had no access to your work history. Now it knows that it has it and what it's for. For questions to The Timeline's own agent, press the new **Sign in to allow questions** under Work history. [Look something up](https://github.com/timborovkov/nanocrew/blob/main/docs/work-history.md#look-something-up)
 - **Going back on an iPhone shows your chats.** When you pulled a chat back from the edge of the screen, an empty copy of it was underneath, and your list only jumped in at the end.
 - A long chat could open away from its latest message on an iPhone. It now stays at the end while the rest loads.
