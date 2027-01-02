@@ -1,6 +1,8 @@
-import { describe, expect, test } from 'bun:test';
+import { describe, expect, spyOn, test } from 'bun:test';
 
-import { amountOf, createSaves, holdSaves, PROBLEMS } from '@/lib/artifact-data';
+import { router } from '@inertiajs/react';
+
+import { amountOf, createSaves, holdSaves, PROBLEMS, putAsGuest } from '@/lib/artifact-data';
 import type { ArtifactData, Save } from '@/lib/artifact-data';
 
 const save = (id: number, key: string, more: Partial<Save> = {}): Save => ({
@@ -264,4 +266,21 @@ test('says how much there is', () => {
     expect(amountOf({ a: { value: '1', version: 1 }, b: { value: '2', version: 1 } })).toBe(
         '2 entries, 4 B',
     );
+});
+
+test('a guest saves at an address of their own, which says nothing of who they are', () => {
+    const put = spyOn(router, 'put').mockImplementation(() => undefined);
+
+    try {
+        void putAsGuest(3, [{ ...save(1, 'votes'), scope: 'shared', version: 2 }]);
+
+        const [address, sent] = put.mock.calls[0] ?? [];
+        expect(address).toBe('/guest/3/data');
+        expect(sent).toEqual({
+            scope: 'shared',
+            changes: [{ key: 'votes', value: '1', version: 2 }],
+        });
+    } finally {
+        put.mockRestore();
+    }
 });

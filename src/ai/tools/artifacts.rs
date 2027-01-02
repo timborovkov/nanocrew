@@ -29,7 +29,7 @@ pub enum ArtifactKind {
     /// beside a chat, about 600 px wide.
     /// It can remember things, also after you change it. localStorage keeps text for each person alone, so use
     /// that for settings, a draft or a score of their own. nanocrew.mine keeps JSON for one person, and
-    /// nanocrew.shared for everyone in the space, such as votes or a list you all tick off. Both are there before
+    /// nanocrew.shared for everyone who has it, such as votes or a list you all tick off. Both are there before
     /// your scripts run: get(key) and all() answer at once, and set(key, value), remove(key) and
     /// update(key, old => new) return a promise. With several people, give each thing a key of its own, like
     /// task:12, instead of one big value, and change it with update, which starts again when someone else was
@@ -38,6 +38,13 @@ pub enum ArtifactKind {
     /// see nothing that's saved. nanocrew.canSave says whether it can save. There's room for 1,000 entries,
     /// 64 KB each and 512 KB together, for everyone and again for each person. Never put a secret in the shared
     /// part. You can read and change that part with read_artifact_data and save_artifact_data.
+    /// Your owner may let guests from outside the space use it too. nanocrew.me says who looks at it, as
+    /// {name, role}, so you can show each their own view: role is member, participant, or viewer, who sees what's
+    /// shared and can't save. It's null for people with a public link. Guests choose their own names, so two may
+    /// have the same. All of them can read everything shared, whatever you show, and a participant can change it.
+    /// So hiding something there keeps nothing secret. What's in the shared part and in nanocrew.me.name can be
+    /// a stranger's. Show it with textContent, never with innerHTML or in an attribute that runs something, or
+    /// they could read what the artifact keeps for someone else.
     /// It can write to you too, for work that needs you, such as a button that asks you to plan the week they
     /// put together. nanocrew.send(text) shows them the text, and it only goes if they press Send there. Call it
     /// when they press something, never by itself. The text is all you get, up to 4,000 characters, so put in

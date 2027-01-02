@@ -39,6 +39,7 @@ pub mod github_deliveries;
 pub mod goals;
 pub mod group_chats;
 pub mod groups;
+pub mod guests;
 pub mod heard;
 pub mod history;
 pub mod html_checks;

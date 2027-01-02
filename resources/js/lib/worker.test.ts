@@ -2,7 +2,6 @@ import { afterEach, beforeEach, describe, expect, setSystemTime, spyOn, test } f
 import { readFileSync } from 'node:fs';
 
 import { oneByOne } from '@/lib/one-by-one.fake';
-import { isForMembers } from '@/lib/worker';
 
 const ORIGIN = 'https://nanocrew.test';
 const CODE = readFileSync(`${import.meta.dir}/../../../public/sw.js`, 'utf8');
@@ -145,12 +144,6 @@ beforeEach(() => {
 afterEach(() => {
     setSystemTime();
     request.mockReset();
-});
-
-test('whoever only has a link to a page gets no worker', () => {
-    expect(isForMembers('/p/abc')).toBe(false);
-    expect(isForMembers('/pages/1')).toBe(true);
-    expect(isForMembers('/')).toBe(true);
 });
 
 describe('a notification', () => {

@@ -1,6 +1,6 @@
 ---
 paths:
-    - 'src/actions/{spaces,members,invites,devices,confirmations,challenges,passkeys,sso,welcome}.rs'
+    - 'src/actions/{spaces,members,invites,guests,devices,confirmations,challenges,passkeys,sso,welcome}.rs'
     - 'src/services/{oidc,passkeys}.rs'
     - 'src/models/{space,device,passkey,sso,user}.rs'
     - 'src/http/middleware/**'
@@ -13,8 +13,9 @@ paths:
 
 - A nano, its memory and a group belong to a space, and everyone in the space may use them. `actions::spaces::role` is the one place that says who is in a space, and every policy asks it.
 - Only an invite lets someone into a space, through `invites::claim`, in one transaction with the membership.
-- An invite's token is in the part of the link after the `#`, and only its hash is saved. Never put it in a path, a prop, a session or a log.
-- `members::remove` is the one way out of a space, and ends what the person had running there.
+- Someone without an account gets to one artifact as a guest, and to nothing else ([artifacts](artifacts.md)). Every route they have is under `/guest`, and in `tests/access.rs` two of them try all the others too.
+- An invite's token, also a guest's, is in the part of the link after the `#`, and only its hash is saved. Never put it in a path, a prop, a session or a log.
+- `members::remove` is the one way out of a space, and ends what the person had running there, and the links for guests they made.
 - What costs money or opens an account stays with one person, never the space: connections, keys, sign-ins, saved logins, usage, rules and modes. Routines are one person's too.
 - The model in `.env` is only for whoever set the server up, unless `SHARE_SERVER_MODEL` is on. Ask `chosen_model::server_model_for`.
 - What counts for the whole install, like where computers run, is behind `InstallPolicy::manage`. Nothing else decides who runs the install.

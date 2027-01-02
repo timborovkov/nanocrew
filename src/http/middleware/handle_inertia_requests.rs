@@ -11,14 +11,14 @@ use crate::actions::{approval_queue, crew, groups, models, push, spending, telem
 use crate::models::{Group, Nano, User};
 use crate::services::own_sites;
 
-use super::is_shared_page;
+use super::is_for_outsiders;
 
 pub struct HandleInertiaRequests;
 
 impl inertia::Middleware for HandleInertiaRequests {
     async fn share(&self, request: &Request) -> laravel::Result<Props> {
         // The same for everyone, so a page with a link can't show who's signed in...
-        if is_shared_page(request.path()) {
+        if is_for_outsiders(request.path()) {
             return Ok(props! { appName => laravel::config().app.name.clone() });
         }
 

@@ -8,9 +8,7 @@ use app::actions::nanos::open_conversation;
 use app::actions::sources::Rewrite;
 use app::actions::{chats, members, pages, runs};
 use app::ai::NanoAgent;
-use app::models::{
-    ApprovalMode, ArtifactEntry, Nano, Page, PageKind, Person, Run, RunStatus, SpaceMember, Trigger, User,
-};
+use app::models::{ApprovalMode, ArtifactEntry, Nano, Page, PageKind, Run, RunStatus, SpaceMember, Trigger, User};
 use app::services::feed::{Feed, FeedEvent, Following};
 use app::services::runner::Runner;
 use app::services::sandbox::Sandbox;
@@ -320,7 +318,7 @@ async fn someone_from_another_space_gets_nowhere(app: Application) -> laravel::R
 #[laravel::test]
 async fn there_is_an_end_to_how_much_it_remembers(app: Application) -> laravel::Result<()> {
     let home = Home::new(app).await?;
-    let (ann, ben) = (Part::Own(Person::from(&home.ann)), Part::Own(Person::from(&home.ben)));
+    let (ann, ben) = (Part::Own((&home.ann).into()), Part::Own((&home.ben).into()));
     let text = |bytes: usize| format!("\"{}\"", "a".repeat(bytes - 2));
     let save = async |part, changes| artifact_data::save(&home.page, part, changes).await;
     let is_wrong = |saved: Result<_, Refused>| matches!(saved, Err(Refused::Other(_)));
@@ -398,7 +396,7 @@ async fn an_artifact_that_never_stops_saving_is_slowed_down(app: Application) ->
 #[laravel::test]
 async fn it_stays_with_a_new_version_and_goes_with_the_artifact(app: Application) -> laravel::Result<()> {
     let home = Home::new(app).await?;
-    let own = Part::Own(Person::from(&home.ben));
+    let own = Part::Own((&home.ben).into());
     artifact_data::save(&home.page, Part::Shared, vec![change("votes", "3", 0)])
         .await?
         .expect("saved");
@@ -499,7 +497,7 @@ async fn whoever_leaves_a_space_takes_only_their_own_along(app: Application) -> 
     let home = Home::new(app).await?;
     let elsewhere = Nano::factory().of(&home.ben).create().await?;
     let other = make(&elsewhere, PageKind::Html).await?;
-    let own = Part::Own(Person::from(&home.ben));
+    let own = Part::Own((&home.ben).into());
 
     for (page, part) in [(&home.page, own), (&home.page, Part::Shared), (&other, own)] {
         artifact_data::save(page, part, vec![change("a", "1", 0)])

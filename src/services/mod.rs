@@ -18,6 +18,7 @@ pub mod error_reports;
 pub mod feed;
 pub mod github;
 pub mod github_payload;
+pub mod guest_lines;
 pub mod hidden;
 pub mod image_models;
 pub mod imports;

@@ -494,7 +494,10 @@ pub async fn pin(page: &Page, pinned: bool) -> laravel::Result<()> {
 pub async fn delete(page: Page) -> laravel::Result<()> {
     let nano = Nano::find_or_fail(page.nano_id).await?;
 
+    let id = page.id;
     page.delete().await?;
+    // Guests have it open too, and only hear about it itself...
+    laravel::resolve::<Feed>().await?.guests_changed(nano.space_id, id);
 
     tell(&nano).await
 }

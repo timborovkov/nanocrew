@@ -1,4 +1,5 @@
 import type { Kind } from '@/lib/artifacts';
+import type { FromOutside } from '@/lib/guests';
 import { reveal } from '@/lib/reveal';
 import type { ToolUse } from '@/lib/types';
 
@@ -88,6 +89,10 @@ export interface OwnPage {
     /** The number of the newest version. */
     revision: number;
     link: PageLink | null;
+    /** Whether anyone from outside the space can open it. */
+    has_guests: boolean;
+    /** Who can, and the links that let more people in. Only for whoever decides about that. */
+    from_outside: FromOutside | null;
 }
 
 export interface Version {

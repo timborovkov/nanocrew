@@ -1,4 +1,4 @@
-import { Head, Link } from '@inertiajs/react';
+import { Head, Link, usePage } from '@inertiajs/react';
 import { ChevronLeftIcon, MessageCircleIcon, PrinterIcon, XIcon } from 'lucide-react';
 import { useState } from 'react';
 
@@ -25,7 +25,7 @@ import { suggest } from '@/lib/message';
 import { RECORD_PROPS } from '@/lib/records';
 import type { ListView } from '@/lib/records';
 import { reveal } from '@/lib/reveal';
-import type { Chat, Nano, Service } from '@/lib/types';
+import type { Chat, Nano, Service, SharedProps } from '@/lib/types';
 import { useComments } from '@/lib/use-comments';
 import { cn } from '@/lib/utils';
 
@@ -46,6 +46,7 @@ interface Props extends Opened {
 export default function Show(props: Props) {
     const { page, shown, versions, mayManage, views, artifactData, artifactProblems } = props;
     const { nano, chat, services, artifactComments } = props;
+    const { userName } = usePage<SharedProps>().props;
     const commenting = useComments(page.id, artifactComments);
     const [chatOpen, setChatOpen] = useState(false);
     const [asCode, setAsCode] = useState(false);
@@ -132,6 +133,7 @@ export default function Show(props: Props) {
                             revision: shown.number,
                             data,
                             canSave: shown.number === page.revision,
+                            me: { name: userName ?? '', role: 'member' },
                             writesTo: nano.archived_at ? undefined : nano.name,
                         }}
                         commenting={commenting.view}

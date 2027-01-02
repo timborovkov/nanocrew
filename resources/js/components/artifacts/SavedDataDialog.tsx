@@ -21,10 +21,10 @@ type Scope = 'shared' | 'mine';
 
 const PARTS = {
     shared: {
-        title: 'For everyone in this space',
-        about: 'People here and your nanos can read and change it.',
+        title: 'For everyone who has it',
+        about: 'People in this space and your nanos can read and change it. Guests can read it, and change it if you let them.',
         question: 'Delete what everyone shares?',
-        warning: 'It’s gone for everyone in this space, and you can’t undo it.',
+        warning: 'It’s gone for everyone, guests too, and you can’t undo it.',
         path: 'data',
     },
     mine: {

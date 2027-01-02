@@ -1,6 +1,7 @@
 import { router } from '@inertiajs/react';
 
 import { fileSize } from '@/lib/files';
+import type { GuestRole } from '@/lib/guests';
 import { inBackground, NOT_SAVED } from '@/lib/saves';
 import { reloadUnsaved } from '@/lib/unsaved';
 
@@ -14,7 +15,7 @@ interface Saved {
 export interface ArtifactData {
     /** Which artifact it's of. */
     page: number;
-    /** What everyone in the space shares. */
+    /** What everyone who has it shares. */
     shared: Record<string, Saved>;
     /** What's only theirs. */
     mine: Record<string, Saved>;
@@ -22,14 +23,23 @@ export interface ArtifactData {
     as_of: number;
 }
 
+/** Someone who has an artifact open. */
+export interface Me {
+    name: string;
+    role: 'member' | GuestRole;
+}
+
 /** What a frame gets to work with. */
 export interface Memory {
     page: number;
     /** Which version runs. */
-    revision: number;
+    /** Which version it is, which a guest doesn't hear. */
+    revision?: number;
     data?: ArtifactData;
     /** Not in an older version, which may not know what a newer one saved. */
     canSave: boolean;
+    /** Who looks at it, which the artifact gets to know. */
+    me: Me;
     /** What the nano is called that it may write to, if there's one that can answer. */
     writesTo?: string;
 }
@@ -380,12 +390,17 @@ function fitting(saves: readonly Save[]): number {
     return end === -1 ? saves.length : end;
 }
 
-function put(page: number, saves: Save[]): Promise<Outcome> {
+/** The same for a guest, who has an address of their own. */
+export function putAsGuest(page: number, saves: Save[]): Promise<Outcome> {
+    return put(page, saves, `/guest/${page}/data`);
+}
+
+function put(page: number, saves: Save[], address = `/pages/${page}/data`): Promise<Outcome> {
     return new Promise((resolve) => {
         const outcome: Outcome = { reason: 'NotSaved' };
 
         router.put(
-            `/pages/${page}/data`,
+            address,
             {
                 scope: saves[0]?.scope ?? 'mine',
                 changes: saves.map(({ key, value, version }) => ({
