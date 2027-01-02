@@ -1,3 +1,4 @@
+# Changed for Nanocrew: only the Rust library is built, and unused code is allowed. NOTICE says where it's from.
 [package]
 name = "tinyasr"
 version = "0.1.0"

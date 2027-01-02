@@ -70,7 +70,7 @@ export default function Voice({ languages }: { languages: SpokenLanguages | null
 }
 
 function Dictation({ voice }: { voice: VoiceCard }) {
-    const { listens, listener, gone, has_server, sends_at_once } = voice;
+    const { listens, listener, has_server, sends_at_once } = voice;
     const options = LISTENERS.filter(
         ({ value }) => value !== 'server' || has_server || listens === 'server',
     );
@@ -101,8 +101,10 @@ function Dictation({ voice }: { voice: VoiceCard }) {
                 )}
             </Field>
             {listens === 'model' && <ModelChoice voice={voice} />}
-            {listens === 'server' && listener && <About>{whereSoundGoes(listener)}</About>}
-            {listens === 'server' && gone && (
+            {listens === 'server' && listener?.provider === null && (
+                <About>{whereSoundGoes(listener)}</About>
+            )}
+            {listens === 'server' && !has_server && (
                 <p role="alert" className="rounded-xl border px-4 py-3 text-body">
                     This server can’t write down speech any more, so nothing listens. Pick something
                     else.

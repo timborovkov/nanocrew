@@ -42,7 +42,7 @@ English works from the start, and so do Russian and Ukrainian, which share its f
 - If a download breaks off, nothing of it stays. Press **Try again**, or Nanocrew does it by itself within about an hour.
 - The languages aren't in [backups](backups.md). After you restore one, Nanocrew downloads them again.
 
-A minute of speech takes a few seconds, and the ten minutes that a recording can have took 10 to 25 seconds on a server with four cores. While several people speak at once, they wait for each other. It needs about 200 MB of memory while it listens.
+A minute of speech takes a few seconds, and the ten minutes that a recording can have took 20 to 45 seconds on a server with four cores. While several people speak at once, they wait for each other. It needs 200 to 350 MB of memory while it listens.
 
 ### Where your voice goes
 

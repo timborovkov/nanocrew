@@ -48,6 +48,7 @@ ADD --checksum=sha256:5215d4e6c90b9c119f1267862d83833ba5b6ea9c28c5df4ebefe4265e2
 ADD --checksum=sha256:40237963d6012b31ac8a62a3efe887f0a1a1a07ed6dd99bf0b3e48b739029876 https://huggingface.co/TelegramMessenger/TinyASR/resolve/688bb321efd4609a4ff1378647faba0a6ce4e48e/models/tinylid.bin.gz ./
 ADD --checksum=sha256:4f4fd094f7d05a852d037c5c190c91fd2c0b87047f4f788da63ad7322e7fbc13 https://huggingface.co/TelegramMessenger/TinyASR/resolve/688bb321efd4609a4ff1378647faba0a6ce4e48e/models/silero_vad.onnx.gz ./
 ADD --checksum=sha256:cc84c450dd4e4fd84932e09f1e4154cced22ce2026a2e949d26ceeca072a4d50 https://huggingface.co/TelegramMessenger/TinyASR/resolve/688bb321efd4609a4ff1378647faba0a6ce4e48e/models/tinypar.tpar.gz ./
+COPY vendor/tinyasr/LICENSE ./
 RUN gunzip *.gz && chmod 644 *
 
 # All but Nanocrew itself, so docker/search/test.sh can try the search without compiling it.
@@ -79,6 +80,8 @@ COPY --from=server /app/resources/views ./resources/views
 COPY --from=frontend /app/public ./public
 COPY --from=speech /speech ./speech
 ENV SPEECH_MODELS=/app/speech
+# Says what in here is by others, and under which licence.
+COPY NOTICE LICENSE ./
 
 # For a machine with Docker. compose.yaml hands in that machine's socket.
 FROM app AS docker

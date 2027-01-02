@@ -17,7 +17,7 @@ use super::languages::{BUILT_IN, Language, Pack};
 /// What the process is started with. It isn't for people, so no list of commands has it.
 pub(super) const COMMAND: &str = "write-down-speech";
 
-/// What it may use. Ten minutes take about 25 seconds of one core from 2018, so this is for much slower ones.
+/// What it may use. Ten minutes take about a minute of one core, so this is for much slower ones.
 const MAX_CPU_SECONDS: u64 = 600;
 const MAX_MEMORY: u64 = 2 * 1024 * 1024 * 1024;
 
@@ -239,4 +239,35 @@ fn number<T: std::str::FromStr>(argument: &OsString) -> io::Result<T> {
 
 fn broken() -> io::Error {
     io::Error::other("that's not how this is started")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::choose;
+
+    const ADDED: &[&str] = &["en", "ru", "uk", "de"];
+
+    #[test]
+    fn takes_an_added_language_that_is_likely() {
+        assert_eq!(choose(Some(("de", 0.6)), Some(("de", 0.9)), 1.0, ADDED), Ok("de"));
+        // All there are leave it open, but among the added ones it's clear...
+        assert_eq!(choose(Some(("de", 0.5)), Some(("de", 0.9)), 6.0, ADDED), Ok("de"));
+        assert_eq!(choose(Some(("nl", 0.5)), Some(("de", 0.9)), 6.0, ADDED), Ok("de"));
+    }
+
+    #[test]
+    fn names_one_that_was_not_added_only_if_it_is_clear() {
+        for (seconds, clear, unclear) in [(1.0, 0.95, 0.85), (3.0, 0.85, 0.75), (8.0, 0.75, 0.65)] {
+            assert_eq!(choose(Some(("fr", clear)), None, seconds, ADDED), Err("fr"));
+            assert_eq!(choose(Some(("fr", unclear)), None, seconds, ADDED), Ok("en"));
+        }
+    }
+
+    #[test]
+    fn takes_it_for_english_when_it_cannot_tell() {
+        assert_eq!(choose(None, None, 9.0, ADDED), Ok("en"));
+        assert_eq!(choose(Some(("other", 0.99)), Some(("ru", 0.5)), 9.0, ADDED), Ok("en"));
+        // It's too short to go by the added ones alone...
+        assert_eq!(choose(Some(("nl", 0.5)), Some(("de", 0.9)), 2.0, ADDED), Ok("en"));
+    }
 }

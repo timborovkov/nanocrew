@@ -431,6 +431,31 @@ async fn what_arrives_is_checked_and_nothing_half_done_stays(app: Application) -
 }
 
 #[laravel::test(app = listening)]
+async fn one_that_is_removed_on_its_way_does_not_come_back(app: Application) -> laravel::Result<()> {
+    let _install = Install::of(&app);
+    let (pack, packed) = made("made-two", b"a model");
+    let downloads = laravel::resolve::<Downloads>().await?;
+    let _http = client::fake().with("*", client::response().body(packed));
+
+    // It hasn't begun yet, because nothing was waited for...
+    downloads.start(pack, || ());
+    downloads.remove(pack)?;
+    assert_eq!(progress(pack).await?, None);
+
+    for _ in 0..20 {
+        tokio::time::sleep(Duration::from_millis(10)).await;
+        assert_eq!(files(), [""; 0]);
+    }
+
+    // And added once more, it's there...
+    downloads.start(pack, || ());
+    assert_eq!(ended(pack).await?, None);
+    assert_eq!(files(), [pack.file_name()]);
+
+    Ok(())
+}
+
+#[laravel::test(app = listening)]
 async fn gets_again_what_a_restore_left_out_and_clears_the_rest(app: Application) -> laravel::Result<()> {
     let _install = Install::of(&app);
     User::factory().create().await?;

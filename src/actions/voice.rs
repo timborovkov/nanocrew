@@ -521,7 +521,7 @@ async fn not_added(
 
         return Ok(Unheard::NotAdded {
             reason: format!(
-                "That sounds like {language}, which this server can’t write down. Pick another model in Settings, \
+                "That sounds like {language}, which this server can’t write down. Pick something else in Settings, \
                  under Voice."
             ),
             can_add: None,
@@ -540,13 +540,13 @@ async fn not_added(
     Ok(Unheard::NotAdded {
         reason: if manages {
             format!(
-                "That sounds like {language}, which isn’t added yet. Add it in Settings, under Voice, or pick another \
-                 model there."
+                "That sounds like {language}, which isn’t added yet. Add it in Settings, under Voice, or pick something \
+                 else there."
             )
         } else {
             format!(
                 "That sounds like {language}, which isn’t added on this server. Ask whoever runs Nanocrew to add it, \
-                 or pick another model in Settings, under Voice."
+                 or pick something else in Settings, under Voice."
             )
         },
         can_add: manages.then(|| Addable {
