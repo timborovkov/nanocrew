@@ -62,3 +62,17 @@ How nanos look back at a chat to learn from it (src/actions/learning.rs), and pa
 what they are told about it, is adapted from Hermes Agent,
 https://github.com/NousResearch/hermes-agent. It was rewritten in Rust and changed.
 Hermes Agent comes with the MIT License above. Copyright (c) 2025 Nous Research.
+
+vendor/tinyasr is the library of TinyASR, https://github.com/dkaraush/tinyasr, at commit
+82df8aaa266baacd80f54f80459028dd24e55b31, under the Apache License 2.0 in its folder.
+Only its Cargo.toml was changed: it's built as a Rust library alone, and may have code
+that nothing uses. The models in the image, and those people add in Settings, come from
+https://huggingface.co/TelegramMessenger/TinyASR at commit
+688bb321efd4609a4ff1378647faba0a6ce4e48e, under the same licence. They were mostly
+trained on YODAS v3, https://huggingface.co/datasets/espnet/yodas3, by ESPnet, under
+CC BY 3.0. One of them is Silero VAD, https://github.com/snakers4/silero-vad, which
+comes with the MIT License above. Copyright (c) 2020-present Silero Team.
+
+Recordings are decoded by Symphonia, https://github.com/pdeljanov/Symphonia, under the
+Mozilla Public License 2.0, https://mozilla.org/MPL/2.0/. It's used unchanged, and its
+source is there.

@@ -4,6 +4,7 @@ use std::process::ExitCode;
 use app::actions::backups;
 use app::config::{ai, session};
 use app::http::handlers::registrations;
+use app::services::voice::here;
 use app::services::{pdf, server_lock};
 use laravel::task;
 
@@ -14,8 +15,8 @@ static GLOBAL: mimalloc::MiMalloc = mimalloc::MiMalloc;
 fn main() -> ExitCode {
     let arguments: Vec<OsString> = std::env::args_os().skip(1).collect();
 
-    // Before anything reads a setting, because what's in a PDF gets none of them...
-    if let Some(code) = pdf::serve(&arguments) {
+    // Before anything reads a setting, because what's in a PDF or a recording gets none of them...
+    if let Some(code) = pdf::serve(&arguments).or_else(|| here::serve(&arguments)) {
         return code;
     }
 

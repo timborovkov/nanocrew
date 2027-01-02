@@ -22,6 +22,10 @@ export function whereSoundGoes(listener: VoiceModel | null | undefined): string 
         return 'Your browser turns your speech into text. For that it may send the sound to its maker, such as Google for Chrome. Nanocrew never gets the sound.';
     }
 
+    if (!listener.provider) {
+        return 'Nanocrew writes it down itself, on this server. The sound goes to nobody else and isn’t kept, and it’s free. A model you connect gets more words right.';
+    }
+
     const { provider, label, name, model, connection_id, is_elsewhere } = listener;
     const cost = is_elsewhere ? undefined : COSTS[model];
     const price = cost && ` It costs ${cost} on ${account(connection_id)}.`;

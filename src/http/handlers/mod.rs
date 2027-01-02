@@ -148,6 +148,7 @@ pub mod space_invites;
 pub mod space_members;
 pub mod spaces;
 pub mod spending_limits;
+pub mod spoken_languages;
 pub mod sso_accounts;
 pub mod sso_confirmations;
 pub mod sso_logins;

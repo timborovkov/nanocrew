@@ -355,6 +355,8 @@ const ROUTES: &[(&str, Who)] = &[
     ("PUT /settings/voice/model", SignedIn),
     ("PUT /settings/voice/speaker", SignedIn),
     ("PUT /settings/voice/live", SignedIn),
+    ("POST /settings/voice/languages", Installer),
+    ("DELETE /settings/voice/languages/{pack}", Installer),
     ("POST /settings/voice/sample", SignedIn),
     ("POST /nanos/{nano}/readings", Members),
     ("POST /groups/{group}/readings", Members),
@@ -1105,6 +1107,7 @@ impl World {
             .iter()
             .fold(path, |path, (name, id)| path.replace(name, &id.to_string()))
             .replace("{picture}", &self.picture)
+            .replace("{pack}", "fr-de")
             .replace("{reading}/{piece}", &format!("{}/0", self.reading))
             .replace("{reading}", &self.reading)
             .replace("{place}", "railway")

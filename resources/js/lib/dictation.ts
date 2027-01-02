@@ -7,6 +7,7 @@ import { keepMentions } from '@/lib/mentions';
 import { recognise } from '@/lib/recognition';
 import { record } from '@/lib/recorder';
 import type { Recording } from '@/lib/recorder';
+import { inBackground, orSay } from '@/lib/saves';
 import { insertWords, isSilence, wayToListen } from '@/lib/speech';
 import {
     BROWSER,
@@ -19,7 +20,7 @@ import {
     WHY_NO_EAR,
     writeDown,
 } from '@/lib/transcribe';
-import type { VoiceModel, Voice } from '@/lib/types';
+import type { AddableLanguage, VoiceModel, Voice } from '@/lib/types';
 
 /** Someone speaking into one chat. There's one microphone, so only one at a time. */
 export interface Dictation {
@@ -39,6 +40,8 @@ export interface Dictation {
     canRetry: boolean;
     /** Whether Settings has a way out. */
     inSettings: boolean;
+    /** The language they spoke, if that's what's missing and they can add it. */
+    language?: AddableLanguage;
 }
 
 /** Where someone speaks, and who they are. */
@@ -291,6 +294,30 @@ export function retryDictation(): void {
     }
 }
 
+/** Add the language they spoke. What they said waits until it's there. */
+export function addLanguage(): void {
+    const { language } = dictation ?? {};
+    const mine = session;
+
+    if (!language) {
+        return;
+    }
+
+    change({
+        problem: `Adding ${language.name}. Try again in a moment.`,
+        language: undefined,
+        inSettings: false,
+    });
+    router.post(
+        '/settings/voice/languages',
+        { pack: language.pack },
+        {
+            ...inBackground,
+            ...orSay((problem) => mine === session && change({ problem, language })),
+        },
+    );
+}
+
 async function write(): Promise<void> {
     const mine = session;
     const { recording } = mine;
@@ -300,7 +327,7 @@ async function write(): Promise<void> {
     }
 
     mine.request = new AbortController();
-    change({ problem: undefined, canRetry: false });
+    change({ problem: undefined, canRetry: false, language: undefined });
 
     if (dictation?.step !== 'writing') {
         advance('writing');
@@ -325,8 +352,9 @@ async function write(): Promise<void> {
                 change({ step: 'notice', listener, canRetry: true });
                 router.reload({ only: ['voice'] });
             } else {
-                const { problem, canRetry: again, inSettings } = whyNot(error);
+                const { problem, canRetry: again, inSettings, language } = whyNot(error);
                 fail(problem, again, inSettings);
+                change({ language });
             }
         }
     }

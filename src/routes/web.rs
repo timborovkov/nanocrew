@@ -23,10 +23,10 @@ use crate::http::handlers::{
     registered_apps, registrations, restored_memories, restored_records, restored_tasks, routine_github,
     routine_owners, routine_runs, routine_webhooks, routines, saved_logins, screens, screenshots, search_settings,
     sent_messages, sessions, settings, setups, shared_memories, shares, skill_imports, skill_settings, skill_updates,
-    skill_vouches, skills, space_invites, space_members, spaces, spending_limits, sso_accounts, sso_confirmations,
-    sso_logins, sso_settings, starter_skills, stops, subagent_stops, tailnets, task_comments, task_moves, tasks,
-    telegram_accounts, telegram_bots, telegram_codes, terminals, tidying, timezones, uploads, usage, videos,
-    voice_settings, vouches, waiting_mails, watches, welcome, work_histories,
+    skill_vouches, skills, space_invites, space_members, spaces, spending_limits, spoken_languages, sso_accounts,
+    sso_confirmations, sso_logins, sso_settings, starter_skills, stops, subagent_stops, tailnets, task_comments,
+    task_moves, tasks, telegram_accounts, telegram_bots, telegram_codes, terminals, tidying, timezones, uploads, usage,
+    videos, voice_settings, vouches, waiting_mails, watches, welcome, work_histories,
 };
 use crate::http::middleware::{
     know_guest, limit_challenges, limit_confirmations, limit_joins, limit_pictures, limit_visits, refuse_nanos_browser,
@@ -487,6 +487,8 @@ pub fn routes(route: &mut Router) {
         route.put("/settings/voice/model", voice_settings::model);
         route.put("/settings/voice/speaker", voice_settings::speaker);
         route.put("/settings/voice/live", voice_settings::live);
+        route.post("/settings/voice/languages", spoken_languages::store);
+        route.delete("/settings/voice/languages/{pack}", spoken_languages::destroy);
         route.get("/settings/messaging", telegram_accounts::index);
         route.patch("/settings/messaging/account", telegram_accounts::update);
         route.delete("/settings/messaging/account", telegram_accounts::destroy);

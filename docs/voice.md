@@ -13,7 +13,7 @@ Settings, under Voice, has **Send right away** if you don't want to check the te
 ### What you need
 
 - **HTTPS, or Nanocrew on the same computer.** Browsers don't allow the microphone anywhere else. [Run it on a server](server.md) shows how to get HTTPS. Without it, the microphone on your phone's keyboard still works.
-- **Something that listens.** With OpenRouter, OpenAI, xAI or Gemini under Models, it works at once. You can pick another model in Settings, under Voice. A Claude key or a ChatGPT plan can't listen.
+- **Something that listens.** With OpenRouter, OpenAI, xAI or Gemini under Models, it works at once. Without any of them, [your server listens itself](#on-your-own-server), free. You can pick something else in Settings, under Voice. A Claude key or a ChatGPT plan can't listen.
 
 | Connection | Listens unless you pick another | About                      |
 | ---------- | ------------------------------- | -------------------------- |
@@ -26,7 +26,23 @@ If you have several and picked none, the first in this list listens. These price
 
 Your own server works too, if it has OpenAI's `/audio/transcriptions`. Pick it in Settings and type the model's name.
 
-Without any of these, Nanocrew uses your browser's own speech recognition, if it has one. On an iPhone or iPad that often stops by itself, so use the keyboard's microphone there.
+You can also pick your browser's own speech recognition, if it has one. On an iPhone or iPad that often stops by itself. If Nanocrew [runs from source](development.md#write-down-speech) without the speech models, this is what people without a provider get.
+
+### On your own server
+
+Nanocrew can write down speech itself, with [TinyASR](https://github.com/dkaraush/tinyasr). It does so for everyone who has no provider that can listen. If you have one, that stays as it is, and you can pick **This server** in Settings, under Voice. It works for dictation, voice chats and voice messages from Telegram.
+
+The sound doesn't leave your server, and nobody is paid for it. It gets more words wrong than a provider's model. In our test with recordings of English sentences, it got about one in ten wrong, and GPT Transcribe one in fifteen. With noise or other languages, the difference was larger.
+
+English works from the start, and so do Russian and Ukrainian, which share its file. Whoever runs the install adds other languages in Settings, under Voice, and everyone there can use them:
+
+- Each file is 30 to 40 MB, and is downloaded from Hugging Face once. Many languages share one, so they're added and removed together.
+- Nobody has to say which language they speak. Nanocrew hears which of the added ones it is. If it can't tell, it takes it for English.
+- If you speak one that isn't added, it says which one it seems to be. Whoever runs the install can add it right there, and what you said waits until then. Very short recordings are hard to tell apart, so one or two words in a language that isn't added may come back as English that makes no sense.
+- If a download breaks off, nothing of it stays. Press **Try again**, or Nanocrew does it by itself within about an hour.
+- The languages aren't in [backups](backups.md). After you restore one, Nanocrew downloads them again.
+
+A minute of speech takes a few seconds, and the ten minutes that a recording can have took 10 to 25 seconds on a server with four cores. While several people speak at once, they wait for each other. It needs about 200 MB of memory while it listens.
 
 ### Where your voice goes
 
@@ -38,10 +54,11 @@ Your server sends the sound to the provider and gets the text back. While the so
 - **Gemini**'s free plan lets Google use it to improve its products.
 - **A server's key for another address.** If whoever runs Nanocrew set one up with an address of their own, you see that address instead of the provider's name.
 - **Your browser** may send it to its maker. Chrome sends it to Google.
+- **This server** sends it to nobody. That's why Nanocrew doesn't ask before it listens itself.
 
 If the model you picked is gone, nothing listens until you pick another one. Nanocrew never sends your voice to someone else instead.
 
-Voice messages you send from [Telegram](telegram.md) go to the same place. There, the bot asks you first. Your browser's own speech recognition can't write those down, so they need a model.
+Voice messages you send from [Telegram](telegram.md) go to the same place. There, the bot asks you first if that's a provider. Your browser's own speech recognition can't write those down, so they need a model or your server.
 
 Shared pages, and whatever is embedded in a page, can't use the microphone.
 
@@ -49,7 +66,7 @@ Shared pages, and whatever is embedded in a page, can't use the microphone.
 
 While the message box is empty, the button at its right starts a voice chat. Say something, and pause: your words are sent as soon as you've been quiet for about a second. The nano's answer is read aloud, and then it's your turn again. Everything is in the chat as text too.
 
-- It uses the two models from Settings, under Voice: the one that writes down what you say, and the one that reads. Before the first time it says where both go. Without such models, your browser listens and your device reads, where they can.
+- It uses the two models from Settings, under Voice: the one that writes down what you say, and the one that reads. Before the first time it says where both go. Without such models, your server listens and your device reads, where it can.
 - The nano knows that you're talking, so it keeps its answers short, and puts anything long in a file.
 - While it works you can go on talking. What you say joins the work, like a message you type. You also hear what it says on the way.
 - **Interrupt** stops an answer. The microphone waits while an answer is read, so the nano doesn't hear itself, and you can't stop it by speaking.

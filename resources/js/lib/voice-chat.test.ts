@@ -23,6 +23,7 @@ const CHAT = '/nanos/1';
 const LISTENER = { ...SPEAKER, id: 'listener', model: 'gpt-transcribe', name: 'GPT Transcribe' };
 const VOICE: Voice = {
     listens: 'model',
+    has_server: true,
     listener: LISTENER,
     gone: null,
     told: true,
@@ -208,6 +209,26 @@ test('words that come in after the end are theirs to send', async () => {
     expect(sent).toEqual([]);
     expect(readDraft(CHAT).text).toBe('One more thing');
     expect(problem()).toContain('You ended the voice chat');
+});
+
+test('a language the server can’t write down doesn’t end the chat', async () => {
+    answers['/dictation'] = () =>
+        Promise.reject(
+            new HttpResponseError('no', {
+                status: 409,
+                data: JSON.stringify({
+                    message: 'That sounded like German.',
+                    in_settings: true,
+                    language: null,
+                }),
+                headers: {},
+            }),
+        );
+    await begin();
+    await say();
+
+    // It may have heard wrong, or they say it again in another one...
+    expect(currentVoiceChat()?.problem).toContain('German');
 });
 
 test('nobody else gets their voice without being asked', async () => {

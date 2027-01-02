@@ -51,6 +51,10 @@ pub async fn store(
             StatusCode::CONFLICT,
             &json!({ "message": "Your voice would go somewhere else now, so it wasn't sent.", "listener": listener }),
         ),
+        Err(Unheard::NotAdded { reason, can_add }) => answer(
+            StatusCode::CONFLICT,
+            &json!({ "message": reason, "in_settings": true, "language": can_add }),
+        ),
         Err(Unheard::NotSetUp(reason)) => {
             answer(StatusCode::CONFLICT, &json!({ "message": reason, "in_settings": true }))
         }

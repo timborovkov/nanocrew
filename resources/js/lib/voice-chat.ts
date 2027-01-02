@@ -479,14 +479,14 @@ function returnWords(chat: string, words: string, problem: string): void {
 }
 
 function giveUpOn(error: unknown): void {
-    const { problem, inSettings, isSignedOut } = whyNot(error);
+    const { problem, inSettings, isSignedOut, isLanguage } = whyNot(error);
 
     if (whoListensNow(error)) {
         router.reload({ only: ['voice'] });
         endVoiceChat(MOVED);
     } else if (isSignedOut) {
         endVoiceChat(SIGNED_OUT);
-    } else if (inSettings) {
+    } else if (inSettings && !isLanguage) {
         endVoiceChat(problem);
     } else {
         change({ problem });

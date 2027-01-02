@@ -6,7 +6,7 @@ use laravel::validation::{Sometimes, invalid};
 
 use crate::actions::devices::Login;
 use crate::actions::welcome::Step;
-use crate::actions::{live_voice, voice};
+use crate::actions::{live_voice, spoken_languages, voice};
 use crate::http::handlers::model_choices::{ModelChoice, read};
 use crate::http::handlers::welcome;
 use crate::models::{Listens, Provider, Speaks, User};
@@ -29,12 +29,13 @@ pub struct VoiceSettings {
 
 /// Who listens is in the shared props, because the message box shows it too.
 pub async fn show(Authenticated(user): Authenticated<User>) -> laravel::Result<Page> {
-    let (listener, speaker, talker) = (user.clone(), user.clone(), user.clone());
+    let (listener, speaker, talker, reader) = (user.clone(), user.clone(), user.clone(), user.clone());
 
     Ok(inertia::render(
         "Settings/Voice",
         // Asks OpenRouter, so only once the list opens...
         props! {
+            languages => inertia::lazy(async move || spoken_languages::card(&reader).await),
             modelGroups => inertia::optional(async move || voice::groups(Part::Listen, listener.id).await),
             speakerGroups => inertia::optional(async move || voice::groups(Part::Speak, speaker.id).await),
             liveGroups => inertia::optional(async move || live_voice::choices(talker.id).await),

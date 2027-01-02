@@ -3,6 +3,8 @@ import { expect, test } from 'bun:test';
 import { modelJobs, whatPlanLeavesOut } from '@/lib/model-jobs';
 import type { Connection, MainModel, PictureModel, Voice } from '@/lib/types';
 
+type Listener = NonNullable<Voice['listener']>;
+
 const plan = { id: 1, provider: 'chat_gpt', label: 'ChatGPT' } as Connection;
 const mainModel: MainModel = {
     connection_id: 1,
@@ -38,6 +40,27 @@ test('a ChatGPT plan alone leaves nothing to pick', () => {
     expect(jobs[1]?.problem).toContain('sign in to Codex');
     expect(whatPlanLeavesOut(jobs, [plan])).toContain('ChatGPT plan for sound');
     expect(whatPlanLeavesOut(jobs, [])).toBeUndefined();
+});
+
+test('this server listens before the browser does', () => {
+    const listener = { id: 'here/tinyasr', provider: null, name: 'TinyASR' } as Listener;
+    const jobs = (changes: Partial<Voice>) =>
+        modelJobs({
+            connections: [plan],
+            mainModel,
+            pictureModel: null,
+            voice: { ...voice, ...changes },
+        });
+
+    const here = jobs({ listener });
+    expect(here[2]).toMatchObject({ by: 'TinyASR' });
+    expect(here[2]?.terms).toContain('on this server');
+    expect(whatPlanLeavesOut(here, [plan])).toContain('this server and your device');
+
+    const gone = jobs({ listens: 'server', gone: 'TinyASR' });
+    expect(gone[2]).toMatchObject({ is_broken: true });
+    expect(gone[2]?.problem).toContain('This server can’t');
+    expect(gone[4]).toMatchObject({ is_broken: true });
 });
 
 test('has no model to pick where they chose to do without', () => {

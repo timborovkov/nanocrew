@@ -166,7 +166,7 @@ function JobPicker({ job, pictureModel }: JobProps) {
             url: '/settings/voice/model',
             groups: 'listenerGroups',
             ...pickedOf(voice?.listener, voice?.gone),
-            fallback: 'Automatic',
+            fallback: voice?.listens === 'server' ? 'This server' : 'Automatic',
         },
         aloud: {
             label: 'Model',
@@ -191,6 +191,11 @@ function JobPicker({ job, pictureModel }: JobProps) {
 type Picked = NonNullable<SharedProps['voice']>['listener'];
 
 function pickedOf(model: Picked | undefined, gone: string | null | undefined) {
+    // This server itself is none of the models there are to pick from...
+    if (model?.provider === null) {
+        return { connectionId: null, model: null };
+    }
+
     return {
         connectionId: model?.picked ? model.connection_id : null,
         model: model?.picked ? model.model : (gone ?? null),

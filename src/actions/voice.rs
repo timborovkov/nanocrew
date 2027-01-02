@@ -11,21 +11,28 @@ use sha2::{Digest, Sha256};
 
 use super::devices::{self, Login};
 use super::models::{self, ModelGroup};
-use super::{live_voice, spending};
+use super::{live_voice, spending, spoken_languages};
 use crate::ai::chosen_model;
 use crate::config::ai::has_key;
 use crate::models::{Listens, ModelConnection, Person, Provider, Purpose, Speaks, UsageRecord, User, VoiceChoice};
 use crate::services::feed::Feed;
 use crate::services::providers::Access;
+use crate::services::voice::here::{self, Unwritten, languages::Pack};
 use crate::services::voice::listen::{self, Sound};
 use crate::services::voice::speak;
 use crate::services::voice::{Failure, Part, Turn, elsewhere, openrouter_models};
+
+/// What writes down speech on this server, and its name for people.
+const TINYASR: &str = "tinyasr";
+const TINYASR_NAME: &str = "TinyASR";
 
 /// What the chat and the settings page need to know about speaking and reading aloud.
 #[derive(Serialize)]
 pub struct Card {
     pub listens: Listens,
-    /// Empty if nothing they connected can listen. Then it's up to their browser.
+    /// Whether this server can write down speech itself.
+    pub has_server: bool,
+    /// Empty if nothing they connected can listen, nor this server. Then it's up to their browser.
     pub listener: Option<VoiceModel>,
     /// The model they picked, if its connection is gone. Nothing else listens until they pick again.
     pub gone: Option<String>,
@@ -59,7 +66,8 @@ pub struct Aloud {
 pub struct VoiceModel {
     /// Changes when that would go somewhere else, or through someone else's account.
     pub id: String,
-    pub provider: Provider,
+    /// Empty if it's this server itself, so nobody else gets anything.
+    pub provider: Option<Provider>,
     /// The provider's name, or the host if it's not the provider's own.
     pub label: String,
     /// Whether it's that host.
@@ -79,9 +87,23 @@ pub struct VoiceModel {
 pub enum Unheard {
     /// They don't know yet that this is who gets it.
     Moved(Box<VoiceModel>),
+    /// It's in a language this server can't write down yet, or not at all.
+    NotAdded {
+        reason: String,
+        /// What they can add themselves, if it's up to them.
+        can_add: Option<Addable>,
+    },
     /// Trying again won't help before they changed something.
     NotSetUp(String),
     Failed(Failure),
+}
+
+/// A language someone can add where they are.
+#[derive(Serialize)]
+pub struct Addable {
+    pub pack: &'static str,
+    pub name: &'static str,
+    pub megabytes: u64,
 }
 
 pub async fn card(user: &User) -> laravel::Result<Card> {
@@ -93,6 +115,7 @@ pub async fn card(user: &User) -> laravel::Result<Card> {
 
     Ok(Card {
         listens: choice.map(|choice| choice.listens).unwrap_or_default(),
+        has_server: here::folder().is_some(),
         told: listener
             .as_ref()
             .is_some_and(|model| knows(choice, Part::Listen, model)),
@@ -257,7 +280,7 @@ pub async fn voices(user: &User) -> laravel::Result<Vec<String>> {
     let speaker = model_for(Part::Speak, user, saved(user.id).await?.as_ref()).await?;
 
     Ok(match speaker {
-        Some(speaker) => speak::voices(speaker.provider, &speaker.model).await,
+        Some(speaker) => speaker.voices().await,
         None => Vec::new(),
     })
 }
@@ -309,6 +332,11 @@ pub async fn agree_from_afar(user: &User, mark: &str) -> laravel::Result<bool> {
 }
 
 fn knows(choice: Option<&VoiceChoice>, part: Part, model: &VoiceModel) -> bool {
+    // It's on their Nanocrew already, and stays there...
+    if model.is_here() {
+        return true;
+    }
+
     let told = choice.and_then(|choice| match part {
         Part::Listen => choice.told.as_deref(),
         Part::Speak => choice.speaks_told.as_deref(),
@@ -371,7 +399,11 @@ async fn write_down(
         return Ok(Err(Unheard::Moved(Box::new(listener))));
     }
 
-    if let Some(hold) = spending::before_asking(user.into(), None, Some(listener.provider)).await? {
+    if listener.is_here() {
+        return write_down_here(user, login, sound, turn).await;
+    }
+
+    if let Some(hold) = spending::before_asking(user.into(), None, listener.provider).await? {
         return Ok(Err(Unheard::NotSetUp(hold.reason().into_owned())));
     }
 
@@ -412,7 +444,7 @@ async fn write_down(
             nano_id: None::<u64>,
             nano_name: "",
             connection_id: listener.connection_id,
-            provider: Some(listener.provider),
+            provider: listener.provider,
             model: listener.model.clone(),
             asked_model: listener.model,
             purpose: Purpose::Listen,
@@ -437,6 +469,89 @@ async fn write_down(
         Ok(Ok(heard.text))
     })
     .await?
+}
+
+/// `write_down` on this server. It costs nothing, so only a pause holds it back, and there's nothing to record.
+async fn write_down_here(
+    user: &User,
+    login: Option<&Login>,
+    sound: Sound,
+    turn: Option<Turn>,
+) -> laravel::Result<Result<String, Unheard>> {
+    if let Some(hold) = spending::hold(user.into(), None, false).await? {
+        return Ok(Err(Unheard::NotSetUp(hold.reason().into_owned())));
+    }
+
+    let _turn = turn;
+    let started = Instant::now();
+    let ready = spoken_languages::ready().await?;
+    // Closing the page ends the work too, because nobody waits for it or pays for it then...
+    let heard = tokio::select! {
+        heard = here::write_down(sound, &ready) => heard,
+        ended = devices::until_logged_out(Person::from(user), login.and_then(Login::device_id)) => {
+            ended?;
+
+            return Err(laravel::abort(401));
+        }
+    };
+    tracing::debug!(
+        model = TINYASR,
+        worked = heard.is_ok(),
+        took_ms = started.elapsed().as_millis(),
+        "listened"
+    );
+
+    Ok(match heard {
+        Ok(text) => Ok(text),
+        Err(Unwritten::Failed(reason)) => Err(Unheard::Failed(reason.to_owned().into())),
+        Err(Unwritten::NotAdded { language, pack }) => Err(not_added(user, language, pack).await?),
+    })
+}
+
+async fn not_added(
+    user: &User,
+    language: Option<&'static str>,
+    pack: Option<&'static Pack>,
+) -> laravel::Result<Unheard> {
+    let (Some(language), Some(pack)) = (language, pack) else {
+        let language = language.unwrap_or("a language it doesn’t know");
+
+        return Ok(Unheard::NotAdded {
+            reason: format!(
+                "That sounds like {language}, which this server can’t write down. Pick another model in Settings, \
+                 under Voice."
+            ),
+            can_add: None,
+        });
+    };
+
+    if spoken_languages::is_coming(pack).await? {
+        return Ok(Unheard::NotAdded {
+            reason: format!("{language} is still being added. Try again in a moment."),
+            can_add: None,
+        });
+    }
+
+    let manages = User::runs_install(user.id).await?;
+
+    Ok(Unheard::NotAdded {
+        reason: if manages {
+            format!(
+                "That sounds like {language}, which isn’t added yet. Add it in Settings, under Voice, or pick another \
+                 model there."
+            )
+        } else {
+            format!(
+                "That sounds like {language}, which isn’t added on this server. Ask whoever runs Nanocrew to add it, \
+                 or pick another model in Settings, under Voice."
+            )
+        },
+        can_add: manages.then(|| Addable {
+            pack: pack.name,
+            name: language,
+            megabytes: spoken_languages::megabytes(pack),
+        }),
+    })
 }
 
 /// The models that can do this, by connection.
@@ -475,8 +590,12 @@ pub async fn groups(part: Part, user_id: u64) -> laravel::Result<Vec<ModelGroup>
     Ok(able)
 }
 
-/// The model someone picked on a connection that isn't there any more.
+/// The model someone picked on a connection that isn't there any more, or this server if it can't listen now.
 pub(super) fn gone(part: Part, choice: &VoiceChoice) -> Option<&str> {
+    if part == Part::Listen && choice.listens == Listens::Server {
+        return here::folder().is_none().then_some(TINYASR_NAME);
+    }
+
     let (is_model, connection_id, model) = match part {
         Part::Listen => (
             choice.listens == Listens::Model,
@@ -515,6 +634,10 @@ async fn found(
     choice: Option<&VoiceChoice>,
     connections: &[ModelConnection],
 ) -> laravel::Result<Option<VoiceModel>> {
+    if part == Part::Listen && choice.is_some_and(|choice| choice.listens == Listens::Server) {
+        return Ok(VoiceModel::here(true));
+    }
+
     let is_model = choice.is_none_or(|choice| match part {
         Part::Listen => choice.listens == Listens::Model,
         Part::Speak => choice.speaks == Speaks::Model,
@@ -555,9 +678,12 @@ async fn found(
         }
     }
 
+    // It's free and nobody else hears them, but less exact, so it's for who has nothing else...
+    let here = || VoiceModel::here(false).filter(|_| part == Part::Listen);
+
     // The server's own key costs whoever set it up...
     if !chosen_model::may_use_server(user.into()).await? {
-        return Ok(None);
+        return Ok(here());
     }
 
     let on_server = part.order().iter().find_map(|provider| {
@@ -566,13 +692,13 @@ async fn found(
         Some((*provider, elsewhere(&access, &base), part.usual_model(*provider)?))
     });
 
-    Ok(on_server.map(|(provider, host, model)| VoiceModel {
+    let on_server = on_server.map(|(provider, host, model)| VoiceModel {
         id: format!(
             "server/{}/{}",
             host.as_deref().unwrap_or_else(|| provider.label()),
             model.id
         ),
-        provider,
+        provider: Some(provider),
         is_elsewhere: host.is_some(),
         label: host.unwrap_or_else(|| provider.label().to_owned()),
         model: model.id,
@@ -580,7 +706,9 @@ async fn found(
         connection_id: None,
         picked: false,
         connection: None,
-    }))
+    });
+
+    Ok(on_server.or_else(here))
 }
 
 impl VoiceModel {
@@ -591,6 +719,27 @@ impl VoiceModel {
             .take(16)
             .map(|byte| format!("{byte:02x}"))
             .collect()
+    }
+
+    /// This server itself, if it can write down speech.
+    fn here(picked: bool) -> Option<Self> {
+        here::folder()?;
+
+        Some(Self {
+            id: format!("here/{TINYASR}"),
+            provider: None,
+            label: "This server".to_owned(),
+            is_elsewhere: false,
+            model: TINYASR.to_owned(),
+            name: TINYASR_NAME.to_owned(),
+            connection_id: None,
+            picked,
+            connection: None,
+        })
+    }
+
+    fn is_here(&self) -> bool {
+        self.provider.is_none()
     }
 
     fn through(part: Part, connection: ModelConnection, label: String, model: &str, picked: bool) -> Self {
@@ -605,7 +754,7 @@ impl VoiceModel {
 
         Self {
             id: format!("{}/{place}/{model}", connection.id),
-            provider: connection.provider,
+            provider: Some(connection.provider),
             is_elsewhere: connection.provider == Provider::Compatible,
             label,
             model: model.to_owned(),
@@ -618,13 +767,24 @@ impl VoiceModel {
 
     /// The voice it has unless someone picks another one.
     pub(super) fn usual_voice(&self) -> Option<&'static str> {
-        speak::usual_voice(self.provider, &self.model)
+        speak::usual_voice(self.provider?, &self.model)
+    }
+
+    /// The voices to choose from, as far as anyone knows them.
+    pub(super) async fn voices(&self) -> Vec<String> {
+        match self.provider {
+            Some(provider) => speak::voices(provider, &self.model).await,
+            None => Vec::new(),
+        }
     }
 
     /// The key and where to use it, or why they can't be used any more.
     pub(super) async fn access(&self) -> laravel::Result<Result<(Access, String), String>> {
         let Some(connection) = &self.connection else {
-            return Ok(server_access(self.provider).ok_or_else(|| "The server's key is gone.".to_owned()));
+            return Ok(self
+                .provider
+                .and_then(server_access)
+                .ok_or_else(|| "The server's key is gone.".to_owned()));
         };
 
         let access = chosen_model::access(connection).await?;

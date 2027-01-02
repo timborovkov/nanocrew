@@ -12,7 +12,7 @@ One provider is enough to start. Once it's connected, Nanocrew shows what does e
 | ------------- | ------------------------------------------------------------------------------------------------ |
 | Thinking      | A model of the first provider you connect.                                                       |
 | Pictures      | A model of the first one that has any. See [Pictures](#pictures).                                |
-| Dictation     | The first of your providers that [can listen](voice.md), or else your browser, free.             |
+| Dictation     | The first of your providers that [can listen](voice.md), or else your own server, free.          |
 | Reading aloud | The first that [can speak](voice.md#listen-to-an-answer), or else your device's own voice, free. |
 | Voice chat    | Those two together. A real-time model costs more, so you pick that yourself.                     |
 
@@ -107,7 +107,7 @@ OpenAI lets other apps use a plan [only for text](https://developers.openai.com/
 
 - **Thinking**, and everything else your nanos do in text.
 - **Pictures**, through Codex. [One more sign-in](#pictures-on-a-chatgpt-plan) is needed.
-- **Not dictation, reading aloud or real-time voice chats.** They work all the same, with your browser and your device's own voice, both free. For better ones, connect OpenRouter, xAI or Gemini too.
+- **Not dictation, reading aloud or real-time voice chats.** They work all the same, with your own server and your device's voice, both free. For better ones, connect OpenRouter, xAI or Gemini too.
 
 ### Pictures on a ChatGPT plan
 
