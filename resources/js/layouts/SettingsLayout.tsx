@@ -4,6 +4,7 @@ import { useEffect, useRef } from 'react';
 import type { ReactNode } from 'react';
 
 import Initial from '@/components/Initial';
+import NeedsYou from '@/components/NeedsYou';
 import { LateSpinner } from '@/components/Loading';
 import PageHeader from '@/components/PageHeader';
 import { Button } from '@/components/ui/button';
@@ -84,7 +85,8 @@ function Bar({ page, isStart }: { page: ReturnType<typeof pageAt>; isStart: bool
 }
 
 function Pages({ current, className }: { current?: string; className?: string }) {
-    const { runsInstall, userName } = usePage<SharedProps>().props;
+    const { runsInstall, toReplace = [], userName } = usePage<SharedProps>().props;
+    const needed = new Set(toReplace);
     const list = useRef<HTMLElement>(null);
 
     // On a low window, the one that's open can be further down...
@@ -118,6 +120,7 @@ function Pages({ current, className }: { current?: string; className?: string })
                                 >
                                     <Icon className="size-4 shrink-0 text-muted-foreground lg:group-aria-[current=page]/page:text-foreground" />
                                     <span className="flex-1">{label}</span>
+                                    {needed.has(href) && <NeedsYou />}
                                     <ChevronRightIcon className="size-4 text-muted-foreground lg:hidden" />
                                 </Link>
                             </li>

@@ -2,7 +2,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use app::actions::nanos::open_conversation;
-use app::actions::{chatgpt, chats};
+use app::actions::{chatgpt, chats, expiries};
 use app::models::{Device, ModelConnection, Nano, User};
 use app::services::runner::Runner;
 use laravel::http::client;
@@ -582,6 +582,37 @@ async fn tokens_are_renewed_once_and_a_sign_in_can_end(app: Application) -> lara
         .assert_inertia()
         .equals("connections.0.checked", false)
         .equals("connections.0.key_hint", "me@example.com");
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_plan_nobody_uses_is_renewed_until_openai_ends_it(app: Application) -> laravel::Result<()> {
+    let user = User::factory().create().await?;
+    let connection = signed_in(&app, &user, 3600).await?;
+
+    {
+        let http = openai(tokens("not-checked-again", "2", 3600));
+        expiries::look().await?;
+        assert_eq!(http.sent().len(), 0);
+
+        app.travel(4.days());
+        expiries::look().await?;
+        expiries::look().await?;
+        assert_eq!(http.sent().len(), 1);
+    }
+
+    let _http = client::fake()
+        .with(
+            "auth.openai.com/*",
+            client::response().status(400).json(json!({ "error": "invalid_grant" })),
+        )
+        .prevent_stray_requests();
+    app.travel(4.days());
+    expiries::look().await?;
+
+    let connection = ModelConnection::find_or_fail(connection.id).await?;
+    assert!(connection.refused_at.is_some() && !connection.checked);
 
     Ok(())
 }

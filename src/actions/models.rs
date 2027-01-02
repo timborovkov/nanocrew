@@ -2,16 +2,22 @@ use std::collections::HashMap;
 
 use laravel::db;
 use laravel::model::{create, update};
+use laravel::time::Timestamp;
 use serde::Serialize;
 
-use super::{chatgpt, special_models};
+use super::{chatgpt, expiries, special_models};
 use crate::actions::devices::Login;
-use crate::ai::chosen_model::{self, ChosenModel, access};
+use crate::actions::expiries::End;
+use crate::ai::chosen_model::{self, ChosenModel, access_to_try};
 use crate::ai::room::Limits;
 use crate::models::{Effort, ListedModel, ModelConnection, NanoChoice, Provider, Specialty, User, VoiceChoice};
 use crate::services::addresses::Address;
+use crate::services::feed::Feed;
 use crate::services::image_models;
-use crate::services::providers::{Access, Connected, Refusal};
+use crate::services::providers::{Access, Connected, Ends, Refusal};
+
+/// Where someone replaces a key.
+pub const PROVIDERS: &str = "/settings/models#providers";
 
 /// The shortest key that still keeps most of itself secret when its last characters are shown.
 const MIN_HINTED_KEY: usize = 12;
@@ -26,6 +32,11 @@ pub struct ConnectionCard {
     has_key: bool,
     checked: bool,
     key_hint: Option<String>,
+    /// Whether the provider stopped taking the key, so nothing uses it.
+    ended: bool,
+    /// Whether it failed a few times in a row.
+    failing: bool,
+    end: Option<End>,
 }
 
 /// The models one connection offers in the picker.
@@ -169,6 +180,7 @@ fn is_closed(server: Option<&String>) -> bool {
 
 pub async fn cards(user_id: u64) -> laravel::Result<Vec<ConnectionCard>> {
     let connections = connections(user_id).await?;
+    let user = User::find_or_fail(user_id).await?;
 
     Ok(connections
         .into_iter()
@@ -180,6 +192,9 @@ pub async fn cards(user_id: u64) -> laravel::Result<Vec<ConnectionCard>> {
             has_key: connection.encrypted_key.is_some(),
             checked: connection.checked,
             key_hint: connection.key_hint,
+            ended: connection.refused_at.is_some(),
+            failing: expiries::is_failing(connection.key_failures),
+            end: End::of(&user, connection.expires_at, connection.expires_typed),
         })
         .collect())
 }
@@ -233,7 +248,8 @@ pub async fn connections(user_id: u64) -> laravel::Result<Vec<ModelConnection>> 
         .await
 }
 
-fn label(connection: &ModelConnection) -> String {
+/// What its owner knows it by, which never has anything of the key in it.
+pub fn label(connection: &ModelConnection) -> String {
     let host = connection
         .address
         .as_deref()
@@ -282,7 +298,7 @@ pub async fn read_access(
 /// Save a provider that answered. Someone's first one becomes their main model, and the first that can make pictures
 /// makes theirs. Whoever picked none since then, or lost the one they had, isn't given another.
 pub async fn save(user: &User, login: &Login, connected: Connected) -> laravel::Result<ModelConnection> {
-    let Connected { access, models } = connected;
+    let Connected { access, models, ends } = connected;
     let checked = models.is_some();
     let models = models.unwrap_or_default();
     let first_model = first_model(&access, &models);
@@ -309,6 +325,8 @@ pub async fn save(user: &User, login: &Login, connected: Connected) -> laravel::
                 key_hint: secret.hint,
                 models: models,
                 checked: checked,
+                expires_at: ends.at,
+                expires_typed: ends.typed,
                 version: new_version(),
             })
             .await?;
@@ -350,7 +368,7 @@ async fn is_without_pictures(user_id: u64) -> laravel::Result<bool> {
 /// Use a new key or address. Returns false if someone else changed the connection in the meantime,
 /// because the key that was kept might belong to an address that's gone.
 pub async fn replace(connection: &ModelConnection, login: &Login, connected: Connected) -> laravel::Result<bool> {
-    let Connected { access, models } = connected;
+    let Connected { access, models, ends } = connected;
     let secret = Secret::of(&access)?;
     let address = access.address.map(|address| address.url);
     let checked = models.is_some();
@@ -372,6 +390,12 @@ pub async fn replace(connection: &ModelConnection, login: &Login, connected: Con
                 .key_hint(secret.hint)
                 .models(models.unwrap_or(kept))
                 .checked(checked)
+                .refused_at(None::<Timestamp>)
+                .key_failures(0_u32)
+                .failing_since(None::<Timestamp>)
+                .expires_at(ends.at)
+                .expires_typed(ends.typed)
+                .told_soon(connection.told_soon && ends.is_at(connection.expires_at))
                 .version(new_version())
                 .await
         })
@@ -394,16 +418,26 @@ pub async fn read_edit(
     let typed = address.map(|address| address.trim().trim_end_matches('/'));
 
     if key.is_none() && (connection.provider != Provider::Compatible || typed == saved) {
-        return access(connection).await;
+        return access_to_try(connection).await;
     }
 
     read_access(connection.user_id, connection.provider, typed, key).await
 }
 
-/// Keep what a test found out. A server that no longer lists its models keeps the old list.
-pub async fn refresh(connection: &ModelConnection, models: Option<Vec<ListedModel>>) -> laravel::Result<()> {
+/// Keep what a test found out, which also turns a key on again that was turned down before. A server that no longer
+/// lists its models keeps the old list.
+pub async fn refresh(
+    connection: &ModelConnection,
+    models: Option<Vec<ListedModel>>,
+    ends: Ends,
+) -> laravel::Result<()> {
     let checked = models.is_some();
     let models = models.unwrap_or_else(|| connection.models.0.clone());
+    // Only what someone typed stays when the provider says nothing about it...
+    let ends = ends.or(Ends {
+        at: connection.expires_at.filter(|_| connection.expires_typed),
+        typed: connection.expires_typed,
+    });
 
     ModelConnection::query()
         .filter(ModelConnection::id.eq(connection.id))
@@ -411,7 +445,15 @@ pub async fn refresh(connection: &ModelConnection, models: Option<Vec<ListedMode
         .update()
         .models(models)
         .checked(checked)
+        .refused_at(None::<Timestamp>)
+        .key_failures(0_u32)
+        .failing_since(None::<Timestamp>)
+        .expires_at(ends.at)
+        .expires_typed(ends.typed)
+        .told_soon(connection.told_soon && ends.is_at(connection.expires_at))
         .await?;
+    // Every page says whether something has to be replaced...
+    laravel::resolve::<Feed>().await?.person_changed(connection);
 
     Ok(())
 }

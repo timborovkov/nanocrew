@@ -8,8 +8,9 @@ use crate::actions::connections::{self, NewServer};
 use crate::actions::devices::Login;
 use crate::actions::sign_ins::{self, Origin, Purpose};
 use crate::actions::welcome::Step;
-use crate::actions::{apis, connection_names, managed_apps, registered_apps, spaces, work_history};
+use crate::actions::{apis, connection_names, expiries, managed_apps, registered_apps, spaces, work_history};
 use crate::http::handlers::connection_sign_ins::{self, read_client, read_secret};
+use crate::http::handlers::model_connections::read_end;
 use crate::http::handlers::{history_tools, welcome, work_histories};
 use crate::models::{McpServer, McpServerPolicy, ServerKind, SignIn, User};
 use crate::services::apps::{self, APPS, App, KeyApi};
@@ -31,6 +32,9 @@ pub struct NewConnection {
     pub header_name: Option<String>,
     #[validate(max_length(8000))]
     pub secret: Option<String>,
+    /// The day it ends, if they know.
+    #[validate(max_length(20))]
+    pub expires_on: Option<String>,
     #[validate(max_length(2000))]
     pub client_id: Option<String>,
     #[validate(max_length(2000))]
@@ -120,6 +124,10 @@ pub async fn store(
         return connection_sign_ins::send_away(&session, user.id, &address, purpose, client, None).await;
     }
 
+    let ends = read_end(
+        &user,
+        input.expires_on.as_deref().filter(|_| input.sign_in != SignIn::None),
+    )?;
     let app = apps::at(&address.url).filter(|_| input.sign_in == SignIn::Token);
     let WayIn { secret, header_name } = read_way_in(input.sign_in, input.header_name, input.secret)?;
 
@@ -127,6 +135,7 @@ pub async fn store(
         && let Some(key) = secret
     {
         let server = add_with_key(&user, &Login::of(&session), (app, api), name, key, input.nano_ids).await?;
+        Box::pin(expiries::begin(&server, ends)).await?;
 
         return Ok(added(&server, Origin::of(&headers)).into_response());
     }
@@ -157,6 +166,7 @@ pub async fn store(
         on_computers: input.on_computers.unwrap_or_default(),
     };
     let server = connections::add(&user, &Login::of(&session), new, Ok(&line)).await?;
+    Box::pin(expiries::begin(&server, ends)).await?;
 
     Ok(added(&server, Origin::of(&headers)).into_response())
 }
@@ -260,6 +270,8 @@ pub async fn show(
         None => None,
     };
 
+    let key_page = apps::at(&server.address).and_then(|app| app.token_page);
+
     Ok(inertia::render(
         "Settings/Connection",
         props! {
@@ -274,6 +286,7 @@ pub async fn show(
             redirectAddress => sign_ins::redirect_address(),
             // The company it's from, if that only lets in registered apps...
             registrar => registrar,
+            keyPage => key_page,
             isAlone => User::query().count().await? == 1,
         },
     )

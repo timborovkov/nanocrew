@@ -10,6 +10,7 @@ use crate::actions::coding::{self, State};
 use crate::actions::{coding_agents, pictures};
 use crate::models::{CodingAgent, Person, User};
 use crate::services::image_models::{Answer, Shape, Wanted};
+use crate::services::providers::KeyTrouble;
 use crate::services::sandbox::{CommandOutput, Sandbox, quote};
 
 /// Longer than the script gives Codex, so that it's always the script that ends it.
@@ -152,6 +153,7 @@ async fn read(
             cost: None,
             input_tokens: 0,
             output_tokens: 0,
+            key_trouble: KeyTrouble::None,
         },
         "signed_out" => {
             coding::signed_out(user, CodingAgent::Codex).await?;
