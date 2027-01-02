@@ -294,6 +294,13 @@ export interface Question {
     login?: { site: string; username: string } | null;
     /** What it wants to pay. */
     payment?: AskedPayment | null;
+    /** The mail it would send from its own address, if the call doesn't say all about that. */
+    mail?: {
+        to: string[];
+        cc: string[];
+        subject: string;
+        files: { path: string; size: number }[];
+    } | null;
     /** What its server wants to know before it goes on. The words are the server's. */
     inquiry?: InquiryForm[] | null;
     /** Where it has a coding agent work. */

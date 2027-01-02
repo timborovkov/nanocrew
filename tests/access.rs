@@ -388,6 +388,7 @@ const ROUTES: &[(&str, Who)] = &[
     ("DELETE /settings/messaging/apps/{chat_app}/account", Theirs),
     ("PUT /settings/messaging/mailbox", Installer),
     ("DELETE /settings/messaging/mailbox", Installer),
+    ("PUT /settings/messaging/mailbox/writing", Installer),
     ("POST /settings/messaging/address/code", SignedIn),
     ("POST /settings/messaging/address", SignedIn),
     ("PATCH /settings/messaging/address", Theirs),

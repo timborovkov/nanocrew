@@ -8,7 +8,7 @@ use crate::actions::approvals::{self, Question};
 use crate::actions::delegation::Errand;
 use crate::actions::waiting::Step;
 use crate::actions::{groups, list_changes};
-use crate::models::{Group, Nano, NanoChange, PartName, Review, Run};
+use crate::models::{AskedMail, Group, Nano, NanoChange, PartName, Review, Run};
 use crate::services::approvals::Declared;
 use crate::services::hidden::reveal;
 
@@ -175,6 +175,8 @@ pub async fn describe(run: &Run, nano: &Nano, asked: &[Question]) -> laravel::Re
                 String::new()
             } else if let Some(email) = &email {
                 head(email)
+            } else if let Some(mail) = &question.mail {
+                reveal(&mail_lines(mail))
             } else if wants_login(question) || wants_to_pay(question) {
                 String::new()
             } else if change.is_empty() {
@@ -193,6 +195,11 @@ pub async fn describe(run: &Run, nano: &Nano, asked: &[Question]) -> laravel::Re
         if let Some(email) = email.filter(|email| !email.text.is_empty()) {
             parts.push(words("\n"));
             parts.push(Part::Block(reveal(&email.text)));
+        }
+
+        if let Some(text) = question.mail.as_ref().and(question.arguments["text"].as_str()) {
+            parts.push(words("\n"));
+            parts.push(Part::Block(reveal(text)));
         }
 
         for form in question.inquiry.iter().flatten() {
@@ -253,6 +260,24 @@ fn email(question: &Question) -> Option<Email> {
         .connected
         .as_ref()
         .and_then(|_| Email::of(&question.tool, &question.arguments))
+}
+
+/// Everything about a mail from a nano's own address but its text, which gets a block of its own.
+fn mail_lines(mail: &AskedMail) -> String {
+    let mut lines = vec![format!("To: {}", mail.to.join(", "))];
+
+    if !mail.cc.is_empty() {
+        lines.push(format!("Cc: {}", mail.cc.join(", ")));
+    }
+
+    lines.push(format!("Subject: {}", mail.subject));
+    lines.extend(
+        mail.files
+            .iter()
+            .map(|file| format!("File: {} ({} bytes), from {}", file.name, file.size, file.path)),
+    );
+
+    lines.join("\n")
 }
 
 /// Everything about an email but its text, which gets a block of its own, so that nothing in it can pass for
@@ -376,6 +401,7 @@ pub fn name(question: &Question) -> String {
         "read_transcript" => "Read what was said in a meeting or on a call",
         "read_mail" => "Read mail from others",
         "answer_mail" => "Answer a mail",
+        "write_mail" => "Write a mail to someone",
         "place_call" => "Call someone on the phone",
         "give_files" => "Give you or others files",
         "offer_app" => "Offer to connect an app",

@@ -4,6 +4,7 @@ use laravel::model::{create, update};
 use laravel::str::Str;
 use laravel::time::SignedDuration;
 
+use super::writing;
 use crate::actions::devices;
 use crate::models::{IncomingMail, MailCode, Mailbox, Nano, OutgoingMail, User};
 use crate::services::feed::Feed;
@@ -154,9 +155,17 @@ pub async fn save(by: &devices::Login, settings: Settings) -> laravel::Result<Re
             .and_then(|now| Some((now.numbering?, now.read_up_to?)))
             .unwrap_or((place.numbering, place.newest));
 
+        let has_other_address = now.as_ref().is_none_or(|now| now.address != address);
+
         if !is_same_mailbox {
-            forget(now.as_ref().is_none_or(|now| now.address != address)).await?;
+            forget(has_other_address).await?;
         }
+
+        // Another mailbox has a good name of its own to lose...
+        let (writes_first, most_a_day) = now
+            .as_ref()
+            .filter(|_| !has_other_address)
+            .map_or((false, writing::USUAL_A_DAY), |now| (now.writes_first, now.most_a_day));
 
         Mailbox::query().delete().await?;
         create!(Mailbox {
@@ -168,6 +177,8 @@ pub async fn save(by: &devices::Login, settings: Settings) -> laravel::Result<Re
             username: settings.username,
             encrypted_password: encrypted_password,
             at_home: settings.incoming.at_home,
+            writes_first: writes_first,
+            most_a_day: most_a_day,
             numbering: Some(position.0),
             read_up_to: Some(position.1),
         })
@@ -207,6 +218,7 @@ async fn forget(has_other_address: bool) -> laravel::Result<()> {
         // Nobody can answer these any more...
         IncomingMail::query().delete().await?;
         OutgoingMail::query().delete().await?;
+        writing::forget_waiting().await?;
         MailCode::query().delete().await?;
     }
 
@@ -257,7 +269,7 @@ pub async fn note(mailbox: &Mailbox, side: Side, problem: Option<&str>) -> larav
 }
 
 /// Everyone sees on their settings page whether there's a mailbox.
-async fn tell() -> laravel::Result<()> {
+pub(super) async fn tell() -> laravel::Result<()> {
     let feed = laravel::resolve::<Feed>().await?;
 
     for user in User::query().get().await? {

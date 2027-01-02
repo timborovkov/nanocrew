@@ -32,6 +32,10 @@ pub struct Behaviour {
     pub drops_mail: usize,
     /// What to answer to a recipient or to a mail, instead of yes.
     pub refuses_recipient: Option<&'static str>,
+    /// The only one that's about, if not all.
+    pub refuses_only: Option<&'static str>,
+    /// Whether to end the connection once it has all of a mail, without a word.
+    pub hangs_up: bool,
     pub sent: Vec<Sent>,
     /// Every command it got.
     pub heard: Vec<String>,
@@ -51,6 +55,7 @@ pub struct Kept {
 #[derive(Clone, Debug)]
 pub struct Sent {
     pub from: String,
+    /// Everyone who got it, with commas between.
     pub to: String,
     pub raw: String,
 }
@@ -90,6 +95,8 @@ impl Provider {
             next: 1,
             drops_mail: 0,
             refuses_recipient: None,
+            refuses_only: None,
+            hangs_up: false,
             sent: Vec::new(),
             heard: Vec::new(),
             connections: 0,
@@ -379,7 +386,7 @@ async fn smtp<S: AsyncRead + AsyncWrite + Unpin>(
         let _ = answer(&mut wire, b"220 mail\r\n").await;
     }
 
-    let (mut from, mut to) = (String::new(), String::new());
+    let (mut from, mut to) = (String::new(), Vec::new());
 
     loop {
         let mut line = String::new();
@@ -389,11 +396,11 @@ async fn smtp<S: AsyncRead + AsyncWrite + Unpin>(
         }
 
         let line = line.trim_end();
-        let (password, refusal) = {
+        let (password, refusal, only) = {
             let mut state = state.lock().expect("lock");
             state.heard.push(line.to_owned());
 
-            (state.password.clone(), state.refuses_recipient)
+            (state.password.clone(), state.refuses_recipient, state.refuses_only)
         };
         let between = |line: &str| line.split(['<', '>']).nth(1).unwrap_or_default().to_owned();
 
@@ -407,10 +414,18 @@ async fn smtp<S: AsyncRead + AsyncWrite + Unpin>(
             }
         } else if line.starts_with("MAIL FROM") {
             from = between(line);
+            to.clear();
             "250 Ok\r\n"
         } else if line.starts_with("RCPT TO") {
-            to = between(line);
-            refusal.unwrap_or("250 Ok\r\n")
+            let one = between(line);
+
+            match refusal.filter(|_| only.is_none_or(|only| only == one)) {
+                Some(refusal) => refusal,
+                None => {
+                    to.push(one);
+                    "250 Ok\r\n"
+                }
+            }
         } else if line == "DATA" {
             let _ = answer(&mut wire, b"354 Go on\r\n").await;
             let mut raw = String::new();
@@ -426,11 +441,21 @@ async fn smtp<S: AsyncRead + AsyncWrite + Unpin>(
                 raw.push_str(line.strip_prefix('.').unwrap_or(&line));
             }
 
-            state.lock().expect("lock").sent.push(Sent {
-                from: from.clone(),
-                to: to.clone(),
-                raw,
-            });
+            let hangs_up = {
+                let mut state = state.lock().expect("lock");
+                state.sent.push(Sent {
+                    from: from.clone(),
+                    to: to.join(", "),
+                    raw,
+                });
+
+                state.hangs_up
+            };
+
+            if hangs_up {
+                return;
+            }
+
             "250 On its way\r\n"
         } else if line == "QUIT" {
             return;

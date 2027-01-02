@@ -13,12 +13,40 @@ use super::server::{Server, Speaks, Tls, Trouble, Wire};
 const ANSWER_FOR: Duration = Duration::from_secs(30);
 const MAIL_FOR: Duration = Duration::from_secs(5 * 60);
 
+/// How much of a mail a slow line gets out in a second. One with files takes longer than `MAIL_FOR` there.
+const BYTES_A_SECOND: u64 = 16 * 1024;
+
 /// How many lines one answer may have.
 const MAX_LINES: usize = 200;
 
 /// An open connection that mails can be sent through, one after another.
 pub struct Session {
     wire: Wire,
+}
+
+/// Why a mail that was offered isn't taken.
+pub struct NotTaken {
+    pub trouble: Trouble,
+    /// Whom the server turned down.
+    pub recipient: Option<String>,
+}
+
+impl NotTaken {
+    fn because_of(recipient: &str, trouble: Trouble) -> Self {
+        Self {
+            trouble,
+            recipient: Some(recipient.to_owned()),
+        }
+    }
+}
+
+impl From<Trouble> for NotTaken {
+    fn from(trouble: Trouble) -> Self {
+        Self {
+            trouble,
+            recipient: None,
+        }
+    }
 }
 
 struct Answer {
@@ -146,41 +174,64 @@ impl Session {
         }
     }
 
-    /// Hand over one mail for one address. After any trouble but `Refused` or `Later`, the session is of no
-    /// more use.
-    pub async fn send(&mut self, from: &str, to: &str, mail: &[u8]) -> Result<(), Trouble> {
-        if !is_plain(from) || !is_plain(to) {
-            return Err(Trouble::Refused);
+    /// Give a mail to the server, all but its end. Nobody gets it before `finish`, and nobody at all if the server
+    /// turns one of them down. After any trouble but `Refused` or `Later`, the session is of no more use.
+    pub async fn offer(&mut self, from: &str, to: &[&str], mail: &[u8]) -> Result<(), NotTaken> {
+        if let Some(wrong) = to.iter().find(|address| !is_plain(address)) {
+            return Err(NotTaken::because_of(wrong, Trouble::Refused));
         }
 
-        let sent = timeout(MAIL_FOR, self.hand_over(from, to, mail))
+        if !is_plain(from) || to.is_empty() {
+            return Err(Trouble::Refused.into());
+        }
+
+        let offered = timeout(time_for(mail.len()), self.hand_over(from, to, mail))
             .await
-            .unwrap_or(Err(Trouble::NoAnswer));
+            .unwrap_or(Err(Trouble::NoAnswer.into()));
 
         // Or the next one would go on from here...
-        if matches!(sent, Err(Trouble::Refused | Trouble::Later)) {
+        if let Err(NotTaken {
+            trouble: Trouble::Refused | Trouble::Later,
+            ..
+        }) = offered
+        {
             timeout(ANSWER_FOR, say(&mut self.wire, "RSET"))
                 .await
                 .unwrap_or(Err(Trouble::NoAnswer))?;
         }
 
-        sent
+        offered
     }
 
-    async fn hand_over(&mut self, from: &str, to: &str, mail: &[u8]) -> Result<(), Trouble> {
+    async fn hand_over(&mut self, from: &str, to: &[&str], mail: &[u8]) -> Result<(), NotTaken> {
         say(&mut self.wire, &format!("MAIL FROM:<{from}>")).await?.check()?;
-        say(&mut self.wire, &format!("RCPT TO:<{to}>")).await?.check()?;
+
+        for address in to {
+            say(&mut self.wire, &format!("RCPT TO:<{address}>"))
+                .await?
+                .check()
+                .map_err(|trouble| NotTaken::because_of(address, trouble))?;
+        }
 
         let ready = say(&mut self.wire, "DATA").await?;
 
         if ready.code != 354 {
-            return Err(ready.trouble());
+            return Err(ready.trouble().into());
         }
 
-        self.wire.send(&stuffed(mail)).await?;
-        answer(&mut self.wire).await?.check()?;
+        Ok(self.wire.send(&stuffed(mail)).await?)
+    }
 
-        Ok(())
+    /// End the mail that was offered, which makes it the server's. After any trouble but `Refused` or `Later`,
+    /// nobody knows whether it was taken.
+    pub async fn finish(&mut self) -> Result<(), Trouble> {
+        timeout(MAIL_FOR, async {
+            self.wire.send(b".\r\n").await?;
+            answer(&mut self.wire).await?.check()
+        })
+        .await
+        .unwrap_or(Err(Trouble::NoAnswer))
+        .map(drop)
     }
 
     /// Say goodbye. A mail that was taken is on its way, whether or not this works.
@@ -197,7 +248,11 @@ fn is_plain(address: &str) -> bool {
             .all(|byte| byte.is_ascii_graphic() && !b"<>".contains(&byte))
 }
 
-/// A mail as it's sent. A line with only a dot would end it.
+fn time_for(size: usize) -> Duration {
+    MAIL_FOR + Duration::from_secs(size as u64 / BYTES_A_SECOND)
+}
+
+/// A mail as it's sent, without the line that ends it. That has only a dot.
 fn stuffed(mail: &[u8]) -> Vec<u8> {
     let mut sent = Vec::with_capacity(mail.len() + 64);
 
@@ -210,8 +265,6 @@ fn stuffed(mail: &[u8]) -> Vec<u8> {
         sent.extend_from_slice(b"\r\n");
     }
 
-    sent.extend_from_slice(b".\r\n");
-
     sent
 }
 
@@ -220,9 +273,15 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_large_mail_gets_more_time() {
+        assert_eq!(time_for(2_000), MAIL_FOR);
+        assert_eq!(time_for(14 * 1024 * 1024), MAIL_FOR + Duration::from_secs(896));
+    }
+
+    #[test]
     fn a_line_with_a_dot_doesnt_end_a_mail() {
-        assert_eq!(stuffed(b"a\r\n.\r\n..b\nc"), b"a\r\n..\r\n...b\r\nc\r\n.\r\n");
-        assert_eq!(stuffed(b"a\r\n"), b"a\r\n.\r\n");
+        assert_eq!(stuffed(b"a\r\n.\r\n..b\nc"), b"a\r\n..\r\n...b\r\nc\r\n");
+        assert_eq!(stuffed(b"a\r\n"), b"a\r\n");
     }
 
     #[test]

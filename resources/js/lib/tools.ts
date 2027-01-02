@@ -1,7 +1,7 @@
 import { newWorkplace, workplaceChanges } from '@/lib/coding';
 import { emailOf } from '@/lib/emails';
 import type { Email } from '@/lib/emails';
-import { countFiles } from '@/lib/files';
+import { countFiles, fileSize } from '@/lib/files';
 import { languageOf } from '@/lib/highlight';
 import { changesTo, wantsWith } from '@/lib/managing';
 import { withoutMarks } from '@/lib/markdown';
@@ -72,7 +72,10 @@ export interface Seen {
 
 /** What's known about a call that waits for an answer. */
 type Asked = Partial<
-    Pick<Question, 'arguments' | 'artifact' | 'entry' | 'skill' | 'list' | 'nano' | 'request'>
+    Pick<
+        Question,
+        'arguments' | 'artifact' | 'entry' | 'skill' | 'list' | 'nano' | 'request' | 'mail'
+    >
 >;
 
 /** What a tool did for someone else, where its name alone wouldn't say much. */
@@ -171,7 +174,7 @@ function sentFiles(files: unknown): string {
 export function describeTool(
     use: ToolUse,
     services: Service[] = [],
-    { arguments: whole, artifact, entry, skill, list, nano, request }: Asked = {},
+    { arguments: whole, artifact, entry, skill, list, nano, request, mail }: Asked = {},
 ): ToolView {
     if (use.offered) {
         return { title: `Asked ${use.offered.person} to connect ${use.offered.name}` };
@@ -626,6 +629,16 @@ export function describeTool(
                 output: use.arguments.id ? asText(result.text) || plain : plain,
             };
         case 'read_mail':
+            if (use.arguments.sent === true) {
+                return {
+                    title: use.arguments.id
+                        ? `Read its mail “${reveal(asText(result.subject))}”`
+                        : 'Look at the mail it sent',
+                    input: text('search'),
+                    output: use.arguments.id ? asText(result.text) || plain : plain,
+                };
+            }
+
             return {
                 title: use.arguments.id
                     ? `Read the mail from ${reveal(asText(result.from)) || 'someone'}`
@@ -633,17 +646,25 @@ export function describeTool(
                 input: text('search'),
                 output: use.arguments.id ? asText(result.text) || plain : plain,
             };
-        case 'answer_mail':
+        case 'answer_mail': {
+            const email = ownMail(use, mail);
+
             return {
                 title: `Answer ${text('to') || 'a mail'}`,
-                input: text('text'),
-                output:
-                    result.note === undefined
-                        ? plain
-                        : result.sent === undefined
-                          ? 'It’s on its way.'
-                          : 'It’s on its way, as you changed it.',
+                // One without files or copies is only its text...
+                ...(email.lines.length > 1 ? { email } : { input: text('text') }),
+                output: onItsWay(result) ?? plain,
             };
+        }
+        case 'write_mail': {
+            const email = ownMail(use, mail);
+
+            return {
+                title: `Write to ${reveal(email.lines[0]?.[1] ?? '') || 'someone'}`,
+                email,
+                output: onItsWay(result) ?? plain,
+            };
+        }
         case 'place_call':
             return {
                 title: `Call ${text('who') || 'someone'}`,
@@ -1122,6 +1143,48 @@ function texts(value: unknown): string[] {
 }
 
 /** The paths a nano gave of files on its computer. */
+/** A mail from a nano's own address. While it waits, that's how it was worked out for the card. */
+function ownMail({ arguments: given }: ToolUse, shown: Question['mail']): Email {
+    const { to, cc, subject, files } = shown ?? {
+        to: textsOf(given.to),
+        cc: textsOf(given.cc),
+        subject: asText(given.subject),
+        files: textsOf(given.files).map((path) => ({ path, size: undefined })),
+    };
+    const lines: [string, string][] = [
+        ['To', to.join(', ')],
+        ['Cc', cc.join(', ')],
+        ['Subject', subject],
+        [
+            'Files',
+            files
+                .map(({ path, size }) =>
+                    size === undefined ? path : `${path} (${fileSize(size)})`,
+                )
+                .join('\n'),
+        ],
+    ];
+
+    return {
+        does: 'send',
+        lines: lines.filter(([, value]) => value),
+        text: asText(given.text),
+        rest: {},
+    };
+}
+
+function textsOf(given: unknown): string[] {
+    return (Array.isArray(given) ? given : [given]).map(asText).filter(Boolean);
+}
+
+function onItsWay(result: Record<string, unknown>): string | undefined {
+    if (result.note === undefined) {
+        return undefined;
+    }
+
+    return result.sent === undefined ? 'It’s on its way.' : 'It’s on its way, as you changed it.';
+}
+
 function filePaths(files: unknown): string {
     const paths = texts(files);
 

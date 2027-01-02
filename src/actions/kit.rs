@@ -9,7 +9,7 @@ use laravel::ai::{Agent, ForUser, PendingPrompt};
 
 use crate::actions::approvals::Gate;
 use crate::actions::guest_chats::{self, Visitor};
-use crate::actions::mail::others;
+use crate::actions::mail::{others, writing};
 use crate::actions::nanos::PARTICIPANT;
 use crate::actions::runs::on_heap;
 use crate::actions::steering::{self, Steering};
@@ -104,6 +104,7 @@ impl Kit {
                 // A run that learns only looks at what it can learn...
                 has_history: run.trigger != Trigger::Learning && work_history::for_run(&nano, run).await?.is_some(),
                 has_heard: heard::is_any(&nano, person).await?,
+                writes_mail: writing::is_allowed().await?,
                 mail: match others::for_run(run).await? {
                     Some(inbox) => Some((inbox.clone(), others::address(&inbox, &nano).await?)),
                     None => None,

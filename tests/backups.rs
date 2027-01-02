@@ -14,7 +14,7 @@ use app::ai::NanoAgent;
 use app::models::{
     ArtifactEntry, Block, Byline, Exchange, ExchangeStatus, FieldKind, Group, IncomingMail, MailAccount, Mailbox, Nano,
     OutgoingMail, Page, PagePicture, PageRevision, Payment, PaymentCard, PaymentStatus, Recording, Routine, Run,
-    RunStatus, SharedFile, Space, Task, TaskChange, TaskComment, TaskStatus, Trigger, Upload, User,
+    RunStatus, SentMail, SharedFile, Space, Task, TaskChange, TaskComment, TaskStatus, Trigger, Upload, User,
 };
 use app::services::archive::{self, About, Writer};
 use app::services::runner::Runner;
@@ -2641,6 +2641,86 @@ async fn lists_come_back_with_their_records_and_what_was_deleted() -> laravel::R
             laravel::Result::<()>::Ok(())
         })
         .await?;
+
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_restore_does_nothing_twice_that_was_approved() -> laravel::Result<()> {
+    let old = Install::new().await?;
+    let nano = fill(&old).await?;
+    old.app
+        .scope(async || {
+            create!(Mailbox {
+                address: "box@example.net",
+                imap_host: "imap.example.net",
+                imap_port: 993,
+                smtp_host: "smtp.example.net",
+                smtp_port: 465,
+                username: "box",
+                at_home: false,
+                encrypted_password: "a secret",
+            })
+            .await?;
+            create!(SentMail {
+                message_id: "1@example.net",
+                recipients: Json(vec!["shop@example.com".to_owned()]),
+                copies: Json(Vec::new()),
+                strangers: 1_u32,
+                subject: "Hi",
+                text: "Hi",
+                files: Json(Vec::new()),
+            })
+            .await?;
+
+            // Their owner had said yes, but nothing was done with that yet...
+            for (tool, approved) in [("write_mail", true), ("write_mail", false), ("run_command", true)] {
+                db::table("runs")
+                    .insert(db::values! {
+                        nano_id: nano.id,
+                        user_id: nano.creator_id,
+                        trigger: "message",
+                        status: "queued",
+                        prompt: tool,
+                        prompt_saved: true,
+                        attempts: 1,
+                        chain: "one",
+                        waits_in: 1,
+                        approved: approved,
+                        review: json!([{ "call": "1", "tool": tool }]).to_string(),
+                        created_at: laravel::now(),
+                        updated_at: laravel::now(),
+                    })
+                    .await?;
+            }
+
+            laravel::Result::<()>::Ok(())
+        })
+        .await?;
+    old.app.command("backup --without-workspaces").await.assert_successful();
+    let backup = old.only_backup().to_string_lossy().into_owned();
+    let new = Install::new().await?;
+    new.app.command_args(["restore", &backup]).await.assert_successful();
+
+    let rows = db::query!(
+        new.database().await?,
+        "SELECT prompt || ' ' || status || ' ' || coalesce(approved, 'asks') FROM runs WHERE waits_in = 1 ORDER BY id"
+    )
+    .select()
+    .await?;
+    let runs: Vec<String> = rows.iter().map(|row| row.try_get(0)).collect::<laravel::Result<_>>()?;
+    assert_eq!(
+        runs,
+        [
+            "write_mail running asks",
+            "write_mail queued 0",
+            "run_command running asks"
+        ]
+    );
+    let problem: Option<String> = db::query!(new.database().await?, "SELECT problem FROM mails_sent")
+        .scalar()
+        .await?;
+    assert!(problem.unwrap_or_default().contains("a backup was restored"));
 
     Ok(())
 }

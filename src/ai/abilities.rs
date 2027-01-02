@@ -27,6 +27,8 @@ pub struct Abilities {
     pub calls_people: bool,
     /// Where it reads what others mail to it, for whoever it works for, and its address while they can.
     pub mail: Option<(MailInbox, Option<String>)>,
+    /// Whether it may write from there to people who never wrote to it.
+    pub writes_mail: bool,
     /// Whether there's a work history to report to. See `actions::work_history`.
     pub has_history: bool,
 }
@@ -45,6 +47,7 @@ impl Default for Abilities {
             has_heard: false,
             calls_people: false,
             mail: None,
+            writes_mail: false,
             has_history: false,
         }
     }

@@ -78,6 +78,8 @@ pub fn shown(mailbox: &Mailbox, manages: bool) -> Value {
         "smtp_port": mailbox.smtp_port,
         "username": mailbox.username,
         "at_home": mailbox.at_home,
+        "writes_first": mailbox.writes_first,
+        "most_a_day": mailbox.most_a_day,
         "reading_problem": mailbox.reading_problem,
         "sending_problem": mailbox.sending_problem,
     })
