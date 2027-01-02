@@ -2,10 +2,11 @@ use laravel::db;
 use laravel::model::{create, update};
 use laravel::time::{SignedDuration, Timestamp};
 
+use crate::actions::audit;
 use crate::actions::devices::Login;
 use crate::actions::messaging::codes::{self, Linked, Offered, hash};
 use crate::actions::messaging::tell;
-use crate::models::{ChatAccount, ChatCode, ChatKind, ChatOutgoing, Nano, Person, User};
+use crate::models::{About, ChatAccount, ChatCode, ChatKind, ChatOutgoing, Did, Nano, Person, User};
 use crate::services::chat_apps::Incoming;
 use crate::services::whatsapp;
 
@@ -122,6 +123,11 @@ pub async fn link(kind: ChatKind, code: &str, sent: &Incoming, name: &str) -> la
         read_up_to: sent.moment.as_str(),
     })
     .await?;
+    audit::by(&user, Did::ChatLinked)
+        .detail(kind.name())
+        .about(About::Nano, nano.id)
+        .save()
+        .await?;
     code.delete().await?;
 
     Ok(Linked::Done(Box::new((user, nano))))
@@ -129,13 +135,15 @@ pub async fn link(kind: ChatKind, code: &str, sent: &Incoming, name: &str) -> la
 
 /// Forget an account, and what was still on its way there.
 pub async fn unlink(account: ChatAccount) -> laravel::Result<()> {
-    let person = Person::from(&account);
+    let (person, kind) = (Person::from(&account), account.kind);
 
     db::transaction(async |_tx| {
         on_the_way(&account).delete().await?;
         account.delete().await
     })
     .await?;
+
+    audit::by(person, Did::ChatUnlinked).detail(kind.name()).save().await?;
 
     tell(person).await
 }
@@ -174,6 +182,12 @@ fn on_the_way(account: &ChatAccount) -> db::Builder<ChatOutgoing> {
 /// Change who answers.
 pub async fn switch(mut account: ChatAccount, nano: &Nano) -> laravel::Result<()> {
     update!(account { nano_id: Some(nano.id) }).await?;
+
+    audit::by(&account, Did::ChatSwitched)
+        .detail(account.kind.name())
+        .about(About::Nano, nano.id)
+        .save()
+        .await?;
 
     tell(&account).await
 }

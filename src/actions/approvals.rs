@@ -10,6 +10,7 @@ use laravel::time::Timestamp;
 use serde::Serialize;
 use serde_json::{Value, json};
 
+use crate::actions::audit::calls::Call;
 use crate::actions::goals;
 use crate::actions::history;
 use crate::actions::list_changes::Fields;
@@ -18,17 +19,17 @@ use crate::actions::skills::{self, Contents, read_name};
 use crate::actions::transcripts::{self, Transcript};
 use crate::actions::waiting::{self, Elsewhere, Moved};
 use crate::actions::{
-    coding_sessions, connections, delegation, edited_calls, guests, keychain, list_changes, managing, nano_choices,
-    own_commands, pages, payments, people, questions, spaces, tailnets, unread_tools, uploads, web_pages, web_search,
-    workplaces,
+    audit, coding_sessions, connections, delegation, edited_calls, guests, keychain, list_changes, managing,
+    nano_choices, own_commands, pages, payments, people, questions, spaces, tailnets, unread_tools, uploads, web_pages,
+    web_search, workplaces,
 };
 use crate::ai::memory::Shown;
 use crate::ai::reviewer::{self, Action, Checked, OwnerWords};
 use crate::ai::{ChosenModel, Remedy, RunFailure};
 use crate::models::{
-    ApprovalMode, ApprovalRule, AskedComputer, AskedWorkplace, ChatId, CheckResult, Effect, Entry, Finding, ListChange,
-    McpTool, Memory, Nano, NanoChange, Person, Review, Reviewed, RuleKind, Run, SavedLogin, SkillBefore, ToolRule,
-    Trigger, User, YesToList,
+    self, ApprovalMode, ApprovalRule, AskedComputer, AskedWorkplace, ChatId, CheckResult, Effect, Entry, Finding,
+    ListChange, McpTool, Memory, Nano, NanoChange, Person, Review, Reviewed, RuleKind, Run, SavedLogin, SkillBefore,
+    ToolRule, Trigger, User, YesToList,
 };
 use crate::services::approvals::{
     CHECKS_ALONE, Connected, Declared, Lasting, Reach, Rule, Site, Standing, UNDER, UsableLogin, Verdict, Versions,
@@ -198,20 +199,39 @@ impl Gate {
             .unwrap_or_else(PoisonError::into_inner)
             .remove(&call.tool_call_id);
 
-        let owner_said_yes = match (verdict, yes) {
-            (Verdict::Refuse(reason), _) => Err(laravel::abort_with(403, reason)),
+        let call_of = Call {
+            tool,
+            arguments,
+            apart: self.apart,
+        };
+        let log =
+            async |decision| audit::calls::log(nano, self.run_id, self.person, &standing, &call_of, decision).await;
+
+        let (owner_said_yes, decision) = match (verdict, yes) {
+            (Verdict::Refuse(reason), _) => {
+                log(audit::calls::refused_by(&standing, tool, arguments)).await?;
+
+                return Err(laravel::abort_with(403, reason));
+            }
             (_, Some(Yes::Owner)) => {
                 self.visited
                     .lock()
                     .unwrap_or_else(PoisonError::into_inner)
                     .extend(Declared::of(tool).site(arguments));
 
-                Ok(true)
+                (true, models::Decision::Person)
             }
-            (Verdict::Allow, _) | (Verdict::Review, Some(Yes::Model)) => Ok(false),
-            (Verdict::Ask | Verdict::Review, _) if self.apart => Err(laravel::abort_with(403, NOBODY_TO_ASK)),
-            (Verdict::Ask | Verdict::Review, _) => Err(laravel::abort_with(403, ASK_AGAIN)),
-        }?;
+            (Verdict::Allow, _) => (false, audit::calls::allowed_by(&standing, tool, arguments)),
+            (Verdict::Review, Some(Yes::Model)) => (false, models::Decision::Model),
+            (Verdict::Ask | Verdict::Review, _) => {
+                log(models::Decision::Refused).await?;
+
+                return Err(laravel::abort_with(
+                    403,
+                    if self.apart { NOBODY_TO_ASK } else { ASK_AGAIN },
+                ));
+            }
+        };
 
         let is_edited = self
             .edited
@@ -223,10 +243,47 @@ impl Gate {
             transcripts::edited(nano, &call.tool_call_id, arguments).await?;
         }
 
+        // Before it runs, so nothing runs that isn't in there...
+        log(decision).await?;
+
         // If the server stops now, only this says that it began...
         transcripts::started(nano, &call.tool_call_id).await?;
 
         Ok(owner_said_yes)
+    }
+
+    /// Write down a call that never got to start.
+    async fn log_refused(
+        &self,
+        nano: &Nano,
+        standing: &Standing,
+        tool: &str,
+        arguments: &Value,
+        decision: models::Decision,
+    ) -> laravel::Result<()> {
+        let call = Call {
+            tool,
+            arguments,
+            apart: self.apart,
+        };
+
+        audit::calls::log(nano, self.run_id, self.person, standing, &call, decision).await
+    }
+
+    /// Write down the calls that nobody answered in time.
+    pub async fn log_unanswered<'a>(
+        &self,
+        nano: &Nano,
+        calls: impl Iterator<Item = (&'a str, &'a Value)>,
+    ) -> laravel::Result<()> {
+        let standing = self.refresh(nano).await?;
+
+        for (tool, arguments) in calls {
+            self.log_refused(nano, &standing, tool, arguments, models::Decision::Unanswered)
+                .await?;
+        }
+
+        Ok(())
     }
 
     /// Add to the records its run changed or deleted.
@@ -1023,6 +1080,14 @@ pub async fn settle(run: &Run, nano: &Nano, gate: &Gate, shown: &Shown) -> larav
         return Ok(Settled::Waiting(reviewed));
     }
 
+    for item in &reviewed {
+        if matches!(item.finding, Finding::Refused(_)) {
+            let decision = refused_by(&standing, &item.tool, &item.arguments);
+            gate.log_refused(nano, &standing, &item.tool, &item.arguments, decision)
+                .await?;
+        }
+    }
+
     Ok(Settled::Resume(reviewed.into_iter().fold(
         Decisions::new(),
         |decisions, item| {
@@ -1419,7 +1484,8 @@ pub async fn resolve(
     let computers = computers_of(nano, gate.person(), pending).await?;
     let payment = agreed_payment(nano, approved, reviewed, pending, gate).await?;
 
-    Ok(pending.iter().fold(Decisions::new(), |decisions, call| {
+    let mut refused = Vec::new();
+    let decisions = pending.iter().fold(Decisions::new(), |decisions, call| {
         let decision = match answer(&standing, approved, reviewed, call, offers(&call.tool)) {
             Decision::Approve if !approved => Decision::reject(format!(
                 "Your owner said no to {turned_down} in the same step, so this didn't run either."
@@ -1490,8 +1556,35 @@ pub async fn resolve(
             decision => decision,
         };
 
+        if matches!(decision, Decision::Reject { .. }) {
+            let was_asked = matches!(found(reviewed, call), Some(Finding::Asked(_)));
+
+            refused.push((
+                call,
+                match refused_by(&standing, &call.tool, &call.arguments) {
+                    models::Decision::Refused if was_asked && !approved => models::Decision::PersonRefused,
+                    decision => decision,
+                },
+            ));
+        }
+
         decisions.with(&call.id, decision)
-    }))
+    });
+
+    for (call, decision) in refused {
+        gate.log_refused(nano, &standing, &call.tool, &call.arguments, decision)
+            .await?;
+    }
+
+    Ok(decisions)
+}
+
+/// Who kept a call from running that nobody was asked about, or that their answer couldn't help.
+fn refused_by(standing: &Standing, tool: &str, arguments: &Value) -> models::Decision {
+    match standing.decide(tool, arguments) {
+        Verdict::Refuse(_) => audit::calls::refused_by(standing, tool, arguments),
+        _ => models::Decision::Refused,
+    }
 }
 
 /// What may be paid now that the owner answered, or why it can't be. The security code they entered is gone

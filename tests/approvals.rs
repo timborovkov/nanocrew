@@ -11,9 +11,10 @@ use app::actions::{
 };
 use app::ai::{NanoAgent, Reviewer};
 use app::models::{
-    ApprovalMode, ApprovalRule, CallSetting, CodingWorkplace, Effect, FromOthers, HistoryService, MailInbox, McpServer,
-    McpTool, MeetingService, MeetingSetting, Memory, ModelConnection, Nano, OwnComputer, PageKind, PaymentCard, Person,
-    Provider, Routine, RuleKind, Run, RunStatus, SavedLogin, Trigger, User, When, WorkHistory,
+    ApprovalMode, ApprovalRule, AuditEntry, CallSetting, CodingWorkplace, Decision, Effect, FromOthers, HistoryService,
+    MailInbox, McpServer, McpTool, MeetingService, MeetingSetting, Memory, ModelConnection, Nano, OwnComputer,
+    PageKind, PaymentCard, Person, Provider, Routine, RuleKind, Run, RunStatus, SavedLogin, Trigger, User, When,
+    WorkHistory,
 };
 use app::services::approvals::{Declared, Reach, tools};
 use app::services::own_computers::Lines;
@@ -1780,6 +1781,17 @@ async fn a_block_added_during_a_step_stops_every_tool_after_it(app: Application)
             "{tool}: {chat}"
         );
         assert_eq!(latest_run(&nano).await?.status, RunStatus::Completed);
+
+        // It's in the log too, whatever the tool, and nothing that it was called with...
+        let entry = AuditEntry::query()
+            .filter(AuditEntry::nano_id.eq(nano.id))
+            .filter(AuditEntry::tool.eq(tool))
+            .order_by(AuditEntry::id.desc())
+            .first_or_fail()
+            .await?;
+        assert_eq!(entry.decision, Some(Decision::RuleRefused), "{tool}");
+        let kept = format!("{:?}{:?}{:?}", entry.site, entry.detail, entry.last_name).to_lowercase();
+        assert!(!kept.contains("tea") && !kept.contains("bo@"), "{tool}: {kept}");
     }
 
     Ok(())

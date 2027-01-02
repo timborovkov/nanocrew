@@ -5,16 +5,16 @@ use std::collections::BTreeSet;
 use app::actions::artifact_comments::{self, Said};
 use app::actions::nanos::open_conversation;
 use app::actions::tasks::Change;
-use app::actions::{groups, invites, lists, members, readings, spaces, tasks, voice};
+use app::actions::{groups, invites, lists, members, nano_files, readings, spaces, tasks, voice};
 use app::ai::nano_agent::NanoAgent;
 use app::models::{
-    ApprovalRule, Block, CallStatus, Can, ChatAccount, ChatApp, ChatKind, Choice, CodingSession, CodingWorkplace,
-    Effect, FieldKind, Goal, GroupMessage, GuestLink, GuestRole, IncomingMail, MailAccount, McpServer, Meeting,
-    MeetingService, MeetingStatus, Memory, ModelConnection, Nano, NanoPicture, OwnComputer, Page, PageGuest, PageKind,
-    PagePicture, PageRevision, Passkey, Pause, PaymentCard, PhoneCall, Platform, Provider, PushSubscription, Question,
-    QueuedMessage, Recording, RecordsPart, RecordsView, RegisteredApp, Routine, RuleKind, Run, SavedLogin, Screenshot,
-    SharedFile, Skill, SpaceInvite, SpaceMember, SsoAccount, SsoSetting, Subagent, TaskChange, TaskPart, TaskStatus,
-    TelegramAccount, Tidying, Trigger, Upload, User, WaitingMail,
+    ApprovalRule, AuditEntry, Block, CallStatus, Can, ChatAccount, ChatApp, ChatKind, Choice, CodingSession,
+    CodingWorkplace, Did, Effect, FieldKind, Goal, GroupMessage, GuestLink, GuestRole, IncomingMail, MailAccount,
+    McpServer, Meeting, MeetingService, MeetingStatus, Memory, ModelConnection, Nano, NanoPicture, OwnComputer, Page,
+    PageGuest, PageKind, PagePicture, PageRevision, Passkey, Pause, PaymentCard, PhoneCall, Platform, Provider,
+    PushSubscription, Question, QueuedMessage, Recording, RecordsPart, RecordsView, RegisteredApp, Routine, RuleKind,
+    Run, SavedLogin, Screenshot, SharedFile, Skill, SpaceInvite, SpaceMember, SsoAccount, SsoSetting, Subagent,
+    TaskChange, TaskPart, TaskStatus, TelegramAccount, Tidying, Trigger, Upload, User, WaitingMail,
 };
 use app::services::calls::talk::Line;
 use app::services::sandbox::{Sandbox, ScreenOf};
@@ -23,8 +23,8 @@ use laravel::ai::Agent;
 use laravel::db::Json;
 use laravel::model::{create, update};
 use laravel::storage;
-use laravel::testing::TestResponse;
 use laravel::testing::prelude::*;
+use laravel::testing::{TestRequest, TestResponse};
 use serde_json::Value;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -58,397 +58,825 @@ enum Who {
 }
 use Who::*;
 
-const ROUTES: &[(&str, Who)] = &[
-    ("GET /invite", Anyone),
-    ("POST /invite", Anyone),
-    ("GET /login", Anyone),
-    ("POST /login", Anyone),
-    ("POST /login/passkey/challenge", Anyone),
-    ("POST /login/passkey", Anyone),
-    ("POST /login/sso", Anyone),
-    ("GET /login/sso/callback", Anyone),
-    ("GET /register", Anyone),
-    ("POST /register", Anyone),
-    ("POST /invite/account", Anyone),
-    ("GET /feed", Anyone),
-    ("GET /api/calls/line", Anyone),
+/// What a request to a route leaves in the activity log.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Logged {
+    Logs(Did),
+    /// The same, but it takes more than a request, such as a service that answers. The tests in this file do it.
+    AsIn(Did, &'static str),
+    /// Nothing, and why that's right.
+    Nothing(&'static str),
+}
+use Logged::*;
+
+const SHOWS: &str = "It only shows something.";
+const IN_ITS_CHAT: &str = "It's in the chat, or work that is: who wrote or stopped what, and when.";
+const KEPT_BESIDE_IT: &str = "What it was before, or who said it, is kept beside it, or it's only one small change.";
+const THEIR_TASTE: &str = "It only changes how things look, sound or reach them.";
+const A_STEP: &str = "It's a step on the way to something that's logged, or it changes nothing.";
+const FROM_OUTSIDE: &str = "Another service tells us something. What comes of it is logged where it's done.";
+const ONLY_A_NAME: &str = "It only changes what someone calls it.";
+const COMES_BACK: &str = "It turns the computer off or on, which deletes nothing and whoever needs it does too.";
+
+/// What no route causes, with the test that does.
+const CAUSED_ELSEWHERE: &[(Did, &str)] = &[
+    (Did::UsedTool, "activity"),
+    (Did::LoginFailed, "activity"),
+    (Did::PasswordReset, "activity"),
+    (Did::BackupRestored, "backups"),
+    (Did::Left, "activity"),
+];
+
+const ROUTES: &[(&str, Who, Logged)] = &[
+    ("GET /invite", Anyone, Nothing(SHOWS)),
+    ("POST /invite", Anyone, Nothing(A_STEP)),
+    ("GET /login", Anyone, Nothing(SHOWS)),
+    ("POST /login", Anyone, AsIn(Did::LoggedIn, "invites")),
+    ("POST /login/passkey/challenge", Anyone, Nothing(A_STEP)),
+    ("POST /login/passkey", Anyone, AsIn(Did::LoggedIn, "passkeys")),
+    ("POST /login/sso", Anyone, Nothing(A_STEP)),
+    ("GET /login/sso/callback", Anyone, AsIn(Did::SsoConnected, "sso")),
+    ("GET /register", Anyone, Nothing(SHOWS)),
+    ("POST /register", Anyone, AsIn(Did::Registered, "accounts")),
+    ("POST /invite/account", Anyone, AsIn(Did::Registered, "invites")),
+    ("GET /feed", Anyone, Nothing(SHOWS)),
+    ("GET /api/calls/line", Anyone, Nothing(SHOWS)),
     // Whoever opens it shows who they are on the line itself...
-    ("GET /api/own-computers/line", Anyone),
-    ("POST /api/calls/incoming", Anyone),
-    ("POST /api/calls/incoming/code", Anyone),
-    ("POST /api/calls/answered", Anyone),
-    ("POST /api/telnyx", Anyone),
-    ("POST /logout", SignedIn),
-    ("POST /invite/join", SignedIn),
-    ("GET /", SignedIn),
-    ("GET /welcome", SignedIn),
-    ("GET /welcome/{step}", SignedIn),
-    ("DELETE /welcome", SignedIn),
-    ("POST /welcome/model-test", SignedIn),
-    ("DELETE /setup", SignedIn),
-    ("GET /share", SignedIn),
-    ("GET /nanos/new", SignedIn),
-    ("POST /nanos", SignedIn),
-    ("GET /import", SignedIn),
-    ("POST /import/preview", SignedIn),
-    ("POST /import", SignedIn),
-    ("GET /nanos/{nano}", Members),
-    ("PATCH /nanos/{nano}", Members),
-    ("POST /nanos/{nano}/picture", Members),
-    ("GET /nanos/{nano}/pictures/{picture}", Members),
-    ("POST /nanos/{nano}/messages", Members),
-    ("GET /nanos/{nano}/uploads/{upload}", Members),
-    ("POST /nanos/{nano}/approvals", Members),
-    ("POST /nanos/{nano}/logins", Members),
-    ("POST /nanos/{nano}/payments", Members),
-    ("POST /nanos/{nano}/stop", Members),
-    ("POST /subagents/{subagent}/stop", TheirsInSight),
-    ("POST /coding-sessions/{coding_session}/stop", TheirsInSight),
-    ("POST /goals/{goal}/pause", Theirs),
-    ("POST /goals/{goal}/resume", Theirs),
-    ("DELETE /goals/{goal}", Theirs),
-    ("POST /questions/{question}/answer", Theirs),
-    ("DELETE /meetings/{meeting}", Theirs),
-    ("POST /calls/{phone_call}/messages", Theirs),
-    ("DELETE /calls/{phone_call}", Theirs),
-    ("POST /nanos/{nano}/queue", Members),
-    ("POST /groups/{group}/queue", Members),
-    ("PATCH /queued-messages/{queued_message}", Theirs),
-    ("DELETE /queued-messages/{queued_message}", Theirs),
-    ("PUT /queued-messages/{queued_message}/place", Theirs),
-    ("POST /queued-messages/{queued_message}/send", Theirs),
-    ("PUT /nanos/{nano}/model", Members),
-    ("PUT /nanos/{nano}/computer", Members),
-    ("DELETE /nanos/{nano}/computer", Members),
-    ("POST /nanos/{nano}/computer/files", Members),
-    ("PUT /nanos/{nano}/tailnet", Members),
-    ("DELETE /nanos/{nano}/tailnet", Members),
-    ("GET /nanos/{nano}/files", Members),
-    ("POST /nanos/{nano}/files", Members),
-    ("DELETE /nanos/{nano}/files", Members),
-    ("GET /nanos/{nano}/files/image", Members),
-    ("GET /nanos/{nano}/files/video", Members),
-    ("GET /nanos/{nano}/screenshots/{screenshot}", Members),
-    ("GET /nanos/{nano}/recordings/{recording}", Members),
-    ("GET /nanos/{nano}/given/{shared_file}", Members),
-    ("GET /nanos/{nano}/screen", Members),
-    ("GET /nanos/{nano}/terminal", Members),
-    ("GET /nanos/{nano}/talk", Members),
-    ("POST /nanos/{nano}/archive", Members),
-    ("DELETE /nanos/{nano}/archive", Members),
-    ("POST /nanos/{nano}/read", Members),
-    ("POST /nanos/{nano}/pin", Members),
-    ("DELETE /nanos/{nano}/pin", Members),
-    ("PUT /nanos/{nano}/pin/place", Members),
-    ("DELETE /nanos/{nano}", MakerOrOwners),
-    ("GET /nanos/{nano}/export", MakerOrOwners),
-    ("POST /nanos/{nano}/export", MakerOrOwners),
-    ("POST /nanos/{nano}/memories", Members),
-    ("PATCH /memories/{memory}", Members),
-    ("DELETE /memories/{memory}", Members),
-    ("POST /tidyings/{tidying}/restore", Members),
-    ("POST /nanos/{nano}/routines", Members),
-    ("PATCH /routines/{routine}", Members),
-    ("POST /routines/{routine}/owner", Members),
-    ("DELETE /routines/{routine}/run", Members),
-    ("DELETE /routines/{routine}", Members),
-    ("POST /routines/{routine}/run", TheirsInSight),
-    ("POST /routines/{routine}/vouch", TheirsInSight),
-    ("POST /routines/{routine}/webhook", TheirsInSight),
-    ("DELETE /routines/{routine}/webhook", TheirsInSight),
-    ("POST /routines/{routine}/github", TheirsInSight),
-    ("DELETE /routines/{routine}/github", TheirsInSight),
-    ("GET /groups/new", SignedIn),
-    ("POST /groups", SignedIn),
-    ("GET /groups/{group}", Members),
-    ("PATCH /groups/{group}", Members),
-    ("DELETE /groups/{group}", MakerOrOwners),
-    ("POST /groups/{group}/messages", Members),
-    ("GET /groups/{group}/files/{shared_file}", Members),
-    ("POST /groups/{group}/stop", Members),
-    ("POST /groups/{group}/read", Members),
-    ("POST /groups/{group}/pin", Members),
-    ("DELETE /groups/{group}/pin", Members),
-    ("PUT /groups/{group}/pin/place", Members),
-    ("GET /groups/{group}/watch", Members),
-    ("GET /approvals", SignedIn),
-    ("GET /approvals/watch", SignedIn),
-    ("POST /dictation", SignedIn),
-    ("GET /pages/{page}", Members),
-    ("PATCH /pages/{page}", Members),
-    ("DELETE /pages/{page}", MakerOrOwners),
-    ("GET /pages/{page}/pictures/{picture}", Members),
-    ("POST /pages/{page}/records", Members),
-    ("PATCH /pages/{page}/records/{record}", Members),
-    ("DELETE /pages/{page}/records/{record}", Members),
+    (
+        "GET /api/own-computers/line",
+        Anyone,
+        AsIn(Did::OwnComputerConnected, "own_computers"),
+    ),
+    ("POST /api/calls/incoming", Anyone, Nothing(FROM_OUTSIDE)),
+    ("POST /api/calls/incoming/code", Anyone, Nothing(FROM_OUTSIDE)),
+    ("POST /api/calls/answered", Anyone, Nothing(FROM_OUTSIDE)),
+    ("POST /api/telnyx", Anyone, Nothing(FROM_OUTSIDE)),
+    ("POST /logout", SignedIn, Logs(Did::LoggedOut)),
+    ("POST /invite/join", SignedIn, AsIn(Did::Joined, "invites")),
+    ("GET /", SignedIn, Nothing(SHOWS)),
+    ("GET /welcome", SignedIn, Nothing(SHOWS)),
+    ("GET /welcome/{step}", SignedIn, Nothing(SHOWS)),
+    ("DELETE /welcome", SignedIn, Nothing(A_STEP)),
+    ("POST /welcome/model-test", SignedIn, Nothing(A_STEP)),
+    ("DELETE /setup", SignedIn, Nothing(A_STEP)),
+    ("GET /share", SignedIn, Nothing(SHOWS)),
+    ("GET /nanos/new", SignedIn, Nothing(SHOWS)),
+    ("POST /nanos", SignedIn, Logs(Did::NanoHired)),
+    ("GET /import", SignedIn, Nothing(SHOWS)),
+    ("POST /import/preview", SignedIn, Nothing(A_STEP)),
+    ("POST /import", SignedIn, AsIn(Did::Imported, "imports")),
+    ("GET /nanos/{nano}", Members, Nothing(SHOWS)),
+    ("PATCH /nanos/{nano}", Members, Logs(Did::NanoChanged)),
+    (
+        "POST /nanos/{nano}/picture",
+        Members,
+        AsIn(Did::NanoChanged, "profiles"),
+    ),
+    ("GET /nanos/{nano}/pictures/{picture}", Members, Nothing(SHOWS)),
+    ("POST /nanos/{nano}/messages", Members, Nothing(IN_ITS_CHAT)),
+    ("GET /nanos/{nano}/uploads/{upload}", Members, Nothing(SHOWS)),
+    ("POST /nanos/{nano}/approvals", Members, Nothing(IN_ITS_CHAT)),
+    ("POST /nanos/{nano}/logins", Members, AsIn(Did::LoginGiven, "keychain")),
+    ("POST /nanos/{nano}/payments", Members, Nothing(IN_ITS_CHAT)),
+    ("POST /nanos/{nano}/stop", Members, Nothing(IN_ITS_CHAT)),
+    ("POST /subagents/{subagent}/stop", TheirsInSight, Nothing(IN_ITS_CHAT)),
+    (
+        "POST /coding-sessions/{coding_session}/stop",
+        TheirsInSight,
+        Nothing(IN_ITS_CHAT),
+    ),
+    ("POST /goals/{goal}/pause", Theirs, Nothing(IN_ITS_CHAT)),
+    ("POST /goals/{goal}/resume", Theirs, Nothing(IN_ITS_CHAT)),
+    ("DELETE /goals/{goal}", Theirs, Nothing(IN_ITS_CHAT)),
+    ("POST /questions/{question}/answer", Theirs, Nothing(IN_ITS_CHAT)),
+    ("DELETE /meetings/{meeting}", Theirs, Nothing(IN_ITS_CHAT)),
+    ("POST /calls/{phone_call}/messages", Theirs, Nothing(IN_ITS_CHAT)),
+    ("DELETE /calls/{phone_call}", Theirs, Nothing(IN_ITS_CHAT)),
+    ("POST /nanos/{nano}/queue", Members, Nothing(IN_ITS_CHAT)),
+    ("POST /groups/{group}/queue", Members, Nothing(IN_ITS_CHAT)),
+    ("PATCH /queued-messages/{queued_message}", Theirs, Nothing(IN_ITS_CHAT)),
+    ("DELETE /queued-messages/{queued_message}", Theirs, Nothing(IN_ITS_CHAT)),
+    (
+        "PUT /queued-messages/{queued_message}/place",
+        Theirs,
+        Nothing(IN_ITS_CHAT),
+    ),
+    (
+        "POST /queued-messages/{queued_message}/send",
+        Theirs,
+        Nothing(IN_ITS_CHAT),
+    ),
+    ("PUT /nanos/{nano}/model", Members, Logs(Did::ModelPicked)),
+    ("PUT /nanos/{nano}/computer", Members, Nothing(COMES_BACK)),
+    ("DELETE /nanos/{nano}/computer", Members, Logs(Did::ComputerReset)),
+    (
+        "POST /nanos/{nano}/computer/files",
+        Members,
+        AsIn(Did::FilesBrought, "bringing"),
+    ),
+    (
+        "PUT /nanos/{nano}/tailnet",
+        Members,
+        AsIn(Did::TailnetJoined, "tailnets"),
+    ),
+    ("DELETE /nanos/{nano}/tailnet", Members, Logs(Did::TailnetLeft)),
+    ("GET /nanos/{nano}/files", Members, Nothing(SHOWS)),
+    ("POST /nanos/{nano}/files", Members, AsIn(Did::FileAdded, "computer")),
+    ("DELETE /nanos/{nano}/files", Members, Logs(Did::FileDeleted)),
+    ("GET /nanos/{nano}/files/image", Members, Nothing(SHOWS)),
+    ("GET /nanos/{nano}/files/video", Members, Nothing(SHOWS)),
+    ("GET /nanos/{nano}/screenshots/{screenshot}", Members, Nothing(SHOWS)),
+    ("GET /nanos/{nano}/recordings/{recording}", Members, Nothing(SHOWS)),
+    ("GET /nanos/{nano}/given/{shared_file}", Members, Nothing(SHOWS)),
+    ("GET /nanos/{nano}/screen", Members, Nothing(SHOWS)),
+    (
+        "GET /nanos/{nano}/terminal",
+        Members,
+        AsIn(Did::TerminalOpened, "terminals"),
+    ),
+    ("GET /nanos/{nano}/talk", Members, Nothing(SHOWS)),
+    ("POST /nanos/{nano}/archive", Members, Logs(Did::NanoArchived)),
+    ("DELETE /nanos/{nano}/archive", Members, Logs(Did::NanoRestored)),
+    ("POST /nanos/{nano}/read", Members, Nothing(THEIR_TASTE)),
+    ("POST /nanos/{nano}/pin", Members, Nothing(THEIR_TASTE)),
+    ("DELETE /nanos/{nano}/pin", Members, Nothing(THEIR_TASTE)),
+    ("PUT /nanos/{nano}/pin/place", Members, Nothing(THEIR_TASTE)),
+    ("DELETE /nanos/{nano}", MakerOrOwners, Logs(Did::NanoDeleted)),
+    ("GET /nanos/{nano}/export", MakerOrOwners, Nothing(SHOWS)),
+    ("POST /nanos/{nano}/export", MakerOrOwners, Logs(Did::NanoExported)),
+    ("POST /nanos/{nano}/memories", Members, Logs(Did::MemoryAdded)),
+    ("PATCH /memories/{memory}", Members, Logs(Did::MemoryChanged)),
+    ("DELETE /memories/{memory}", Members, Logs(Did::MemoryDeleted)),
+    (
+        "POST /tidyings/{tidying}/restore",
+        Members,
+        AsIn(Did::MemoriesRestored, "tidying"),
+    ),
+    ("POST /nanos/{nano}/routines", Members, Logs(Did::RoutineMade)),
+    ("PATCH /routines/{routine}", Members, Logs(Did::RoutineChanged)),
+    ("POST /routines/{routine}/owner", Members, Logs(Did::RoutineTakenOver)),
+    ("DELETE /routines/{routine}/run", Members, Nothing(IN_ITS_CHAT)),
+    ("DELETE /routines/{routine}", Members, Logs(Did::RoutineDeleted)),
+    ("POST /routines/{routine}/run", TheirsInSight, Nothing(IN_ITS_CHAT)),
+    (
+        "POST /routines/{routine}/vouch",
+        TheirsInSight,
+        Logs(Did::RoutineApproved),
+    ),
+    (
+        "POST /routines/{routine}/webhook",
+        TheirsInSight,
+        Logs(Did::WebhookMade),
+    ),
+    (
+        "DELETE /routines/{routine}/webhook",
+        TheirsInSight,
+        Logs(Did::WebhookRemoved),
+    ),
+    (
+        "POST /routines/{routine}/github",
+        TheirsInSight,
+        Logs(Did::GithubConnected),
+    ),
+    (
+        "DELETE /routines/{routine}/github",
+        TheirsInSight,
+        Logs(Did::GithubDisconnected),
+    ),
+    ("GET /groups/new", SignedIn, Nothing(SHOWS)),
+    ("POST /groups", SignedIn, Logs(Did::GroupMade)),
+    ("GET /groups/{group}", Members, Nothing(SHOWS)),
+    ("PATCH /groups/{group}", Members, Logs(Did::GroupChanged)),
+    ("DELETE /groups/{group}", MakerOrOwners, Logs(Did::GroupDeleted)),
+    ("POST /groups/{group}/messages", Members, Nothing(IN_ITS_CHAT)),
+    ("GET /groups/{group}/files/{shared_file}", Members, Nothing(SHOWS)),
+    ("POST /groups/{group}/stop", Members, Nothing(IN_ITS_CHAT)),
+    ("POST /groups/{group}/read", Members, Nothing(THEIR_TASTE)),
+    ("POST /groups/{group}/pin", Members, Nothing(THEIR_TASTE)),
+    ("DELETE /groups/{group}/pin", Members, Nothing(THEIR_TASTE)),
+    ("PUT /groups/{group}/pin/place", Members, Nothing(THEIR_TASTE)),
+    ("GET /groups/{group}/watch", Members, Nothing(SHOWS)),
+    ("GET /approvals", SignedIn, Nothing(SHOWS)),
+    ("GET /approvals/watch", SignedIn, Nothing(SHOWS)),
+    ("POST /dictation", SignedIn, Nothing(THEIR_TASTE)),
+    ("GET /pages/{page}", Members, Nothing(SHOWS)),
+    ("PATCH /pages/{page}", Members, Logs(Did::ArtifactRenamed)),
+    ("DELETE /pages/{page}", MakerOrOwners, Logs(Did::ArtifactDeleted)),
+    ("GET /pages/{page}/pictures/{picture}", Members, Nothing(SHOWS)),
+    ("POST /pages/{page}/records", Members, Nothing(KEPT_BESIDE_IT)),
+    ("PATCH /pages/{page}/records/{record}", Members, Nothing(KEPT_BESIDE_IT)),
+    (
+        "DELETE /pages/{page}/records/{record}",
+        Members,
+        Nothing(KEPT_BESIDE_IT),
+    ),
     // Clearing what's only theirs. Nobody can name another person there...
-    ("DELETE /pages/{page}/data/mine", Members),
-    ("PUT /pages/{page}/data", Members),
+    ("DELETE /pages/{page}/data/mine", Members, Nothing(KEPT_BESIDE_IT)),
+    ("PUT /pages/{page}/data", Members, Nothing(KEPT_BESIDE_IT)),
     // What went wrong for them. Nobody can name another person there either...
-    ("POST /pages/{page}/problems", Members),
-    ("DELETE /pages/{page}/problems", Members),
-    ("POST /pages/{page}/messages", Members),
-    ("POST /pages/{page}/comments", Members),
-    ("POST /pages/{page}/comment-requests", Members),
-    ("PATCH /artifact-comments/{artifact_comment}", Members),
-    ("DELETE /artifact-comments/{artifact_comment}", MakerOrOwners),
-    ("DELETE /pages/{page}/data", MakerOrOwners),
-    ("GET /lists/{list}", Members),
-    ("DELETE /lists/{list}", MakerOrOwners),
-    ("GET /lists/{list}/export", Members),
-    ("POST /lists/{list}/import", Members),
-    ("POST /lists/{list}/records/{record}/restore", Members),
-    ("POST /lists/{list}/deletions/{deletion}/restore", Members),
-    ("DELETE /lists/{list}/imports/{import}", Members),
-    ("GET /spaces/{space}/tasks", Members),
-    ("POST /spaces/{space}/tasks", Members),
-    ("PATCH /tasks/{task}", Members),
-    ("DELETE /tasks/{task}", MakerOrOwners),
-    ("POST /tasks/{task}/restore", Members),
-    ("POST /tasks/{task}/comments", Members),
-    ("DELETE /comments/{task_comment}", MakerOrOwners),
-    ("DELETE /moves/{task_change}", Members),
-    ("POST /pages/{page}/versions", MakerOrOwners),
-    ("PUT /pages/{page}/sheet", MakerOrOwners),
-    ("PUT /pages/{page}/link", MakerOrOwners),
-    ("DELETE /pages/{page}/link", MakerOrOwners),
-    ("POST /pages/{page}/guest-links", MakerOrOwners),
-    ("DELETE /guest-links/{guest_link}", MakerOrOwners),
-    ("PUT /pages/{page}/guest-limit", MakerOrOwners),
-    ("PUT /pages/{page}/nanos/{other}", MakerOrOwners),
-    ("PATCH /guests/{page_guest}", MakerOrOwners),
-    ("DELETE /guests/{page_guest}", MakerOrOwners),
-    ("GET /guests/{page_guest}/chat", Theirs),
-    ("POST /guests/{page_guest}/chat", MakerOrOwners),
-    ("DELETE /guests/{page_guest}/chat", Theirs),
-    ("GET /guest/{page}/join", Anyone),
-    ("POST /guest/{page}/join", Anyone),
-    ("POST /guest/{page}", Anyone),
-    ("GET /guest/{page}", Guests),
-    ("DELETE /guest/{page}", Guests),
-    ("GET /guest/{page}/pictures/{picture}", Guests),
-    ("GET /guest/{page}/feed", Guests),
-    ("PUT /guest/{page}/data", Participants),
-    ("POST /guest/{page}/messages", Participants),
-    ("DELETE /guest/{page}/messages", Participants),
-    ("POST /guest/{page}/versions", Editors),
-    ("PUT /guest/{page}/sheet", Editors),
-    ("POST /guest/{page}/comments", Participants),
-    ("PATCH /guest/{page}/comments/{comment}", Participants),
-    ("DELETE /guest/{page}/comments/{comment}", Participants),
-    ("POST /guest/{page}/comment-requests", Editors),
-    ("POST /guest/{page}/links", Admins),
-    ("DELETE /guest/{page}/links/{link}", Admins),
-    ("PATCH /guest/{page}/guests/{guest}", Admins),
-    ("DELETE /guest/{page}/guests/{guest}", Admins),
-    ("DELETE /guest/{page}/artifact", Admins),
-    ("GET /p/frame", Anyone),
-    ("GET /p/{key}", Anyone),
-    ("GET /p/{key}/pictures/{picture}", Anyone),
-    ("GET /settings", SignedIn),
-    ("GET /settings/general", SignedIn),
-    ("GET /settings/appearance", SignedIn),
-    ("GET /settings/memory", SignedIn),
-    ("GET /settings/space", SignedIn),
+    ("POST /pages/{page}/problems", Members, Nothing(KEPT_BESIDE_IT)),
+    ("DELETE /pages/{page}/problems", Members, Nothing(KEPT_BESIDE_IT)),
+    ("POST /pages/{page}/messages", Members, Nothing(IN_ITS_CHAT)),
+    ("POST /pages/{page}/comments", Members, Nothing(KEPT_BESIDE_IT)),
+    ("POST /pages/{page}/comment-requests", Members, Nothing(IN_ITS_CHAT)),
+    (
+        "PATCH /artifact-comments/{artifact_comment}",
+        Members,
+        Nothing(KEPT_BESIDE_IT),
+    ),
+    (
+        "DELETE /artifact-comments/{artifact_comment}",
+        MakerOrOwners,
+        Nothing(KEPT_BESIDE_IT),
+    ),
+    ("DELETE /pages/{page}/data", MakerOrOwners, Logs(Did::DataCleared)),
+    ("GET /lists/{list}", Members, Nothing(SHOWS)),
+    ("DELETE /lists/{list}", MakerOrOwners, Logs(Did::ListDeleted)),
+    ("GET /lists/{list}/export", Members, Logs(Did::ListExported)),
+    (
+        "POST /lists/{list}/import",
+        Members,
+        AsIn(Did::RecordsImported, "lists"),
+    ),
+    (
+        "POST /lists/{list}/records/{record}/restore",
+        Members,
+        Nothing(KEPT_BESIDE_IT),
+    ),
+    (
+        "POST /lists/{list}/deletions/{deletion}/restore",
+        Members,
+        Nothing(KEPT_BESIDE_IT),
+    ),
+    (
+        "DELETE /lists/{list}/imports/{import}",
+        Members,
+        AsIn(Did::ImportUndone, "lists"),
+    ),
+    ("GET /spaces/{space}/tasks", Members, Nothing(SHOWS)),
+    ("POST /spaces/{space}/tasks", Members, Nothing(KEPT_BESIDE_IT)),
+    ("PATCH /tasks/{task}", Members, Nothing(KEPT_BESIDE_IT)),
+    ("DELETE /tasks/{task}", MakerOrOwners, Nothing(KEPT_BESIDE_IT)),
+    ("POST /tasks/{task}/restore", Members, Nothing(KEPT_BESIDE_IT)),
+    ("POST /tasks/{task}/comments", Members, Nothing(KEPT_BESIDE_IT)),
+    (
+        "DELETE /comments/{task_comment}",
+        MakerOrOwners,
+        Nothing(KEPT_BESIDE_IT),
+    ),
+    ("DELETE /moves/{task_change}", Members, Nothing(KEPT_BESIDE_IT)),
+    ("POST /pages/{page}/versions", MakerOrOwners, Nothing(KEPT_BESIDE_IT)),
+    ("PUT /pages/{page}/sheet", MakerOrOwners, Nothing(KEPT_BESIDE_IT)),
+    ("PUT /pages/{page}/link", MakerOrOwners, Logs(Did::LinkShared)),
+    ("DELETE /pages/{page}/link", MakerOrOwners, Logs(Did::LinkEnded)),
+    (
+        "POST /pages/{page}/guest-links",
+        MakerOrOwners,
+        Logs(Did::GuestLinkMade),
+    ),
+    (
+        "DELETE /guest-links/{guest_link}",
+        MakerOrOwners,
+        Logs(Did::GuestLinkEnded),
+    ),
+    (
+        "PUT /pages/{page}/guest-limit",
+        MakerOrOwners,
+        Logs(Did::GuestLimitChanged),
+    ),
+    (
+        "PUT /pages/{page}/nanos/{other}",
+        MakerOrOwners,
+        Logs(Did::ArtifactOpened),
+    ),
+    ("PATCH /guests/{page_guest}", MakerOrOwners, Logs(Did::GuestRoleChanged)),
+    ("DELETE /guests/{page_guest}", MakerOrOwners, Logs(Did::GuestRemoved)),
+    ("GET /guests/{page_guest}/chat", Theirs, Nothing(SHOWS)),
+    ("POST /guests/{page_guest}/chat", MakerOrOwners, Nothing(IN_ITS_CHAT)),
+    ("DELETE /guests/{page_guest}/chat", Theirs, Nothing(IN_ITS_CHAT)),
+    ("GET /guest/{page}/join", Anyone, Nothing(SHOWS)),
+    ("POST /guest/{page}/join", Anyone, Nothing(A_STEP)),
+    ("POST /guest/{page}", Anyone, AsIn(Did::GuestJoined, "guests")),
+    ("GET /guest/{page}", Guests, Nothing(SHOWS)),
+    ("DELETE /guest/{page}", Guests, Logs(Did::GuestLeft)),
+    ("GET /guest/{page}/pictures/{picture}", Guests, Nothing(SHOWS)),
+    ("GET /guest/{page}/feed", Guests, Nothing(SHOWS)),
+    ("PUT /guest/{page}/data", Participants, Nothing(KEPT_BESIDE_IT)),
+    ("POST /guest/{page}/messages", Participants, Nothing(IN_ITS_CHAT)),
+    ("DELETE /guest/{page}/messages", Participants, Nothing(IN_ITS_CHAT)),
+    ("POST /guest/{page}/versions", Editors, Nothing(KEPT_BESIDE_IT)),
+    ("PUT /guest/{page}/sheet", Editors, Nothing(KEPT_BESIDE_IT)),
+    ("POST /guest/{page}/comments", Participants, Nothing(KEPT_BESIDE_IT)),
+    (
+        "PATCH /guest/{page}/comments/{comment}",
+        Participants,
+        Nothing(KEPT_BESIDE_IT),
+    ),
+    (
+        "DELETE /guest/{page}/comments/{comment}",
+        Participants,
+        Nothing(KEPT_BESIDE_IT),
+    ),
+    ("POST /guest/{page}/comment-requests", Editors, Nothing(IN_ITS_CHAT)),
+    ("POST /guest/{page}/links", Admins, Logs(Did::GuestLinkMade)),
+    ("DELETE /guest/{page}/links/{link}", Admins, Logs(Did::GuestLinkEnded)),
+    (
+        "PATCH /guest/{page}/guests/{guest}",
+        Admins,
+        Logs(Did::GuestRoleChanged),
+    ),
+    ("DELETE /guest/{page}/guests/{guest}", Admins, Logs(Did::GuestRemoved)),
+    ("DELETE /guest/{page}/artifact", Admins, Logs(Did::ArtifactDeleted)),
+    ("GET /p/frame", Anyone, Nothing(SHOWS)),
+    ("GET /p/{key}", Anyone, Nothing(SHOWS)),
+    ("GET /p/{key}/pictures/{picture}", Anyone, Nothing(SHOWS)),
+    ("GET /settings", SignedIn, Nothing(SHOWS)),
+    ("GET /settings/general", SignedIn, Nothing(SHOWS)),
+    ("GET /settings/appearance", SignedIn, Nothing(SHOWS)),
+    ("GET /settings/memory", SignedIn, Nothing(SHOWS)),
+    ("GET /settings/space", SignedIn, Nothing(SHOWS)),
     // It's always the caller's own...
-    ("GET /settings/my-computers", SignedIn),
-    ("POST /settings/my-computers/codes", SignedIn),
-    ("PUT /settings/my-computers/{own_computer}", Theirs),
-    ("DELETE /settings/my-computers/{own_computer}", Theirs),
-    ("GET /settings/coding", SignedIn),
-    ("DELETE /settings/coding", SignedIn),
-    ("GET /settings/coding/terminal", SignedIn),
-    ("POST /settings/coding/workplaces", SignedIn),
-    ("PUT /settings/coding/workplaces/{coding_workplace}", Theirs),
-    ("DELETE /settings/coding/workplaces/{coding_workplace}", Theirs),
-    ("GET /settings/keychain", SignedIn),
-    ("POST /settings/keychain", SignedIn),
-    ("PUT /settings/keychain/{saved_login}", Theirs),
-    ("DELETE /settings/keychain/{saved_login}", Theirs),
-    ("POST /settings/payment-cards", SignedIn),
-    ("PUT /settings/payment-cards/{payment_card}", Theirs),
-    ("DELETE /settings/payment-cards/{payment_card}", Theirs),
-    ("GET /settings/skills", SignedIn),
-    ("POST /settings/skills", SignedIn),
-    ("GET /settings/skills/new", SignedIn),
-    ("GET /settings/skills/github", SignedIn),
-    ("POST /settings/skills/github", SignedIn),
-    ("GET /settings/skills/starters/{name}", SignedIn),
-    ("POST /settings/skills/starters/{name}", SignedIn),
-    ("GET /settings/skills/{skill}", Theirs),
-    ("PUT /settings/skills/{skill}", Theirs),
-    ("PATCH /settings/skills/{skill}", Theirs),
-    ("DELETE /settings/skills/{skill}", Theirs),
-    ("POST /settings/skills/{skill}/vouch", Theirs),
-    ("GET /settings/skills/{skill}/update", Theirs),
-    ("PUT /settings/skills/{skill}/update", Theirs),
-    ("GET /settings/computers", Installer),
-    ("PUT /settings/computers", Installer),
-    ("PUT /settings/computers/{place}/key", Installer),
-    ("DELETE /settings/computers/{place}/key", Installer),
-    ("POST /settings/computers/{place}/test", Installer),
-    ("DELETE /settings/computers/{place}", Installer),
-    ("POST /settings/computers/{place}/files", Installer),
-    ("GET /settings/backups", Installer),
-    ("PUT /settings/backups", Installer),
-    ("POST /settings/backups", Installer),
-    ("DELETE /settings/backups/{backup}", Installer),
-    ("POST /settings/backups/{backup}/download", Installer),
-    ("GET /settings/backups/{backup}/download", Installer),
-    ("GET /settings/privacy", SignedIn),
-    ("PUT /settings/artifacts", Installer),
-    ("POST /settings/privacy/notice", Installer),
-    ("DELETE /settings/privacy/notice", Installer),
-    ("GET /settings/search", SignedIn),
-    ("PUT /settings/search", Installer),
-    ("DELETE /settings/search/key", Installer),
-    ("GET /settings/calls", SignedIn),
-    ("PUT /settings/calls", Installer),
-    ("DELETE /settings/calls", Installer),
-    ("POST /settings/calls/phone", SignedIn),
-    ("PATCH /settings/calls/phone", SignedIn),
-    ("DELETE /settings/calls/phone", SignedIn),
-    ("GET /settings/history", SignedIn),
-    ("GET /settings/history/tools", SignedIn),
-    ("POST /settings/history", SignedIn),
-    ("PATCH /settings/history", SignedIn),
-    ("DELETE /settings/history", SignedIn),
-    ("GET /settings/meetings", SignedIn),
-    ("PUT /settings/meetings", Installer),
-    ("DELETE /settings/meetings", Installer),
-    ("GET /settings/usage", SignedIn),
-    ("PUT /settings/spending-limit", SignedIn),
-    ("POST /settings/pause", SignedIn),
-    ("DELETE /settings/pause", SignedIn),
-    ("GET /settings/models", SignedIn),
-    ("POST /settings/models", SignedIn),
-    ("GET /settings/chatgpt/sign-in", SignedIn),
-    ("POST /settings/chatgpt/sign-in", SignedIn),
-    ("PUT /settings/main-model", SignedIn),
-    ("PUT /settings/backup-model", SignedIn),
-    ("PUT /settings/picture-model", SignedIn),
-    ("PUT /settings/special-models/{specialty}", SignedIn),
-    ("PUT /settings/effort", SignedIn),
-    ("PUT /settings/summaries", SignedIn),
-    ("GET /settings/timezone", SignedIn),
-    ("PUT /settings/timezone", SignedIn),
-    ("GET /settings/approvals", SignedIn),
-    ("PUT /settings/approvals", SignedIn),
-    ("PUT /settings/approval-model", SignedIn),
-    ("POST /settings/approval-rules", SignedIn),
-    ("GET /settings/connections", SignedIn),
-    ("POST /settings/connections", SignedIn),
-    ("GET /settings/connections/apis/new", SignedIn),
-    ("POST /settings/connections/apis/preview", SignedIn),
-    ("POST /settings/connections/apis", SignedIn),
-    ("POST /settings/registered-apps", SignedIn),
-    ("PUT /settings/registered-apps/{registered_app}", Theirs),
-    ("POST /settings/registered-apps/{registered_app}/share", Installer),
-    ("DELETE /settings/registered-apps/{registered_app}", Theirs),
-    ("PUT /settings/composio", Installer),
-    ("DELETE /settings/composio", Installer),
-    ("POST /settings/composio/apps", SignedIn),
-    ("GET /settings/composio/callback", SignedIn),
-    ("GET /nanos/{nano}/watch", Members),
-    ("GET /settings/voice", SignedIn),
-    ("PATCH /settings/voice", SignedIn),
-    ("PUT /settings/voice/model", SignedIn),
-    ("PUT /settings/voice/speaker", SignedIn),
-    ("PUT /settings/voice/live", SignedIn),
-    ("POST /settings/voice/sample", SignedIn),
-    ("POST /nanos/{nano}/readings", Members),
-    ("POST /groups/{group}/readings", Members),
-    ("GET /readings/{reading}/{piece}", Theirs),
-    ("DELETE /readings/{reading}", SignedIn),
-    ("GET /settings/messaging", SignedIn),
-    ("POST /settings/messaging/code", SignedIn),
-    ("PATCH /settings/messaging/account", Theirs),
-    ("DELETE /settings/messaging/account", Theirs),
-    ("PUT /settings/messaging/bot", Installer),
-    ("DELETE /settings/messaging/bot", Installer),
-    ("PUT /settings/messaging/apps/slack", Installer),
-    ("PATCH /settings/messaging/apps/slack", Installer),
-    ("PUT /settings/messaging/apps/whatsapp", Installer),
-    ("PUT /settings/messaging/apps/teams", Installer),
-    ("PUT /settings/messaging/apps/lark", Installer),
-    ("GET /settings/messaging/apps/teams/package", Installer),
-    ("PUT /settings/messaging/apps/sms", Installer),
-    ("DELETE /settings/messaging/apps/{chat_app}", Installer),
-    ("POST /settings/messaging/apps/{chat_app}/code", SignedIn),
-    ("PATCH /settings/messaging/apps/{chat_app}/account", Theirs),
-    ("DELETE /settings/messaging/apps/{chat_app}/account", Theirs),
-    ("PUT /settings/messaging/mailbox", Installer),
-    ("DELETE /settings/messaging/mailbox", Installer),
-    ("POST /settings/messaging/address/code", SignedIn),
-    ("POST /settings/messaging/address", SignedIn),
-    ("PATCH /settings/messaging/address", Theirs),
-    ("DELETE /settings/messaging/address", Theirs),
-    ("DELETE /settings/messaging/address/notes", Theirs),
-    ("POST /settings/messaging/mails/{waiting_mail}", Theirs),
-    ("DELETE /settings/messaging/mails/{waiting_mail}", Theirs),
-    ("GET /settings/login", SignedIn),
-    ("POST /payments/confirm", SignedIn),
-    ("POST /payments/confirm/passkey", SignedIn),
-    ("POST /payments/confirm/passkey/challenge", SignedIn),
-    ("POST /payments/confirm/sso", SignedIn),
-    ("POST /settings/login/confirm", SignedIn),
-    ("POST /settings/login/confirm/passkey", SignedIn),
-    ("POST /settings/login/confirm/passkey/challenge", SignedIn),
-    ("PUT /settings/login/password", SignedIn),
-    ("DELETE /settings/login/devices", SignedIn),
-    ("POST /settings/login/confirm/sso", SignedIn),
-    ("POST /settings/login/sso", SignedIn),
-    ("DELETE /settings/login/sso", SignedIn),
-    ("GET /settings/sso", Installer),
-    ("PUT /settings/sso", Installer),
-    ("DELETE /settings/sso", Installer),
-    ("DELETE /settings/sso/accounts/{sso_account}", Installer),
-    ("POST /settings/sso/required", Installer),
-    ("DELETE /settings/sso/required", Installer),
-    ("POST /settings/passkeys", SignedIn),
-    ("POST /settings/passkeys/challenge", SignedIn),
-    ("PATCH /settings/passkeys/{passkey}", Theirs),
-    ("DELETE /settings/passkeys/{passkey}", Theirs),
-    ("PUT /settings/learning", SignedIn),
-    ("PUT /settings/tidying", SignedIn),
-    ("GET /settings/notifications", SignedIn),
-    ("PUT /settings/notifications", SignedIn),
-    ("POST /settings/notifications/devices", SignedIn),
-    ("DELETE /settings/notifications/devices/{push_subscription}", Theirs),
-    ("POST /api/telegram", Anyone),
-    ("GET /api/whatsapp", Anyone),
-    ("POST /api/whatsapp", Anyone),
-    ("POST /api/teams", Anyone),
-    ("POST /spaces", SignedIn),
-    ("POST /spaces/{space}/memories", Members),
-    ("POST /spaces/{space}/open", Members),
-    ("PATCH /spaces/{space}", Owners),
-    ("POST /spaces/{space}/invites", Owners),
-    ("DELETE /spaces/{space}", Owners),
-    ("DELETE /invites/{space_invite}", Owners),
-    ("PUT /members/{space_member}/owner", Owners),
-    ("DELETE /members/{space_member}", TheirsOrOwners),
-    ("PUT /settings/models/{model_connection}", Theirs),
-    ("POST /settings/models/{model_connection}/test", Theirs),
-    ("DELETE /settings/models/{model_connection}", Theirs),
-    ("PATCH /settings/approval-rules/{approval_rule}", Theirs),
-    ("DELETE /settings/approval-rules/{approval_rule}", Theirs),
-    ("GET /settings/connections/{mcp_server}", Theirs),
-    ("PATCH /settings/connections/{mcp_server}", Theirs),
-    ("PUT /settings/connections/{mcp_server}/tools", Theirs),
-    ("POST /settings/connections/{mcp_server}/sign-in", Theirs),
-    ("POST /settings/connections/{mcp_server}/check", Theirs),
-    ("DELETE /settings/connections/{mcp_server}", Theirs),
-    ("POST /api/webhooks/{webhook}", Anyone),
-    ("POST /api/github/{github}", Anyone),
-    ("GET /oauth/client.json", Anyone),
-    ("GET /auth/callback", Anyone),
-    ("GET /settings/connections/callback", SignedIn),
-    ("GET /{fallback}", Anyone),
-    ("GET /api/{fallback}", Anyone),
+    ("GET /settings/my-computers", SignedIn, Nothing(SHOWS)),
+    ("POST /settings/my-computers/codes", SignedIn, Nothing(A_STEP)),
+    (
+        "PUT /settings/my-computers/{own_computer}",
+        Theirs,
+        Logs(Did::OwnComputerChanged),
+    ),
+    (
+        "DELETE /settings/my-computers/{own_computer}",
+        Theirs,
+        Logs(Did::OwnComputerRemoved),
+    ),
+    ("GET /settings/coding", SignedIn, Nothing(SHOWS)),
+    ("DELETE /settings/coding", SignedIn, Logs(Did::CodingComputerDeleted)),
+    (
+        "GET /settings/coding/terminal",
+        SignedIn,
+        AsIn(Did::CodingTerminalOpened, "coding"),
+    ),
+    ("POST /settings/coding/workplaces", SignedIn, Logs(Did::WorkplaceAdded)),
+    (
+        "PUT /settings/coding/workplaces/{coding_workplace}",
+        Theirs,
+        Logs(Did::WorkplaceChanged),
+    ),
+    (
+        "DELETE /settings/coding/workplaces/{coding_workplace}",
+        Theirs,
+        Logs(Did::WorkplaceDeleted),
+    ),
+    ("GET /settings/keychain", SignedIn, Nothing(SHOWS)),
+    ("POST /settings/keychain", SignedIn, Logs(Did::LoginSaved)),
+    ("PUT /settings/keychain/{saved_login}", Theirs, Logs(Did::LoginChanged)),
+    (
+        "DELETE /settings/keychain/{saved_login}",
+        Theirs,
+        Logs(Did::LoginDeleted),
+    ),
+    ("POST /settings/payment-cards", SignedIn, Logs(Did::CardSaved)),
+    (
+        "PUT /settings/payment-cards/{payment_card}",
+        Theirs,
+        Logs(Did::CardChanged),
+    ),
+    (
+        "DELETE /settings/payment-cards/{payment_card}",
+        Theirs,
+        Logs(Did::CardDeleted),
+    ),
+    ("GET /settings/skills", SignedIn, Nothing(SHOWS)),
+    ("POST /settings/skills", SignedIn, Logs(Did::SkillAdded)),
+    ("GET /settings/skills/new", SignedIn, Nothing(SHOWS)),
+    ("GET /settings/skills/github", SignedIn, Nothing(SHOWS)),
+    (
+        "POST /settings/skills/github",
+        SignedIn,
+        AsIn(Did::SkillAdded, "skills"),
+    ),
+    ("GET /settings/skills/starters/{name}", SignedIn, Nothing(SHOWS)),
+    (
+        "POST /settings/skills/starters/{name}",
+        SignedIn,
+        AsIn(Did::SkillAdded, "skills"),
+    ),
+    ("GET /settings/skills/{skill}", Theirs, Nothing(SHOWS)),
+    (
+        "PUT /settings/skills/{skill}",
+        Theirs,
+        AsIn(Did::SkillChanged, "skills"),
+    ),
+    ("PATCH /settings/skills/{skill}", Theirs, Logs(Did::SkillChanged)),
+    ("DELETE /settings/skills/{skill}", Theirs, Logs(Did::SkillDeleted)),
+    (
+        "POST /settings/skills/{skill}/vouch",
+        Theirs,
+        AsIn(Did::SkillApproved, "skills"),
+    ),
+    ("GET /settings/skills/{skill}/update", Theirs, Nothing(SHOWS)),
+    (
+        "PUT /settings/skills/{skill}/update",
+        Theirs,
+        AsIn(Did::SkillChanged, "skills"),
+    ),
+    ("GET /settings/computers", Installer, Nothing(SHOWS)),
+    ("PUT /settings/computers", Installer, AsIn(Did::PlaceChosen, "places")),
+    (
+        "PUT /settings/computers/{place}/key",
+        Installer,
+        AsIn(Did::PlaceConnected, "places"),
+    ),
+    (
+        "DELETE /settings/computers/{place}/key",
+        Installer,
+        AsIn(Did::PlaceDisconnected, "places"),
+    ),
+    ("POST /settings/computers/{place}/test", Installer, Nothing(A_STEP)),
+    (
+        "DELETE /settings/computers/{place}",
+        Installer,
+        AsIn(Did::PlaceCleared, "places"),
+    ),
+    (
+        "POST /settings/computers/{place}/files",
+        Installer,
+        AsIn(Did::PlaceFilesBrought, "bringing"),
+    ),
+    ("GET /settings/backups", Installer, Nothing(SHOWS)),
+    ("PUT /settings/backups", Installer, Logs(Did::BackupsPlanned)),
+    (
+        "POST /settings/backups",
+        Installer,
+        AsIn(Did::BackupMade, "backup_schedule"),
+    ),
+    (
+        "DELETE /settings/backups/{backup}",
+        Installer,
+        AsIn(Did::BackupDeleted, "backup_schedule"),
+    ),
+    ("POST /settings/backups/{backup}/download", Installer, Nothing(A_STEP)),
+    (
+        "GET /settings/backups/{backup}/download",
+        Installer,
+        AsIn(Did::BackupDownloaded, "backup_schedule"),
+    ),
+    ("GET /settings/activity", SignedIn, Nothing(SHOWS)),
+    ("PUT /settings/activity", Installer, Logs(Did::KeptForChanged)),
+    ("GET /settings/activity/file", SignedIn, Logs(Did::LogDownloaded)),
+    ("GET /settings/privacy", SignedIn, Nothing(SHOWS)),
+    ("PUT /settings/artifacts", Installer, Logs(Did::InstallChanged)),
+    ("POST /settings/privacy/notice", Installer, Nothing(A_STEP)),
+    ("DELETE /settings/privacy/notice", Installer, Nothing(A_STEP)),
+    ("GET /settings/search", SignedIn, Nothing(SHOWS)),
+    ("PUT /settings/search", Installer, Logs(Did::ServiceSetUp)),
+    ("DELETE /settings/search/key", Installer, Logs(Did::ServiceRemoved)),
+    ("GET /settings/calls", SignedIn, Nothing(SHOWS)),
+    ("PUT /settings/calls", Installer, AsIn(Did::ServiceSetUp, "calls")),
+    ("DELETE /settings/calls", Installer, Logs(Did::ServiceRemoved)),
+    (
+        "POST /settings/calls/phone",
+        SignedIn,
+        AsIn(Did::ChatLinked, "incoming_calls"),
+    ),
+    (
+        "PATCH /settings/calls/phone",
+        SignedIn,
+        AsIn(Did::ChatSwitched, "incoming_calls"),
+    ),
+    ("DELETE /settings/calls/phone", SignedIn, Logs(Did::ChatUnlinked)),
+    ("GET /settings/history", SignedIn, Nothing(SHOWS)),
+    ("GET /settings/history/tools", SignedIn, Nothing(SHOWS)),
+    (
+        "POST /settings/history",
+        SignedIn,
+        AsIn(Did::HistoryStarted, "work_history"),
+    ),
+    (
+        "PATCH /settings/history",
+        SignedIn,
+        AsIn(Did::HistoryChanged, "work_history"),
+    ),
+    (
+        "DELETE /settings/history",
+        SignedIn,
+        AsIn(Did::HistoryEnded, "work_history"),
+    ),
+    ("GET /settings/meetings", SignedIn, Nothing(SHOWS)),
+    ("PUT /settings/meetings", Installer, AsIn(Did::ServiceSetUp, "meetings")),
+    ("DELETE /settings/meetings", Installer, Logs(Did::ServiceRemoved)),
+    ("GET /settings/usage", SignedIn, Nothing(SHOWS)),
+    ("PUT /settings/spending-limit", SignedIn, Logs(Did::LimitChanged)),
+    ("POST /settings/pause", SignedIn, Logs(Did::Paused)),
+    ("DELETE /settings/pause", SignedIn, Logs(Did::Resumed)),
+    ("GET /settings/models", SignedIn, Nothing(SHOWS)),
+    ("POST /settings/models", SignedIn, AsIn(Did::ModelConnected, "models")),
+    (
+        "GET /settings/chatgpt/sign-in",
+        SignedIn,
+        AsIn(Did::ModelConnected, "chatgpt"),
+    ),
+    ("POST /settings/chatgpt/sign-in", SignedIn, Nothing(A_STEP)),
+    ("PUT /settings/main-model", SignedIn, Logs(Did::ModelPicked)),
+    ("PUT /settings/backup-model", SignedIn, Logs(Did::ModelPicked)),
+    ("PUT /settings/picture-model", SignedIn, Logs(Did::ModelPicked)),
+    (
+        "PUT /settings/special-models/{specialty}",
+        SignedIn,
+        Logs(Did::ModelPicked),
+    ),
+    ("PUT /settings/effort", SignedIn, Nothing(THEIR_TASTE)),
+    ("PUT /settings/summaries", SignedIn, Nothing(THEIR_TASTE)),
+    ("GET /settings/timezone", SignedIn, Nothing(SHOWS)),
+    ("PUT /settings/timezone", SignedIn, Nothing(THEIR_TASTE)),
+    ("GET /settings/approvals", SignedIn, Nothing(SHOWS)),
+    ("PUT /settings/approvals", SignedIn, Logs(Did::ModeChanged)),
+    ("PUT /settings/approval-model", SignedIn, Logs(Did::ModelPicked)),
+    ("POST /settings/approval-rules", SignedIn, Logs(Did::RuleMade)),
+    ("GET /settings/connections", SignedIn, Nothing(SHOWS)),
+    (
+        "POST /settings/connections",
+        SignedIn,
+        AsIn(Did::AppConnected, "connections"),
+    ),
+    ("GET /settings/connections/apis/new", SignedIn, Nothing(SHOWS)),
+    ("POST /settings/connections/apis/preview", SignedIn, Nothing(A_STEP)),
+    (
+        "POST /settings/connections/apis",
+        SignedIn,
+        AsIn(Did::AppConnected, "apis"),
+    ),
+    (
+        "POST /settings/registered-apps",
+        SignedIn,
+        AsIn(Did::AppRegistered, "registered_apps"),
+    ),
+    (
+        "PUT /settings/registered-apps/{registered_app}",
+        Theirs,
+        AsIn(Did::AppRegistered, "registered_apps"),
+    ),
+    (
+        "POST /settings/registered-apps/{registered_app}/share",
+        Installer,
+        AsIn(Did::InstallChanged, "registered_apps"),
+    ),
+    (
+        "DELETE /settings/registered-apps/{registered_app}",
+        Theirs,
+        Logs(Did::AppRegistrationRemoved),
+    ),
+    (
+        "PUT /settings/composio",
+        Installer,
+        AsIn(Did::ServiceSetUp, "managed_apps"),
+    ),
+    ("DELETE /settings/composio", Installer, Logs(Did::ServiceRemoved)),
+    (
+        "POST /settings/composio/apps",
+        SignedIn,
+        AsIn(Did::AppConnected, "managed_apps"),
+    ),
+    (
+        "GET /settings/composio/callback",
+        SignedIn,
+        AsIn(Did::AppConnected, "managed_apps"),
+    ),
+    ("GET /nanos/{nano}/watch", Members, Nothing(SHOWS)),
+    ("GET /settings/voice", SignedIn, Nothing(SHOWS)),
+    ("PATCH /settings/voice", SignedIn, Nothing(THEIR_TASTE)),
+    ("PUT /settings/voice/model", SignedIn, Logs(Did::ModelPicked)),
+    ("PUT /settings/voice/speaker", SignedIn, Logs(Did::ModelPicked)),
+    ("PUT /settings/voice/live", SignedIn, Logs(Did::ModelPicked)),
+    ("POST /settings/voice/sample", SignedIn, Nothing(THEIR_TASTE)),
+    ("POST /nanos/{nano}/readings", Members, Nothing(THEIR_TASTE)),
+    ("POST /groups/{group}/readings", Members, Nothing(THEIR_TASTE)),
+    ("GET /readings/{reading}/{piece}", Theirs, Nothing(SHOWS)),
+    ("DELETE /readings/{reading}", SignedIn, Nothing(THEIR_TASTE)),
+    ("GET /settings/messaging", SignedIn, Nothing(SHOWS)),
+    ("POST /settings/messaging/code", SignedIn, Nothing(A_STEP)),
+    ("PATCH /settings/messaging/account", Theirs, Logs(Did::ChatSwitched)),
+    ("DELETE /settings/messaging/account", Theirs, Logs(Did::ChatUnlinked)),
+    (
+        "PUT /settings/messaging/bot",
+        Installer,
+        AsIn(Did::ServiceSetUp, "telegram"),
+    ),
+    ("DELETE /settings/messaging/bot", Installer, Logs(Did::ServiceRemoved)),
+    (
+        "PUT /settings/messaging/apps/slack",
+        Installer,
+        AsIn(Did::ServiceSetUp, "slack"),
+    ),
+    (
+        "PATCH /settings/messaging/apps/slack",
+        Installer,
+        AsIn(Did::ServiceSetUp, "slack"),
+    ),
+    (
+        "PUT /settings/messaging/apps/whatsapp",
+        Installer,
+        AsIn(Did::ServiceSetUp, "whatsapp"),
+    ),
+    (
+        "PUT /settings/messaging/apps/teams",
+        Installer,
+        AsIn(Did::ServiceSetUp, "teams"),
+    ),
+    (
+        "PUT /settings/messaging/apps/lark",
+        Installer,
+        AsIn(Did::ServiceSetUp, "lark"),
+    ),
+    ("GET /settings/messaging/apps/teams/package", Installer, Nothing(SHOWS)),
+    (
+        "PUT /settings/messaging/apps/sms",
+        Installer,
+        AsIn(Did::ServiceSetUp, "sms"),
+    ),
+    (
+        "DELETE /settings/messaging/apps/{chat_app}",
+        Installer,
+        Logs(Did::ServiceRemoved),
+    ),
+    (
+        "POST /settings/messaging/apps/{chat_app}/code",
+        SignedIn,
+        Nothing(A_STEP),
+    ),
+    (
+        "PATCH /settings/messaging/apps/{chat_app}/account",
+        Theirs,
+        Logs(Did::ChatSwitched),
+    ),
+    (
+        "DELETE /settings/messaging/apps/{chat_app}/account",
+        Theirs,
+        Logs(Did::ChatUnlinked),
+    ),
+    (
+        "PUT /settings/messaging/mailbox",
+        Installer,
+        AsIn(Did::ServiceSetUp, "mail"),
+    ),
+    (
+        "DELETE /settings/messaging/mailbox",
+        Installer,
+        Logs(Did::ServiceRemoved),
+    ),
+    ("POST /settings/messaging/address/code", SignedIn, Nothing(A_STEP)),
+    (
+        "POST /settings/messaging/address",
+        SignedIn,
+        AsIn(Did::ChatLinked, "mail"),
+    ),
+    ("PATCH /settings/messaging/address", Theirs, Logs(Did::ChatSwitched)),
+    ("DELETE /settings/messaging/address", Theirs, Logs(Did::ChatUnlinked)),
+    ("DELETE /settings/messaging/address/notes", Theirs, Nothing(THEIR_TASTE)),
+    (
+        "POST /settings/messaging/mails/{waiting_mail}",
+        Theirs,
+        AsIn(Did::MailPassedOn, "mail"),
+    ),
+    (
+        "DELETE /settings/messaging/mails/{waiting_mail}",
+        Theirs,
+        Logs(Did::MailDiscarded),
+    ),
+    ("GET /settings/login", SignedIn, Nothing(SHOWS)),
+    ("POST /payments/confirm", SignedIn, Nothing(A_STEP)),
+    ("POST /payments/confirm/passkey", SignedIn, Nothing(A_STEP)),
+    ("POST /payments/confirm/passkey/challenge", SignedIn, Nothing(A_STEP)),
+    ("POST /payments/confirm/sso", SignedIn, Nothing(A_STEP)),
+    ("POST /settings/login/confirm", SignedIn, Nothing(A_STEP)),
+    ("POST /settings/login/confirm/passkey", SignedIn, Nothing(A_STEP)),
+    (
+        "POST /settings/login/confirm/passkey/challenge",
+        SignedIn,
+        Nothing(A_STEP),
+    ),
+    (
+        "PUT /settings/login/password",
+        SignedIn,
+        AsIn(Did::PasswordChanged, "devices"),
+    ),
+    (
+        "DELETE /settings/login/devices",
+        SignedIn,
+        AsIn(Did::LoggedOutElsewhere, "devices"),
+    ),
+    ("POST /settings/login/confirm/sso", SignedIn, Nothing(A_STEP)),
+    ("POST /settings/login/sso", SignedIn, Nothing(A_STEP)),
+    (
+        "DELETE /settings/login/sso",
+        SignedIn,
+        AsIn(Did::SsoDisconnected, "sso"),
+    ),
+    ("GET /settings/sso", Installer, Nothing(SHOWS)),
+    ("PUT /settings/sso", Installer, AsIn(Did::SsoSetUp, "sso")),
+    ("DELETE /settings/sso", Installer, AsIn(Did::SsoTurnedOff, "sso")),
+    (
+        "DELETE /settings/sso/accounts/{sso_account}",
+        Installer,
+        AsIn(Did::SsoEnded, "sso"),
+    ),
+    ("POST /settings/sso/required", Installer, AsIn(Did::SsoRequired, "sso")),
+    (
+        "DELETE /settings/sso/required",
+        Installer,
+        AsIn(Did::SsoNotRequired, "sso"),
+    ),
+    ("POST /settings/passkeys", SignedIn, AsIn(Did::PasskeyAdded, "passkeys")),
+    ("POST /settings/passkeys/challenge", SignedIn, Nothing(A_STEP)),
+    ("PATCH /settings/passkeys/{passkey}", Theirs, Nothing(ONLY_A_NAME)),
+    (
+        "DELETE /settings/passkeys/{passkey}",
+        Theirs,
+        AsIn(Did::PasskeyRemoved, "passkeys"),
+    ),
+    ("PUT /settings/learning", SignedIn, Logs(Did::SettingChanged)),
+    ("PUT /settings/tidying", SignedIn, Logs(Did::SettingChanged)),
+    ("GET /settings/notifications", SignedIn, Nothing(SHOWS)),
+    ("PUT /settings/notifications", SignedIn, Nothing(THEIR_TASTE)),
+    ("POST /settings/notifications/devices", SignedIn, Nothing(THEIR_TASTE)),
+    (
+        "DELETE /settings/notifications/devices/{push_subscription}",
+        Theirs,
+        Nothing(THEIR_TASTE),
+    ),
+    ("POST /api/telegram", Anyone, Nothing(FROM_OUTSIDE)),
+    ("GET /api/whatsapp", Anyone, Nothing(SHOWS)),
+    ("POST /api/whatsapp", Anyone, Nothing(FROM_OUTSIDE)),
+    ("POST /api/teams", Anyone, Nothing(FROM_OUTSIDE)),
+    ("POST /spaces", SignedIn, Logs(Did::SpaceMade)),
+    ("POST /spaces/{space}/memories", Members, Logs(Did::MemoryAdded)),
+    ("POST /spaces/{space}/open", Members, Nothing(THEIR_TASTE)),
+    ("PATCH /spaces/{space}", Owners, Logs(Did::SpaceRenamed)),
+    ("POST /spaces/{space}/invites", Owners, Logs(Did::InviteMade)),
+    ("DELETE /spaces/{space}", Owners, Logs(Did::SpaceDeleted)),
+    ("DELETE /invites/{space_invite}", Owners, Logs(Did::InviteCancelled)),
+    ("PUT /members/{space_member}/owner", Owners, Logs(Did::OwnerMade)),
+    (
+        "DELETE /members/{space_member}",
+        TheirsOrOwners,
+        Logs(Did::MemberRemoved),
+    ),
+    (
+        "PUT /settings/models/{model_connection}",
+        Theirs,
+        AsIn(Did::ModelConnectionChanged, "models"),
+    ),
+    ("POST /settings/models/{model_connection}/test", Theirs, Nothing(A_STEP)),
+    (
+        "DELETE /settings/models/{model_connection}",
+        Theirs,
+        Logs(Did::ModelDisconnected),
+    ),
+    (
+        "PATCH /settings/approval-rules/{approval_rule}",
+        Theirs,
+        Logs(Did::RuleChanged),
+    ),
+    (
+        "DELETE /settings/approval-rules/{approval_rule}",
+        Theirs,
+        Logs(Did::RuleDeleted),
+    ),
+    ("GET /settings/connections/{mcp_server}", Theirs, Nothing(SHOWS)),
+    (
+        "PATCH /settings/connections/{mcp_server}",
+        Theirs,
+        Logs(Did::AppChanged),
+    ),
+    (
+        "PUT /settings/connections/{mcp_server}/tools",
+        Theirs,
+        AsIn(Did::AppToolsRuled, "connections"),
+    ),
+    (
+        "POST /settings/connections/{mcp_server}/sign-in",
+        Theirs,
+        AsIn(Did::AppSignedIn, "connections"),
+    ),
+    ("POST /settings/connections/{mcp_server}/check", Theirs, Nothing(A_STEP)),
+    (
+        "DELETE /settings/connections/{mcp_server}",
+        Theirs,
+        Logs(Did::AppDisconnected),
+    ),
+    ("POST /api/webhooks/{webhook}", Anyone, Nothing(FROM_OUTSIDE)),
+    ("POST /api/github/{github}", Anyone, Nothing(FROM_OUTSIDE)),
+    ("GET /oauth/client.json", Anyone, Nothing(SHOWS)),
+    ("GET /auth/callback", Anyone, AsIn(Did::ModelConnected, "chatgpt")),
+    (
+        "GET /settings/connections/callback",
+        SignedIn,
+        AsIn(Did::AppConnected, "connections"),
+    ),
+    ("GET /{fallback}", Anyone, Nothing(SHOWS)),
+    ("GET /api/{fallback}", Anyone, Nothing(SHOWS)),
     // The framework's own...
-    ("GET /_workflow/resume", Anyone),
-    ("POST /_workflow/resume", Anyone),
+    ("GET /_workflow/resume", Anyone, Nothing(SHOWS)),
+    ("POST /_workflow/resume", Anyone, Nothing(FROM_OUTSIDE)),
 ];
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -1075,6 +1503,10 @@ impl World {
         })
     }
 
+    fn id(&self, name: &str) -> u64 {
+        self.ids.iter().find(|(own, _)| *own == name).expect("one of them").1
+    }
+
     async fn visit(&self, app: &Application, route: &str, visitor: Visitor) -> TestResponse {
         let person = match visitor {
             Visitor::Stranger | Visitor::Viewer | Visitor::Participant | Visitor::Editor | Visitor::Admin => None,
@@ -1088,13 +1520,8 @@ impl World {
         self.ask(app, route, person, visitor.role()).await
     }
 
-    async fn ask(
-        &self,
-        app: &Application,
-        route: &str,
-        person: Option<&User>,
-        guest: Option<GuestRole>,
-    ) -> TestResponse {
+    /// A request to a route, by someone with an account, a guest or nobody.
+    fn request(&self, app: &Application, route: &str, person: Option<&User>, guest: Option<GuestRole>) -> TestRequest {
         let (method, path) = route.split_once(' ').expect("a method and a path");
         let path = path.replace("given/{shared_file}", &format!("given/{}", self.given));
         // Each of them only takes away their own...
@@ -1129,11 +1556,23 @@ impl World {
             Some(person) => request.acting_as(person),
             None => request,
         };
-        let page = self.ids.iter().find(|(name, _)| *name == "{page}").expect("a page").1;
-        let request = match guest {
-            Some(role) => request.cookie("guest", token(page, role)),
+
+        match guest {
+            Some(role) => request.cookie("guest", token(self.id("{page}"), role)),
             None => request,
-        };
+        }
+    }
+
+    async fn ask(
+        &self,
+        app: &Application,
+        route: &str,
+        person: Option<&User>,
+        guest: Option<GuestRole>,
+    ) -> TestResponse {
+        let request = self.request(app, route, person, guest);
+        let (method, path) = route.split_once(' ').expect("a method and a path");
+        let page = self.id("{page}");
 
         match route {
             // Only our own pages may open one. This still isn't a WebSocket, so it ends there...
@@ -1230,7 +1669,7 @@ async fn every_route_says_who_it_is_for(app: Application) {
                 .map(move |method| format!("{} {uri}", method.as_str().expect("a method")))
         })
         .collect();
-    let table: BTreeSet<String> = ROUTES.iter().map(|(route, _)| (*route).to_owned()).collect();
+    let table: BTreeSet<String> = ROUTES.iter().map(|(route, ..)| (*route).to_owned()).collect();
 
     assert_eq!(routes, table);
 }
@@ -1265,7 +1704,7 @@ async fn try_routes(app: &Application, part: usize) -> laravel::Result<()> {
     let _fake = NanoAgent::fake().reply_with(|_| "Done.".to_owned());
     let mut wrong = Vec::new();
 
-    for (route, who) in ROUTES.iter().skip(part).step_by(PARTS) {
+    for (route, who, _) in ROUTES.iter().skip(part).step_by(PARTS) {
         let shut = World::new().await?;
 
         for visitor in VISITORS {
@@ -1328,7 +1767,7 @@ async fn whoever_runs_the_install_gets_in(app: Application) -> laravel::Result<(
     .await?;
     let mut wrong = Vec::new();
 
-    for (route, _) in ROUTES.iter().filter(|(_, who)| *who == Installer) {
+    for (route, ..) in ROUTES.iter().filter(|(_, who, _)| *who == Installer) {
         let status = world.ask(&app, route, Some(&first), None).await.status().as_u16();
 
         // Some lack what it takes, such as a key, but nobody was turned away...
@@ -1353,7 +1792,7 @@ async fn no_page_tells_the_others_what_someone_uses(app: Application) -> laravel
     app.swap(Sandbox::fake());
     let world = World::new().await?;
 
-    for (route, who) in ROUTES {
+    for (route, who, _) in ROUTES {
         if !route.starts_with("GET ") || route.ends_with("/watch") || !matches!(who, SignedIn | Members) {
             continue;
         }
@@ -1405,4 +1844,165 @@ async fn no_page_tells_the_others_what_someone_uses(app: Application) -> laravel
     }
 
     Ok(())
+}
+
+/// What to send so a route does what it's for, after whatever that needs first.
+async fn what_it_takes(route: &str, world: &World) -> laravel::Result<Value> {
+    let id = |name: &str| world.id(name);
+    let space_id = id("{space}");
+    let memory = Memory::find_or_fail(id("{memory}")).await?;
+    let page = Page::find_or_fail(id("{page}")).await?;
+    let routine = Routine::find_or_fail(id("{routine}")).await?;
+    let model = json!({ "connection_id": id("{model_connection}"), "model": "llama" });
+    let workplace = json!({
+        "name": "Shop", "agent": "claude", "repository": "ann/shop", "all_nanos": true, "nano_ids": [],
+        "asks": true, "follows_pulls": false,
+    });
+    let login = json!({
+        "site": "https://private-site.test", "username": "ann", "password": "secret", "without_codes": false,
+        "all_nanos": true, "nano_ids": [], "asks": true,
+    });
+    let card = json!({
+        "name": "Blue", "number": "4242424242424242", "expiry": "04/99", "holder": "Ann", "all_nanos": true,
+        "nano_ids": [],
+    });
+
+    Ok(match route {
+        "POST /nanos" => json!({ "space_id": space_id, "name": "Otto" }),
+        "PATCH /nanos/{nano}" => json!({ "color": "#12ab9f" }),
+        "POST /nanos/{nano}/export" => {
+            let (nano, holder) = (Nano::find_or_fail(id("{nano}")).await?, &world.holder);
+            let draft = nano_files::draft(&nano, holder).await?.expect("something to save");
+
+            json!({ "seen": serde_json::to_value(draft)?["seen"] })
+        }
+        "PUT /nanos/{nano}/model"
+        | "PUT /settings/main-model"
+        | "PUT /settings/backup-model"
+        | "PUT /settings/approval-model" => model,
+        "POST /nanos/{nano}/memories" | "POST /spaces/{space}/memories" => json!({ "text": "Likes oats." }),
+        "PATCH /memories/{memory}" => json!({ "text": "Likes oats.", "seen": memory.text }),
+        "POST /groups" => json!({ "name": "Tea", "nanos": [id("{nano}"), id("{other}")] }),
+        "PATCH /groups/{group}" => json!({ "name": "Tea" }),
+        "POST /nanos/{nano}/routines" => {
+            json!({ "name": "Tea", "instruction": "Say tea.", "when": { "kind": "manual" } })
+        }
+        "PATCH /routines/{routine}" => json!({ "active": false }),
+        "POST /routines/{routine}/vouch" => json!({
+            "name": routine.name, "instruction": routine.instruction, "only_when": [], "github": [], "check": null,
+        }),
+        "PATCH /pages/{page}" => json!({ "title": "Tea" }),
+        "PUT /pages/{page}/link" => json!({ "revision": page.revision, "follows": true }),
+        "POST /pages/{page}/guest-links" => json!({ "role": "viewer" }),
+        "PATCH /guests/{page_guest}" | "PATCH /guest/{page}/guests/{guest}" => json!({ "role": "participant" }),
+        "POST /guest/{page}/links" | "PUT /pages/{page}/nanos/{other}" => json!({ "role": "participant" }),
+        "PUT /pages/{page}/guest-limit" => json!({ "messages_a_day": 5 }),
+        "POST /spaces" | "PATCH /spaces/{space}" => json!({ "name": "The garden" }),
+        "DELETE /spaces/{space}" => json!({ "name": "The house" }),
+        "POST /settings/skills" => json!({ "name": "Tea", "description": "How to make tea", "steps": "Boil water." }),
+        "PATCH /settings/skills/{skill}" => json!({ "active": false }),
+        "PUT /settings/learning" => json!({ "learn": false }),
+        "PUT /settings/tidying" => json!({ "tidy": false }),
+        "PUT /settings/activity" => json!({ "kept_for": "forever" }),
+        "PUT /settings/spending-limit" => json!({ "limit": 5.0 }),
+        "PUT /settings/backups" => json!({ "enabled": true, "days": [1], "time": "03:00", "keep": 3 }),
+        "PUT /settings/approvals" => json!({ "mode": "ask" }),
+        "POST /settings/approval-rules" => json!({ "kind": "tool", "value": "write_file", "effect": "ask" }),
+        "PATCH /settings/approval-rules/{approval_rule}" => json!({ "effect": "allow" }),
+        "PUT /settings/artifacts" => json!({ "loads_libraries": false }),
+        "POST /settings/coding/workplaces" | "PUT /settings/coding/workplaces/{coding_workplace}" => workplace,
+        "PUT /settings/my-computers/{own_computer}" => {
+            json!({ "name": "Laptop", "all_nanos": true, "nano_ids": [], "asks": true })
+        }
+        "POST /settings/keychain" | "PUT /settings/keychain/{saved_login}" => login,
+        "POST /settings/payment-cards" | "PUT /settings/payment-cards/{payment_card}" => card,
+        "PUT /settings/search" => json!({ "service": "keenable" }),
+        "PATCH /settings/messaging/account"
+        | "PATCH /settings/messaging/apps/{chat_app}/account"
+        | "PATCH /settings/messaging/address" => json!({ "nano_id": id("{other}") }),
+        "PATCH /settings/connections/{mcp_server}" => json!({ "name": "Notes" }),
+        _ => json!({}),
+    })
+}
+
+#[laravel::test]
+async fn every_route_logs_what_it_says(app: Application) -> laravel::Result<()> {
+    let _disk = storage::fake("local")?;
+    storage::disk("local")?.put(FILE, "Hi").await?;
+    let sandbox = app.swap(Sandbox::fake());
+    let _fake = NanoAgent::fake().reply_with(|_| "Done.".to_owned());
+    let first = User::factory().create().await?;
+    let mut wrong = Vec::new();
+
+    for (route, who, logged) in ROUTES {
+        let Logs(did) = *logged else { continue };
+        let world = World::new().await?;
+        sandbox.write_file("any", "a.txt", b"Hi").await?;
+        let (method, _) = route.split_once(' ').expect("a method and a path");
+        let (person, guest) = match who {
+            Installer => (Some(&first), None),
+            Owners | TheirsOrOwners => (Some(&world.owner), None),
+            Guests | Participants | Editors | Admins => (None, Some(GuestRole::Admin)),
+            _ => (Some(&world.holder), None),
+        };
+        for person in [&world.holder, &world.owner] {
+            spaces::open(person, world.id("{space}")).await?;
+        }
+        let before = AuditEntry::query().max(AuditEntry::id).await?.unwrap_or(0);
+        let sent = what_it_takes(route, &world).await?;
+        let request = world.request(&app, route, person, guest);
+        let answer = if method == "GET" {
+            request.await
+        } else {
+            request.json(sent).await
+        };
+        let entries = AuditEntry::query().filter(AuditEntry::id.gt(before)).get().await?;
+        let by = person.map(|person| person.id);
+
+        for entry in &entries {
+            let words = format!("{:?}{:?}{:?}", entry.tool, entry.site, entry.detail);
+
+            // All that was sent, and what there was before...
+            for written in [
+                "Tea", "tea", "Otto", "garden", "house", "rivate", "secret", "4242", "ann", "a-key",
+            ] {
+                assert!(!words.contains(written), "{route} keeps {words}");
+            }
+        }
+
+        if !entries.iter().any(|entry| entry.did == did && entry.user_id == by) {
+            let found: Vec<_> = entries.iter().map(|entry| (entry.did, entry.user_id)).collect();
+            let errors = answer.text().chars().take(300).collect::<String>();
+            wrong.push(format!("{route}: {} {found:?} {errors}", answer.status()));
+        }
+    }
+
+    assert!(wrong.is_empty(), "{wrong:#?}");
+
+    Ok(())
+}
+
+#[test]
+fn every_kind_of_entry_is_caused_by_a_test() {
+    let folder = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests");
+    let elsewhere = ROUTES.iter().filter_map(|(_, _, logged)| match logged {
+        AsIn(did, file) => Some((*did, *file)),
+        _ => None,
+    });
+
+    for (did, file) in elsewhere.chain(CAUSED_ELSEWHERE.iter().copied()) {
+        let tests = std::fs::read_to_string(folder.join(format!("{file}.rs"))).expect("the tests");
+        assert!(
+            tests.contains(&format!("Did::{did:?}")),
+            "tests/{file}.rs doesn't look for {did:?}"
+        );
+    }
+
+    for did in Did::ALL {
+        let is_caused = ROUTES
+            .iter()
+            .any(|(_, _, logged)| matches!(logged, Logs(other) | AsIn(other, _) if other == did))
+            || CAUSED_ELSEWHERE.iter().any(|(other, _)| other == did);
+        assert!(is_caused, "nothing causes {did:?}");
+    }
 }

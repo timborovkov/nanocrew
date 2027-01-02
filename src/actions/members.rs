@@ -10,11 +10,11 @@ use serde::Serialize;
 use crate::actions::delegation::{self, Aftermath};
 use crate::actions::devices::Login;
 use crate::actions::{
-    artifact_data, artifact_problems, chat_apps, chat_reads, guests, mail, message_queue, nanos, own_computers, pins,
-    push, routines, runs, spaces, tailnets, tasks, telegram, uploads,
+    artifact_data, artifact_problems, audit, chat_apps, chat_reads, guests, mail, message_queue, nanos, own_computers,
+    pins, push, routines, runs, spaces, tailnets, tasks, telegram, uploads,
 };
 use crate::models::{
-    Group, List, Memory, Nano, NanoChoice, Person, Role, Routine, Space, SpaceInvite, SpaceMember, User,
+    About, Did, Group, List, Memory, Nano, NanoChoice, Person, Role, Routine, Space, SpaceInvite, SpaceMember, User,
 };
 use crate::services::feed::Feed;
 use crate::services::runner::Runner;
@@ -74,6 +74,8 @@ pub async fn add(user: &User, space_id: u64) -> laravel::Result<()> {
         role: Role::Member,
     })
     .await?;
+
+    audit::by(user, Did::Joined).in_space(space_id).save().await?;
 
     spaces::open(user, space_id).await
 }
@@ -186,6 +188,13 @@ pub async fn remove(member: &SpaceMember, by: impl Into<Person>) -> laravel::Res
         own_computers::leave(person, &nanos).await?;
         leave_nobody_homeless(person).await?;
 
+        let entry = if person == by {
+            audit::by(by, Did::Left)
+        } else {
+            audit::by(by, Did::MemberRemoved).about(About::User, person.id())
+        };
+        entry.in_space(space_id).save().await?;
+
         Ok(Some((nanos, aftermath)))
     })
     .await?;
@@ -235,6 +244,8 @@ pub async fn delete_space(space: &Space, by: impl Into<Person>) -> laravel::Resu
             leave_nobody_homeless(*member).await?;
         }
 
+        audit::by(by, Did::SpaceDeleted).save().await?;
+
         Ok(Some((aftermath, members)))
     })
     .await?;
@@ -277,7 +288,7 @@ pub async fn clear_deleted(runner: Inject<Runner>, sandbox: Inject<Sandbox>) -> 
                 continue;
             };
 
-            if let Err(error) = nanos::retire(nano, &sandbox, false).await {
+            if let Err(error) = nanos::retire(nano, &sandbox, false, None).await {
                 laravel::report(error);
             }
         }
@@ -292,6 +303,7 @@ pub async fn clear_deleted(runner: Inject<Runner>, sandbox: Inject<Sandbox>) -> 
 
             Group::query().filter(Group::space_id.eq(space.id)).delete().await?;
             Memory::query().filter(Memory::space_id.eq(space.id)).delete().await?;
+            audit::space_goes(space.id).await?;
             Space::query().filter(Space::id.eq(space.id)).delete().await?;
 
             Ok(true)

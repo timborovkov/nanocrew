@@ -655,7 +655,7 @@ async fn undoing_a_move_out_of_done_keeps_who_did_it(app: Application) -> larave
         .json(json!({}))
         .await
         .assert_redirect();
-    nanos::retire(home.nano.clone(), &sandbox, false).await?;
+    nanos::retire(home.nano.clone(), &sandbox, false, None).await?;
 
     let shown = async || {
         let page = home.look(&app, ann, "").await;
@@ -710,7 +710,7 @@ async fn a_deleted_nano_leaves_its_tasks_free(app: Application) -> laravel::Resu
     assert!(matches!(more, Err(Refused::Part("doer", _))));
 
     let name = home.nano.name.clone();
-    nanos::retire(home.nano.clone(), &sandbox, false).await?;
+    nanos::retire(home.nano.clone(), &sandbox, false, None).await?;
     assert_eq!(fresh(&task).await?.doer_nano_id, None);
     let last = history(&task).await?.pop().expect("a line");
     assert_eq!(
@@ -816,7 +816,7 @@ async fn open_boards_hear_when_someone_is_gone(_app: Application) -> laravel::Re
     heard_among_others(&mut bens, home.space).await?;
 
     let mut bens = feed.follow(&home.ben).await?;
-    nanos::retire(home.nano.clone(), &Sandbox::fake(), false).await?;
+    nanos::retire(home.nano.clone(), &Sandbox::fake(), false, None).await?;
     heard_among_others(&mut bens, home.space).await?;
 
     Ok(())

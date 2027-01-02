@@ -2,9 +2,9 @@ use app::actions::approvals::{self, Gate};
 use app::actions::nanos::open_conversation;
 use app::actions::{chats, keychain, runs};
 use app::ai::{Abilities, NanoAgent};
-use app::models::{ApprovalMode, Nano, Run, RunStatus, SavedLogin, Trigger, User};
+use app::models::{ApprovalMode, Did, Nano, Run, RunStatus, SavedLogin, Trigger, User};
 use app::services::sandbox::{Browser, Page, Sandbox, ScreenOf, Secret};
-use app::testing::{owner, settle};
+use app::testing::{is_logged, owner, settle};
 use laravel::ai::{self, Agent, Reply};
 use laravel::crypt::{decrypt_string, encrypt_string};
 use laravel::model::{create, update};
@@ -456,6 +456,7 @@ async fn a_nano_asks_for_a_login_and_goes_on_with_it(app: Application) -> larave
         assert_eq!(status(&nano).await?, RunStatus::Waiting, "{mode:?}");
         assert_eq!(sandbox.typed_secrets().len(), 2);
     }
+    assert!(is_logged(Did::LoginGiven).await?);
 
     Ok(())
 }

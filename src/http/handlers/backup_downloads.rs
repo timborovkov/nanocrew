@@ -4,10 +4,11 @@ use laravel::prelude::*;
 use laravel::session::Session;
 use laravel::task;
 
+use crate::actions::audit;
 use crate::actions::backups as files;
 use crate::actions::confirmations::{self, Confirmation, Purpose};
 use crate::http::handlers::backups;
-use crate::models::{InstallPolicy, User};
+use crate::models::{Did, InstallPolicy, User};
 
 /// A backup holds the key to everything, so being logged in isn't enough to take one away.
 #[laravel::input]
@@ -46,6 +47,8 @@ pub async fn show(
     let file = name.clone();
     let path = task::spawn_blocking(move || files::find(&file)).await??;
     let path = path.ok_or_else(|| laravel::abort(404))?;
+
+    audit::by(&user, Did::BackupDownloaded).save().await?;
 
     Ok(File::download(path)
         .name(name)

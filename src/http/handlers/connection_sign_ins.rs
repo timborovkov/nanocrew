@@ -4,13 +4,14 @@ use laravel::prelude::*;
 use laravel::url;
 
 use crate::actions::apis;
+use crate::actions::audit;
 use crate::actions::connections::{self, NewServer};
 use crate::actions::devices::Login;
 use crate::actions::sign_ins::{self, Failed, Origin, Purpose, TypedClient};
 use crate::actions::work_history;
 use crate::http::handlers::connections::{self as pages, no_way_in, refused};
 use crate::http::handlers::{managed_apps, work_histories};
-use crate::models::{McpServer, McpServerPolicy, ServerKind, SignIn, User};
+use crate::models::{About, Did, McpServer, McpServerPolicy, ServerKind, SignIn, User};
 use crate::services::addresses::Address;
 use crate::services::apps;
 use crate::services::mcp::Credential;
@@ -89,6 +90,11 @@ pub async fn store(
     }
 
     connections::replace_secret(&mcp_server, &Login::of(&session), &secret).await?;
+    audit::by(&user, Did::AppSignedIn)
+        .about(About::Connection, mcp_server.id)
+        .save()
+        .await?;
+
     check_again(mcp_server.id).await
 }
 
@@ -152,6 +158,11 @@ pub async fn show(
             user.authorize(McpServerPolicy::manage, &server).await?;
 
             sign_ins::replace(&server, &Login::of(&session), &address, grant).await?;
+            audit::by(&user, Did::AppSignedIn)
+                .about(About::Connection, server.id)
+                .save()
+                .await?;
+
             check_again(server.id).await
         }
     }

@@ -4,11 +4,12 @@ use std::time::Duration;
 use app::actions::chat_apps::{accounts, setup};
 use app::actions::nanos::open_conversation;
 use app::ai::NanoAgent;
-use app::models::{ChatAccount, ChatApp, ChatKind, ChatOutgoing, Nano, Run, Trigger, User};
+use app::models::{ChatAccount, ChatApp, ChatKind, ChatOutgoing, Did, Nano, Run, Trigger, User};
 use app::services::chat_apps::Keys;
 use app::services::runner::Runner;
 use app::services::sandbox::Sandbox;
 use app::services::teams::Keys as TeamsKeys;
+use app::testing::is_logged;
 use aws_lc_rs::rand::SystemRandom;
 use aws_lc_rs::rsa::KeySize;
 use aws_lc_rs::signature::{KeyPair, RSA_PKCS1_SHA256, RsaKeyPair};
@@ -285,6 +286,7 @@ async fn whoever_installed_it_sets_up_teams(app: Application) -> laravel::Result
         .acting_as(&other)
         .await
         .assert_not_found();
+    assert!(is_logged(Did::ServiceSetUp).await?);
 
     Ok(())
 }

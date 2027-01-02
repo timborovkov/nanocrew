@@ -80,6 +80,17 @@ The owner chooses Ask, Auto or Never ask, and rules for single tools and sites. 
 - Work for another nano follows the strictest mode of everyone who asked. Otherwise a nano that must ask first could get around that by asking a trusted one.
 - A nano that manages others can't make one with looser approvals than its own. What it writes into another's instructions stays marked as a nano's words, so it never passes for something the owner said.
 
+## The activity log
+
+`audit_entries` says who did what and who allowed it. [The guide](activity.md) says what's in it, and [the rules](rules/activity-log.md) how to add to it.
+
+- It holds numbers and our own words, and no texts. So nothing has to be taken out of it when a chat is deleted, and it can be kept for longer. Names are looked up when someone reads it, as far as they may see them. That way a name someone took back is gone here too. Only a deleted nano leaves its name, or nobody could tell which one it was.
+- A nano's calls come from the gate that every tool starts with (`actions::approvals`), and not from the tools. So a new tool can't forget it. The entry is saved before the tool does anything, since a crash afterwards may leave something done. It doesn't say whether it worked.
+- `calls::allowed_by` finds out who let a call through by asking `Standing::decide` again, without the rules or without the mode. Otherwise every branch in there would have to say why, and a new one could say the wrong thing.
+- What people do is logged by the handler or the action that does it. A middleware could only see addresses, and would miss what comes in through a chat app or a command.
+- A trigger in the database refuses to change an entry. It can't stop someone who has the database file, and the guide says so.
+- Deleting a nano or an account leaves its numbers without anything behind them, so there are no foreign keys. Deleting a space deletes its entries by hand (`audit::space_goes`).
+
 ## Tools on demand
 
 All that's known about a tool goes to the model in each step. So a nano gets those that most chats need, and only the names of the others, which it looks up with `find_tools` (`ai::tool_catalog`). What it found or used comes with its next step and stays, after the tools it always has, so what's before that stays in the provider's cache.

@@ -4,10 +4,11 @@ use laravel::session::Session;
 use laravel::validation::invalid;
 use serde_json::{Value, json};
 
+use crate::actions::audit;
 use crate::actions::devices::Login;
 use crate::actions::invites;
 use crate::http::handlers::invites as invited;
-use crate::models::{Space, SpaceInvite, SpaceInvitePolicy, SpacePolicy, User};
+use crate::models::{Did, Space, SpaceInvite, SpaceInvitePolicy, SpacePolicy, User};
 
 /// How many invites one person can have sent by email in a day.
 const EMAILS_A_DAY: u32 = 20;
@@ -53,13 +54,18 @@ pub async fn store(
         None => false,
     };
 
+    audit::by(&user, Did::InviteMade).in_space(space.id).save().await?;
+
     Ok(Json(json!({ "id": id, "link": link, "sent": sent })))
 }
 
 pub async fn destroy(Authenticated(user): Authenticated<User>, invite: SpaceInvite) -> laravel::Result<Redirect> {
     user.authorize(SpaceInvitePolicy::own, &invite).await?;
 
+    let space_id = invite.space_id;
     invites::cancel(invite).await?;
+
+    audit::by(&user, Did::InviteCancelled).in_space(space_id).save().await?;
 
     Ok(Redirect::back())
 }

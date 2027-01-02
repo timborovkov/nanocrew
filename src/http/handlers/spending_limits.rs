@@ -1,9 +1,10 @@
 use laravel::prelude::*;
 use laravel::session::Session;
 
+use crate::actions::audit;
 use crate::actions::devices::Login;
 use crate::actions::spending;
-use crate::models::User;
+use crate::models::{Did, User};
 
 #[laravel::input]
 #[validate(authenticated)]
@@ -19,6 +20,8 @@ pub async fn update(
     Valid(input): Valid<ChosenLimit>,
 ) -> laravel::Result<Redirect> {
     spending::limit(&user, &Login::of(&session), input.limit).await?;
+
+    audit::by(&user, Did::LimitChanged).save().await?;
 
     Ok(Redirect::back())
 }

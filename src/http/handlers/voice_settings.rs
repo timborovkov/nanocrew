@@ -6,10 +6,10 @@ use laravel::validation::{Sometimes, invalid};
 
 use crate::actions::devices::Login;
 use crate::actions::welcome::Step;
-use crate::actions::{live_voice, voice};
+use crate::actions::{audit, live_voice, voice};
 use crate::http::handlers::model_choices::{ModelChoice, read};
 use crate::http::handlers::welcome;
-use crate::models::{Listens, Provider, Speaks, User};
+use crate::models::{Did, Listens, Provider, Speaks, User};
 use crate::services::voice::Part;
 
 /// Only what changed is sent.
@@ -101,6 +101,11 @@ pub async fn model(
     let picked = picked.map(|(connection, id)| (connection.id, id));
     voice::pick(&user, &Login::of(&session), picked).await?;
 
+    audit::by(&user, Did::ModelPicked)
+        .detail("model that listens")
+        .save()
+        .await?;
+
     Ok(back(&headers))
 }
 
@@ -130,6 +135,11 @@ pub async fn speaker(
     let picked = picked.as_ref().map(|(connection, id)| (connection, id.clone()));
     voice::pick_speaker(&user, &Login::of(&session), picked).await?;
 
+    audit::by(&user, Did::ModelPicked)
+        .detail("model that speaks")
+        .save()
+        .await?;
+
     Ok(back(&headers))
 }
 
@@ -151,6 +161,11 @@ pub async fn live(
 
     let picked = picked.map(|(connection, id)| (connection.id, id));
     live_voice::pick(&user, &Login::of(&session), picked).await?;
+
+    audit::by(&user, Did::ModelPicked)
+        .detail("model for live talks")
+        .save()
+        .await?;
 
     Ok(back(&headers))
 }

@@ -2,10 +2,11 @@ use laravel::prelude::*;
 use laravel::session::Session;
 use laravel::validation::invalid;
 
+use crate::actions::audit;
 use crate::actions::devices::Login;
 use crate::actions::payment_cards::{self, Access, BadCard, Typed};
 use crate::http::handlers::saved_logins;
-use crate::models::{PaymentCard, PaymentCardPolicy, User};
+use crate::models::{About, Did, PaymentCard, PaymentCardPolicy, User};
 
 #[laravel::input]
 #[validate(authenticated)]
@@ -56,10 +57,14 @@ pub async fn store(
         nano_ids: &input.nano_ids,
     };
 
-    saved(payment_cards::add(&user, &Login::of(&session), &typed, &access).await?)
+    let page = saved(payment_cards::add(&user, &Login::of(&session), &typed, &access).await?)?;
+    audit::by(&user, Did::CardSaved).save().await?;
+
+    Ok(page)
 }
 
 pub async fn update(
+    Authenticated(user): Authenticated<User>,
     payment_card: PaymentCard,
     session: Session,
     Valid(input): Valid<EditCard>,
@@ -75,13 +80,25 @@ pub async fn update(
         nano_ids: &input.nano_ids,
     };
 
-    saved(payment_cards::change(&payment_card, &Login::of(&session), &typed, &access).await?)
+    let page = saved(payment_cards::change(&payment_card, &Login::of(&session), &typed, &access).await?)?;
+    audit::by(&user, Did::CardChanged)
+        .about(About::PaymentCard, payment_card.id)
+        .save()
+        .await?;
+
+    Ok(page)
 }
 
 pub async fn destroy(Authenticated(user): Authenticated<User>, payment_card: PaymentCard) -> laravel::Result<Redirect> {
     user.authorize(PaymentCardPolicy::manage, &payment_card).await?;
 
+    let id = payment_card.id;
     payment_cards::remove(payment_card).await?;
+
+    audit::by(&user, Did::CardDeleted)
+        .about(About::PaymentCard, id)
+        .save()
+        .await?;
 
     Ok(redirect!(saved_logins::index))
 }

@@ -5,8 +5,8 @@ use laravel::validation::invalid;
 
 use crate::actions::devices::Login;
 use crate::actions::keychain::{self, Access, BadLogin, Typed};
-use crate::actions::{payment_cards, spaces};
-use crate::models::{SavedLogin, SavedLoginPolicy, User};
+use crate::actions::{audit, payment_cards, spaces};
+use crate::models::{About, Did, SavedLogin, SavedLoginPolicy, User};
 
 #[laravel::input]
 #[validate(authenticated)]
@@ -73,10 +73,14 @@ pub async fn store(
         asks: input.asks,
     };
 
-    saved(keychain::add(&user, &Login::of(&session), &typed, &access).await?)
+    let page = saved(keychain::add(&user, &Login::of(&session), &typed, &access).await?)?;
+    audit::by(&user, Did::LoginSaved).save().await?;
+
+    Ok(page)
 }
 
 pub async fn update(
+    Authenticated(user): Authenticated<User>,
     saved_login: SavedLogin,
     session: Session,
     Valid(input): Valid<EditLogin>,
@@ -94,13 +98,25 @@ pub async fn update(
         asks: input.asks,
     };
 
-    saved(keychain::change(&saved_login, &Login::of(&session), &typed, &access).await?)
+    let page = saved(keychain::change(&saved_login, &Login::of(&session), &typed, &access).await?)?;
+    audit::by(&user, Did::LoginChanged)
+        .about(About::SavedLogin, saved_login.id)
+        .save()
+        .await?;
+
+    Ok(page)
 }
 
 pub async fn destroy(Authenticated(user): Authenticated<User>, saved_login: SavedLogin) -> laravel::Result<Redirect> {
     user.authorize(SavedLoginPolicy::manage, &saved_login).await?;
 
+    let id = saved_login.id;
     keychain::remove(saved_login).await?;
+
+    audit::by(&user, Did::LoginDeleted)
+        .about(About::SavedLogin, id)
+        .save()
+        .await?;
 
     Ok(redirect!(index))
 }

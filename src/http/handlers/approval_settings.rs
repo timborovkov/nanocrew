@@ -4,8 +4,8 @@ use laravel::prelude::*;
 use laravel::session::Session;
 
 use crate::actions::devices::Login;
-use crate::actions::{approvals, models};
-use crate::models::{ApprovalMode, User};
+use crate::actions::{approvals, audit, models};
+use crate::models::{ApprovalMode, Did, User};
 use crate::services::approvals::tools;
 use crate::services::feed::Feed;
 
@@ -45,6 +45,11 @@ pub async fn update(
         })
         .await?;
     feed.person_changed(&user);
+
+    audit::by(&user, Did::ModeChanged)
+        .detail(audit::mode(Some(input.mode)))
+        .save()
+        .await?;
 
     Ok(redirect!(index))
 }

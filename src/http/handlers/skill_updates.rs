@@ -3,10 +3,11 @@ use laravel::prelude::*;
 use laravel::session::Session;
 
 use super::skills::{refuse, saved};
+use crate::actions::audit;
 use crate::actions::devices::Login;
 use crate::actions::skill_imports::{self, Looked, Preview, Problem};
 use crate::actions::skills::{self, Author, Contents, Source};
-use crate::models::{Skill, SkillPolicy, User};
+use crate::models::{About, Did, Skill, SkillPolicy, User};
 
 #[laravel::input]
 #[validate(authorize(SkillPolicy::manage, route))]
@@ -46,7 +47,12 @@ async fn latest(skill: Skill, source: Source) -> laravel::Result<Looked> {
 }
 
 /// Take over the version its owner just saw.
-pub async fn update(skill: Skill, session: Session, Valid(input): Valid<NewVersion>) -> laravel::Result<Redirect> {
+pub async fn update(
+    Authenticated(user): Authenticated<User>,
+    skill: Skill,
+    session: Session,
+    Valid(input): Valid<NewVersion>,
+) -> laravel::Result<Redirect> {
     let source = Source {
         revision: input.revision,
         ..source(&skill)?
@@ -75,6 +81,11 @@ pub async fn update(skill: Skill, session: Session, Valid(input): Valid<NewVersi
             })
             .await?,
     )?;
+
+    audit::by(&user, Did::SkillChanged)
+        .about(About::Skill, skill.id)
+        .save()
+        .await?;
 
     Ok(Redirect::to(format!("/settings/skills/{}", skill.id)))
 }

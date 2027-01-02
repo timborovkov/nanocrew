@@ -3,6 +3,7 @@ pub mod artifact_comment;
 pub mod artifact_entry;
 pub mod artifact_problem;
 pub mod artifact_setting;
+mod audit_entry;
 pub mod awaited_command;
 mod backup;
 pub mod block;
@@ -74,6 +75,7 @@ pub use artifact_comment::{ArtifactComment, ArtifactCommentPolicy, Author, Spot}
 pub use artifact_entry::ArtifactEntry;
 pub use artifact_problem::{ArtifactProblem, ProblemKind};
 pub use artifact_setting::ArtifactSetting;
+pub use audit_entry::{About, Area, AuditEntry, AuditSetting, Decision, Did, KeptFor};
 pub use awaited_command::AwaitedCommand;
 pub use backup::{BackupRun, BackupSchedule, BackupStatus, NanoFiles};
 pub use block::{Block, BlockKind, Card, ChartKind, Checked, NewBlock, PictureSource, Series, Tone};

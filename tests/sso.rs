@@ -9,7 +9,8 @@ use std::time::Duration;
 
 use app::actions::push::{self, Notice};
 use app::actions::{devices, invites, spaces, sso};
-use app::models::{Device, PushMessage, PushSubscription, SsoAccount, SsoSetting, User};
+use app::models::{Device, Did, PushMessage, PushSubscription, SsoAccount, SsoSetting, User};
+use app::testing::is_logged;
 use base64::Engine as _;
 use base64::prelude::BASE64_URL_SAFE_NO_PAD;
 use browser::Browser;
@@ -527,6 +528,7 @@ async fn someone_without_a_password_can_choose_one(app: Application) -> laravel:
     ann.post("/settings/login/confirm/sso", json!({}))
         .await
         .assert_invalid(&["sso"]);
+    assert!(is_logged(Did::SsoDisconnected).await?);
 
     Ok(())
 }
@@ -587,6 +589,8 @@ async fn it_can_be_the_only_way_in(app: Application) -> laravel::Result<()> {
     provider.change().is_down = true;
     app.command("stop-requiring-sso").await.assert_successful();
     Browser::new(&app).post("/login", right).await.assert_redirect_to("/");
+    assert!(is_logged(Did::SsoRequired).await?);
+    assert!(is_logged(Did::SsoNotRequired).await?);
 
     Ok(())
 }
@@ -726,6 +730,8 @@ async fn only_the_installer_connects_a_provider(app: Application) -> laravel::Re
     hers.delete(REQUIRED).await.assert_redirect();
     hers.delete(SETTINGS).await.assert_redirect();
     Browser::new(&app).post(START, json!({})).await.assert_not_found();
+    assert!(is_logged(Did::SsoSetUp).await?);
+    assert!(is_logged(Did::SsoTurnedOff).await?);
 
     Ok(())
 }
@@ -834,6 +840,7 @@ async fn someone_with_a_new_account_there_can_connect_it(app: Application) -> la
     // The old password is over...
     later.post("/login", password).await.assert_invalid(&["email"]);
     app.command("reset-password nobody@example.com").await.assert_failed();
+    assert!(is_logged(Did::SsoEnded).await?);
 
     Ok(())
 }
@@ -868,6 +875,7 @@ async fn a_password_alone_never_replaces_what_is_connected(app: Application) -> 
     here.delete(REQUIRED).await.assert_redirect();
     here.delete(CONNECT).await.assert_redirect();
     here.post(REQUIRED, json!({})).await.assert_invalid(&["required"]);
+    assert!(is_logged(Did::SsoConnected).await?);
 
     Ok(())
 }

@@ -8,14 +8,14 @@ use app::actions::telegram::{accounts, bots, inbox, replies};
 use app::actions::{chats, goals, groups, members, nano_choices, page_links, routine_runs, routines, runs, skills};
 use app::ai::NanoAgent;
 use app::models::{
-    ApprovalMode, Exchange, ExchangeStatus, FieldKind, Goal, GoalStatus, McpServer, McpTool, MessageRequest,
+    ApprovalMode, Did, Exchange, ExchangeStatus, FieldKind, Goal, GoalStatus, McpServer, McpTool, MessageRequest,
     ModelConnection, Nano, Page, Provider, Question, QuestionStatus, Record, Run, RunStatus, ServerKind, Skill,
     SpaceMember, TelegramAccount, TelegramBot, TelegramOutgoing, Trigger, User,
 };
 use app::services::api::Operation;
 use app::services::runner::Runner;
 use app::services::sandbox::{self, Sandbox};
-use app::testing::{hand_off, join, owner, settle, space_of};
+use app::testing::{hand_off, is_logged, join, owner, settle, space_of};
 use laravel::ai::{Agent, Reply};
 use laravel::crypt::encrypt_string;
 use laravel::db::{self, Json};
@@ -3035,6 +3035,7 @@ async fn only_the_installs_owner_sets_up_the_bot(app: Application) -> laravel::R
         .await
         .assert_redirect();
     assert_eq!(TelegramBot::query().count().await?, 0);
+    assert!(is_logged(Did::ServiceSetUp).await?);
 
     Ok(())
 }

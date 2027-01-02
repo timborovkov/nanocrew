@@ -2,9 +2,10 @@
 mod support;
 
 use app::actions::connections;
-use app::models::{McpServer, RegisteredApp, User};
+use app::models::{Did, McpServer, RegisteredApp, User};
 use app::services::mcp::Failure;
 use app::services::registrars::{Registrar, Registrars};
+use app::testing::is_logged;
 use base64::prelude::{BASE64_STANDARD, Engine};
 use laravel::http::client::reqwest::Url;
 use laravel::testing::TestResponse;
@@ -317,6 +318,7 @@ async fn someones_own_app_is_only_for_them(app: Application) -> laravel::Result<
     // It goes with them.
     guest.delete().await?;
     assert_eq!(RegisteredApp::query().count().await?, 0);
+    assert!(is_logged(Did::AppRegistered).await?);
 
     Ok(())
 }
@@ -346,6 +348,7 @@ async fn their_own_app_can_become_everyones(app: Application) -> laravel::Result
     register(&app, &runner, true).await.assert_redirect();
     let shared = RegisteredApp::query().filter(RegisteredApp::user_id.is_null());
     assert_eq!(shared.count().await?, 1);
+    assert!(is_logged(Did::InstallChanged).await?);
 
     Ok(())
 }
@@ -426,6 +429,7 @@ async fn a_new_secret_is_used_from_then_on(app: Application) -> laravel::Result<
     assert!(connections::check(&connected).await?.is_ok());
     let renewal = company.token_requests().pop().expect("a request");
     assert!(renewal.contains("refresh-for-first") && renewal.contains("newer-secret") && !renewal.contains(SECRET));
+    assert!(is_logged(Did::AppRegistered).await?);
 
     Ok(())
 }

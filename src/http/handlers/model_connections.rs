@@ -6,9 +6,9 @@ use laravel::validation::InvalidInput;
 
 use crate::actions::devices::Login;
 use crate::actions::welcome::Step;
-use crate::actions::{making_pictures, models, usage};
+use crate::actions::{audit, making_pictures, models, usage};
 use crate::http::handlers::{chatgpt_sign_ins, welcome};
-use crate::models::{ModelConnection, ModelConnectionPolicy, Provider, User};
+use crate::models::{About, Did, ModelConnection, ModelConnectionPolicy, Provider, User};
 use crate::services::providers::{Access, Connected, Refusal};
 
 #[laravel::input]
@@ -71,12 +71,19 @@ pub async fn store(
     let key = read_key(input.key)?;
     let access = models::read_access(user.id, input.provider, input.address.as_deref(), key).await?;
 
-    models::save(&user, &Login::of(&session), connect(access).await?).await?;
+    let made = models::save(&user, &Login::of(&session), connect(access).await?).await?;
+
+    audit::by(&user, Did::ModelConnected)
+        .about(About::ModelConnection, made.id)
+        .detail(made.provider.label())
+        .save()
+        .await?;
 
     Ok(back(&headers))
 }
 
 pub async fn update(
+    Authenticated(user): Authenticated<User>,
     model_connection: ModelConnection,
     session: Session,
     headers: HeaderMap,
@@ -95,6 +102,12 @@ pub async fn update(
         )));
     }
 
+    audit::by(&user, Did::ModelConnectionChanged)
+        .about(About::ModelConnection, model_connection.id)
+        .detail(model_connection.provider.label())
+        .save()
+        .await?;
+
     Ok(back(&headers))
 }
 
@@ -105,7 +118,13 @@ pub async fn destroy(
 ) -> laravel::Result<Redirect> {
     user.authorize(ModelConnectionPolicy::manage, &model_connection).await?;
 
+    let (id, provider) = (model_connection.id, model_connection.provider);
     let signed_out = models::remove(model_connection).await?;
+    audit::by(&user, Did::ModelDisconnected)
+        .about(About::ModelConnection, id)
+        .detail(provider.label())
+        .save()
+        .await?;
     let page = back(&headers);
 
     Ok(if signed_out {

@@ -3,8 +3,9 @@ use std::time::Duration;
 
 use app::actions::nanos::open_conversation;
 use app::actions::{chatgpt, chats};
-use app::models::{Device, ModelConnection, Nano, User};
+use app::models::{Device, Did, ModelConnection, Nano, User};
 use app::services::runner::Runner;
+use app::testing::is_logged;
 use laravel::http::client;
 use laravel::http::client::reqwest::Url;
 use laravel::model::{create, update};
@@ -217,6 +218,7 @@ async fn signing_in_connects_the_plan_and_keeps_its_tokens_secret(app: Applicati
     assert_eq!(user.model_name.as_deref(), Some("gpt-new"));
     assert_eq!(user.picture_connection_id, Some(connection.id));
     assert_eq!(user.picture_model_name.as_deref(), Some("gpt-image-2"));
+    assert!(is_logged(Did::ModelConnected).await?);
 
     Ok(())
 }

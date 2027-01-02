@@ -5,6 +5,7 @@ use laravel::prelude::*;
 use laravel::session::Session;
 use laravel::validation::invalid;
 
+use crate::actions::audit;
 use crate::actions::connection_names;
 use crate::actions::connections::{self, NewServer};
 use crate::actions::devices::Login;
@@ -13,7 +14,7 @@ use crate::actions::sign_ins::Origin;
 use crate::actions::sign_ins::Purpose;
 use crate::http::handlers::connection_sign_ins::{check_again, is_at_home};
 use crate::http::handlers::connections::{self as pages, NAME_IS_TAKEN, refused};
-use crate::models::{InstallPolicy, McpServer, McpServerPolicy, ServerKind, SignIn, User};
+use crate::models::{About, Did, InstallPolicy, McpServer, McpServerPolicy, ServerKind, SignIn, User};
 use crate::services::composio::is_id;
 
 #[laravel::input]
@@ -45,12 +46,18 @@ pub struct Returned {
     pub state: String,
 }
 
-pub async fn update(session: Session, Valid(input): Valid<ComposioChoice>) -> laravel::Result<Redirect> {
+pub async fn update(
+    Authenticated(user): Authenticated<User>,
+    session: Session,
+    Valid(input): Valid<ComposioChoice>,
+) -> laravel::Result<Redirect> {
     let shared = input.shared.unwrap_or_default();
 
     if let Err(problem) = managed_apps::choose(&Login::of(&session), input.key.as_deref(), shared).await? {
         invalid!("key" => problem);
     }
+
+    audit::by(&user, Did::ServiceSetUp).detail("Composio").save().await?;
 
     Ok(Redirect::back())
 }
@@ -58,6 +65,8 @@ pub async fn update(session: Session, Valid(input): Valid<ComposioChoice>) -> la
 pub async fn destroy(Authenticated(user): Authenticated<User>) -> laravel::Result<Redirect> {
     user.authorize(InstallPolicy::manage, ()).await?;
     managed_apps::turn_off().await?;
+
+    audit::by(&user, Did::ServiceRemoved).detail("Composio").save().await?;
 
     Ok(Redirect::back())
 }
@@ -151,6 +160,11 @@ pub async fn show(
             };
             user.authorize(McpServerPolicy::manage, &server).await?;
             managed_apps::replace(&server, &Login::of(&session), finished).await?;
+
+            audit::by(&user, Did::AppSignedIn)
+                .about(About::Connection, server.id)
+                .save()
+                .await?;
 
             check_again(server.id).await
         }

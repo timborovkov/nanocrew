@@ -5,13 +5,14 @@ use app::actions::chat_apps::line::{Ended, hear};
 use app::actions::chat_apps::{accounts, setup};
 use app::actions::nanos::open_conversation;
 use app::ai::NanoAgent;
-use app::models::{ChatAccount, ChatApp, ChatKind, ChatOutgoing, Nano, Run, Trigger, User};
+use app::models::{ChatAccount, ChatApp, ChatKind, ChatOutgoing, Did, Nano, Run, Trigger, User};
 use app::services::chat_apps::{Api, Keys};
 use app::services::lark::frame::{DATA, Frame};
 use app::services::lark::socket::Line;
 use app::services::lark::{Keys as LarkKeys, Place};
 use app::services::runner::Runner;
 use app::services::sandbox::Sandbox;
+use app::testing::is_logged;
 use futures_util::{SinkExt, StreamExt};
 use laravel::ai::{Agent, Reply};
 use laravel::crypt::encrypt_string;
@@ -340,6 +341,7 @@ async fn whoever_installed_it_sets_up_lark(app: Application) -> laravel::Result<
         .form(form())
         .await
         .assert_not_found();
+    assert!(is_logged(Did::ServiceSetUp).await?);
 
     Ok(())
 }

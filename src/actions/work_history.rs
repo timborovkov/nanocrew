@@ -12,8 +12,8 @@ use laravel::model::{create, update};
 use serde_json::{Map, Value, json};
 
 use crate::actions::devices::Login;
-use crate::actions::{approvals, connections, groups};
-use crate::models::{HistoryService, McpServer, Nano, Person, Run, User, WorkHistory};
+use crate::actions::{approvals, audit, connections, groups};
+use crate::models::{Did, HistoryService, McpServer, Nano, Person, Run, User, WorkHistory};
 use crate::services::hidden;
 use crate::services::imports::secrets;
 use crate::services::mcp::{Failure, Outcome};
@@ -149,6 +149,11 @@ pub async fn connected_at(user: &User, address: &str) -> laravel::Result<Option<
 pub async fn begin(server: &McpServer, login: &Login, service: HistoryService) -> laravel::Result<()> {
     login
         .transaction(async || {
+            audit::by(server, Did::HistoryStarted)
+                .detail(service.label())
+                .save()
+                .await?;
+
             // What they chose for it stays...
             if let Some(mut history) = of(server.into()).await? {
                 return update!(history {

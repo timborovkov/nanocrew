@@ -1,8 +1,8 @@
 use std::io::Write;
 
 use app::actions::{groups, memories, nanos, routines, skills};
-use app::models::{Group, Memory, Nano, Routine, Run, Skill, User};
-use app::testing::{join, space_of};
+use app::models::{Did, Group, Memory, Nano, Routine, Run, Skill, User};
+use app::testing::{is_logged, join, space_of};
 use flate2::Compression;
 use flate2::write::DeflateEncoder;
 use laravel::http::client::Attachment;
@@ -221,6 +221,7 @@ async fn a_pasted_reply_comes_over(app: Application) -> laravel::Result<()> {
         .await
         .assert_ok()
         .assert_see("Secrets:");
+    assert!(is_logged(Did::Imported).await?);
 
     Ok(())
 }

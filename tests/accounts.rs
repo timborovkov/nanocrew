@@ -1,4 +1,5 @@
-use app::models::{ApprovalMode, User};
+use app::models::{ApprovalMode, Did, User};
+use app::testing::is_logged;
 use laravel::testing::prelude::*;
 
 fn open_app() -> Application {
@@ -25,6 +26,7 @@ async fn the_first_person_can_sign_up(app: Application) -> laravel::Result<()> {
     let user = User::query().first_or_fail().await?;
     assert_eq!(user.email, "ferris@example.com");
     assert_eq!(user.approval_mode, ApprovalMode::Auto);
+    assert!(is_logged(Did::Registered).await?);
 
     Ok(())
 }

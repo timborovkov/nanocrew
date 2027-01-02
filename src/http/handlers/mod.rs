@@ -1,3 +1,4 @@
+pub mod activity;
 pub mod answers;
 pub mod apis;
 pub mod approval_queue;

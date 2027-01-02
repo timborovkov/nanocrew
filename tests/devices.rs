@@ -7,8 +7,10 @@ use std::time::Duration;
 
 use app::actions::{devices, invites, page_links};
 use app::models::{
-    Device, MailCode, Nano, Page, PageRevision, PushSubscription, SearchSetting, Space, SpaceInvite, TelegramCode, User,
+    Device, Did, MailCode, Nano, Page, PageRevision, PushSubscription, SearchSetting, Space, SpaceInvite, TelegramCode,
+    User,
 };
+use app::testing::is_logged;
 use browser::Browser;
 use laravel::db::Json;
 use laravel::model::create;
@@ -432,6 +434,7 @@ async fn a_copied_cookie_pushes_nobody_out(app: Application) -> laravel::Result<
     here.get("/").await.assert_ok();
     thief.get("/").await.assert_redirect_to("/login");
     assert_eq!(Device::query().count().await?, 1);
+    assert!(is_logged(Did::LoggedOutElsewhere).await?);
 
     Ok(())
 }
@@ -545,6 +548,7 @@ async fn changing_the_password_logs_out_elsewhere(app: Application) -> laravel::
     there.post("/login", old).await.assert_invalid(&["email"]);
     let form = json!({ "email": user.email, "password": "a long new password" });
     there.post("/login", form).await.assert_redirect_to("/");
+    assert!(is_logged(Did::PasswordChanged).await?);
 
     Ok(())
 }

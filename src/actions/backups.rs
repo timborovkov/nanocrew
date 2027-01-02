@@ -15,7 +15,7 @@ use laravel::{Error, storage, task};
 
 use crate::actions::mail::inbox;
 use crate::actions::{nanos, places};
-use crate::models::{Computer, NanoFiles, Place};
+use crate::models::{Area, Computer, Did, NanoFiles, Place};
 use crate::services::archive::{self, About, DATABASE, KEY, UPLOADS};
 use crate::services::backing_up::{Reporter, Step};
 use crate::services::sandbox::{Unavailable, Workspaces};
@@ -1494,6 +1494,17 @@ async fn adjust(
              pull_request_id = NULL WHERE command IS NOT NULL AND waiting IS NOT NULL"
         )
         .update()
+        .await?;
+    }
+
+    // What happened since the backup isn't in its log, so that says at least where the gap is...
+    if has_table(database, "audit_entries").await? {
+        let (area, did, now) = (Area::Install, Did::BackupRestored, laravel::now());
+        db::query!(
+            database,
+            "INSERT INTO audit_entries (area, did, is_private, created_at) VALUES ({area}, {did}, 0, {now})"
+        )
+        .statement()
         .await?;
     }
 

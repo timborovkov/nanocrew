@@ -1,8 +1,8 @@
 use laravel::inertia::{self, Page, props};
 use laravel::prelude::*;
 
-use crate::actions::{coding, github_access, spaces, workplaces};
-use crate::models::User;
+use crate::actions::{audit, coding, github_access, spaces, workplaces};
+use crate::models::{Did, User};
 use crate::services::sandbox::Sandbox;
 
 pub async fn index(Authenticated(user): Authenticated<User>, sandbox: Inject<Sandbox>) -> laravel::Result<Page> {
@@ -20,6 +20,8 @@ pub async fn index(Authenticated(user): Authenticated<User>, sandbox: Inject<San
 
 pub async fn destroy(Authenticated(user): Authenticated<User>, sandbox: Inject<Sandbox>) -> laravel::Result<Redirect> {
     coding::remove(&user, &sandbox).await?;
+
+    audit::by(&user, Did::CodingComputerDeleted).save().await?;
 
     Ok(redirect!(index))
 }

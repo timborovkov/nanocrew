@@ -3,10 +3,11 @@ use laravel::hash::PasswordHash;
 use laravel::prelude::*;
 use laravel::session::Session;
 
+use crate::actions::audit;
 use crate::actions::confirmations::{Confirmation, Purpose};
 use crate::actions::devices;
 use crate::http::handlers::push_subscriptions;
-use crate::models::User;
+use crate::models::{Did, User};
 
 /// Log out everywhere but here.
 pub async fn destroy(
@@ -18,6 +19,8 @@ pub async fn destroy(
     let confirmation = Confirmation::of(&user, &session, &request, Purpose::Login);
     confirmation.ensure().await?;
     log_out_elsewhere(&user, &auth, &session, &request, &confirmation, None).await?;
+
+    audit::by(&user, Did::LoggedOutElsewhere).save().await?;
 
     Ok(Redirect::back())
 }

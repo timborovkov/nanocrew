@@ -1,9 +1,10 @@
 use laravel::prelude::*;
 use laravel::session::Session;
 
+use crate::actions::audit;
 use crate::actions::devices::Login;
 use crate::actions::page_nanos;
-use crate::models::{Nano, NanoRole, Page, PagePolicy};
+use crate::models::{Did, Nano, NanoRole, Page, PagePolicy, User};
 
 #[laravel::input]
 #[validate(authorize(PagePolicy::manage, route))]
@@ -13,6 +14,7 @@ pub struct EditPageNano {
 
 /// Decide what another nano of the space may do with an artifact.
 pub async fn update(
+    Authenticated(user): Authenticated<User>,
     page: Page,
     Params((_, nano_id)): Params<(u64, u64)>,
     session: Session,
@@ -25,6 +27,13 @@ pub async fn update(
         .ok_or_else(|| laravel::abort(404))?;
 
     page_nanos::give(&page, &nano, &Login::of(&session), input.role).await?;
+
+    audit::by(&user, Did::ArtifactOpened)
+        .about_page(&page)
+        .await?
+        .detail(audit::nano_role(input.role))
+        .save()
+        .await?;
 
     Ok(Redirect::back())
 }

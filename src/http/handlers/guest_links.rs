@@ -4,9 +4,10 @@ use laravel::validation::invalid;
 use serde_json::{Value, json};
 
 use super::guest_pages::address;
+use crate::actions::audit;
 use crate::actions::devices::Login;
 use crate::actions::guests::{self, Terms};
-use crate::models::{GuestLink, GuestLinkPolicy, GuestRole, Page, PagePolicy, User};
+use crate::models::{Did, GuestLink, GuestLinkPolicy, GuestRole, Page, PagePolicy, User};
 
 #[laravel::input]
 #[validate(authorize(PagePolicy::manage, route))]
@@ -42,6 +43,13 @@ pub async fn store(
         invalid!("role" => FULL);
     };
 
+    audit::by(&user, Did::GuestLinkMade)
+        .about_page(&page)
+        .await?
+        .detail(audit::guest_role(input.role))
+        .save()
+        .await?;
+
     Ok(Json(link(page.id, id, &token)))
 }
 
@@ -58,7 +66,14 @@ pub fn link(page_id: u64, id: u64, token: &str) -> Value {
 pub async fn destroy(Authenticated(user): Authenticated<User>, link: GuestLink) -> laravel::Result<Redirect> {
     user.authorize(GuestLinkPolicy::manage, &link).await?;
 
+    let page = Page::find_or_fail(link.page_id).await?;
     guests::end_link(link).await?;
+
+    audit::by(&user, Did::GuestLinkEnded)
+        .about_page(&page)
+        .await?
+        .save()
+        .await?;
 
     Ok(Redirect::back())
 }

@@ -4,11 +4,12 @@ use std::time::Duration;
 use app::actions::chat_apps::{accounts, setup};
 use app::actions::nanos::open_conversation;
 use app::ai::NanoAgent;
-use app::models::{ChatAccount, ChatApp, ChatKind, ChatOutgoing, Nano, Run, User};
+use app::models::{ChatAccount, ChatApp, ChatKind, ChatOutgoing, Did, Nano, Run, User};
 use app::services::chat_apps::Keys;
 use app::services::runner::Runner;
 use app::services::sandbox::Sandbox;
 use app::services::whatsapp::Keys as WhatsappKeys;
+use app::testing::is_logged;
 use hmac::{Hmac, KeyInit, Mac};
 use laravel::ai::{Agent, Reply};
 use laravel::crypt::encrypt_string;
@@ -471,6 +472,7 @@ async fn files_come_along(app: Application) -> laravel::Result<()> {
 
     assert_eq!(meta.last_text(), "A receipt.");
     assert!(meta.calls.lock().expect("lock").iter().any(|(path, _)| path == "77"));
+    assert!(is_logged(Did::ServiceSetUp).await?);
 
     Ok(())
 }

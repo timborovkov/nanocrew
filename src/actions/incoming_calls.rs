@@ -18,8 +18,8 @@ use tokio::time::Instant;
 
 use crate::actions::devices::Login;
 use crate::actions::live_voice::{self, Caller, LiveTalks};
-use crate::actions::{call_settings, phone_calls, spaces};
-use crate::models::{CallLink, CallSetting, Nano, Person, User};
+use crate::actions::{audit, call_settings, phone_calls, spaces};
+use crate::models::{About, CallLink, CallSetting, Did, Nano, Person, User};
 use crate::services::calls::incoming::{Answer, CODE_DIGITS, Said, TO_NANO, patch};
 use crate::services::calls::live::{Opening, Openings};
 use crate::services::calls::talk::Phone;
@@ -313,6 +313,12 @@ pub async fn link(login: &Login, person: Person, nano: &Nano, number: &str) -> l
             })
             .await?;
 
+            audit::by(person, Did::ChatLinked)
+                .detail("phone")
+                .about(About::Nano, nano.id)
+                .save()
+                .await?;
+
             Ok(code)
         })
         .await?;
@@ -341,6 +347,12 @@ pub async fn switch(login: &Login, person: Person, nano: &Nano) -> laravel::Resu
         .transaction(async || {
             update!(CallLink::query().filter(CallLink::user_id.eq(person.id())) { nano_id: Some(nano.id) }).await?;
 
+            audit::by(person, Did::ChatSwitched)
+                .detail("phone")
+                .about(About::Nano, nano.id)
+                .save()
+                .await?;
+
             Ok(())
         })
         .await
@@ -353,6 +365,8 @@ pub async fn unlink(person: Person) -> laravel::Result<()> {
         .delete()
         .await?;
     laravel::resolve::<LiveTalks>().await?.end_call(person);
+
+    audit::by(person, Did::ChatUnlinked).detail("phone").save().await?;
 
     Ok(())
 }

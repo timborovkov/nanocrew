@@ -2,8 +2,9 @@ use laravel::inertia::{self, Page, props};
 use laravel::prelude::*;
 use laravel::validation::InvalidInput;
 
+use crate::actions::audit;
 use crate::actions::places::{self, Refusal};
-use crate::models::{InstallPolicy, Place, User};
+use crate::models::{Did, InstallPolicy, Place, User};
 use crate::services::feed::Feed;
 use crate::services::runner::Runner;
 use crate::services::sandbox::Sandbox;
@@ -37,6 +38,11 @@ pub async fn update(
     places::choose(input.place, &user, &sandbox, &runner, &feed)
         .await?
         .map_err(|refusal| refused("place", refusal))?;
+
+    audit::by(&user, Did::PlaceChosen)
+        .detail(input.place.label())
+        .save()
+        .await?;
 
     Ok(redirect!(index))
 }

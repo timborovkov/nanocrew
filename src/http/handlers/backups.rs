@@ -2,8 +2,9 @@ use laravel::inertia::{self, Page, props};
 use laravel::prelude::*;
 use laravel::validation::InvalidInput;
 
+use crate::actions::audit;
 use crate::actions::backup_schedules::{self, Choice};
-use crate::models::{InstallPolicy, User};
+use crate::models::{Did, InstallPolicy, User};
 
 #[laravel::input]
 #[validate(authorize(InstallPolicy::manage))]
@@ -43,6 +44,11 @@ pub async fn update(
         .await?
         .map_err(|bad| InvalidInput::new().with(bad.field, bad.message))?;
 
+    audit::by(&user, Did::BackupsPlanned)
+        .detail(if input.enabled { "on" } else { "off" })
+        .save()
+        .await?;
+
     Ok(redirect!(index))
 }
 
@@ -51,6 +57,8 @@ pub async fn store(Authenticated(user): Authenticated<User>) -> laravel::Result<
     user.authorize(InstallPolicy::manage, ()).await?;
 
     backup_schedules::start_by_hand().await?.map_err(refused)?;
+
+    audit::by(&user, Did::BackupMade).save().await?;
 
     Ok(redirect!(index))
 }
@@ -63,6 +71,8 @@ pub async fn destroy(
     user.authorize(InstallPolicy::manage, ()).await?;
 
     backup_schedules::remove(&name).await?.map_err(refused)?;
+
+    audit::by(&user, Did::BackupDeleted).save().await?;
 
     Ok(redirect!(index))
 }

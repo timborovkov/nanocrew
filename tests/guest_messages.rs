@@ -922,7 +922,7 @@ async fn deleting_a_nano_leaves_no_conversation(app: Application) -> laravel::Re
     let _fake = NanoAgent::fake().reply_with(|_| "Hi.".to_owned());
     home.ask(&mia, "Hello").await?;
 
-    nanos::retire(home.nano, &Sandbox::fake(), false).await?;
+    nanos::retire(home.nano, &Sandbox::fake(), false, None).await?;
 
     for table in [
         "agent_conversations",

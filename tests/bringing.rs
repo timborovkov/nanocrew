@@ -5,11 +5,11 @@ use std::time::Duration;
 use app::actions::nanos::open_conversation;
 use app::actions::{chats, nano_choices, runs};
 use app::ai::NanoAgent;
-use app::models::{ApprovalMode, Computer, Nano, Place, Run, RunStatus, Trigger, User};
+use app::models::{ApprovalMode, Computer, Did, Nano, Place, Run, RunStatus, Trigger, User};
 use app::services::feed::{Audience, Feed, FeedEvent};
 use app::services::runner::Runner;
 use app::services::sandbox::Sandbox;
-use app::testing::join;
+use app::testing::{is_logged, join};
 use laravel::ai::{Agent, Reply};
 use laravel::http::client;
 use laravel::model::{create, update};
@@ -112,6 +112,7 @@ async fn files_from_before_come_along_when_the_owner_says_so(app: Application) -
     assert_eq!(before(&app, &owner, &nano).await["state"], "waiting");
     bring(&app, &owner, &nano).await.assert_redirect();
     done(&sandbox).await;
+    assert!(is_logged(Did::PlaceFilesBrought).await?);
 
     Ok(())
 }
@@ -551,6 +552,7 @@ async fn anyone_in_the_space_may_bring_files_over(app: Application) -> laravel::
     done(&sandbox).await;
     assert_eq!(sandbox.read_file(&nano.sandbox, "a.txt", 10).await?, b"old");
     assert_eq!(before(&app, &ann, &nano).await["state"], "done");
+    assert!(is_logged(Did::FilesBrought).await?);
 
     Ok(())
 }

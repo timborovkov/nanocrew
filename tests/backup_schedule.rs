@@ -14,13 +14,13 @@ use app::actions::backup_schedules::PAGE;
 use app::actions::lists::{self, Entry, NewField};
 use app::actions::{backups, computers};
 use app::models::{
-    BackupRun, BackupSchedule, BackupStatus, Computer, ComputerPlace, FieldKind, Nano, Place, PushMessage,
+    BackupRun, BackupSchedule, BackupStatus, Computer, ComputerPlace, Did, FieldKind, Nano, Place, PushMessage,
     TelegramAccount, TelegramOutgoing, User,
 };
 use app::services::archive::{self, About};
 use app::services::backing_up::BackingUp;
 use app::services::sandbox::Sandbox;
-use app::testing::space_of;
+use app::testing::{is_logged, space_of};
 use browser::Browser;
 use laravel::Application;
 use laravel::db::Json;
@@ -839,6 +839,12 @@ async fn a_download_takes_the_password() -> laravel::Result<()> {
         .await
         .assert_redirect();
     browser.look(&url).await.assert_redirect_to(PAGE);
+    assert!(
+        install
+            .app
+            .scope(async || is_logged(Did::BackupDownloaded).await)
+            .await?
+    );
 
     Ok(())
 }
@@ -904,6 +910,8 @@ async fn only_backups_can_be_deleted_or_downloaded() -> laravel::Result<()> {
     assert!(!install.files().contains(&name));
     // It still went like it did, when it did...
     assert_eq!(card(&install, &user).await["last"], last);
+    assert!(install.app.scope(async || is_logged(Did::BackupMade).await).await?);
+    assert!(install.app.scope(async || is_logged(Did::BackupDeleted).await).await?);
 
     Ok(())
 }

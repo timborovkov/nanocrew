@@ -43,6 +43,7 @@
 ## Keep it safe
 
 - [Security and known limits](security.md)
+- [See who did what](activity.md)
 - [Log in with Google, Microsoft, Authentik, Keycloak and others](single-sign-on.md)
 - [What Nanocrew reports, and how to turn it off](telemetry.md)
 - [Back up and restore](backups.md)

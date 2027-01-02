@@ -7,10 +7,10 @@ use laravel::validation::Sometimes;
 use crate::actions::connections::{self, NewServer};
 use crate::actions::devices::Login;
 use crate::actions::sign_ins::{self, Origin, Purpose};
-use crate::actions::{spaces, work_history};
+use crate::actions::{audit, spaces, work_history};
 use crate::http::handlers::connection_sign_ins::{read_secret, send_away};
 use crate::http::handlers::connections::{no_way_in, refused};
-use crate::models::{HistoryService, McpServer, ServerKind, SignIn, User};
+use crate::models::{Did, HistoryService, McpServer, ServerKind, SignIn, User};
 use crate::services::mcp::Credential;
 
 #[laravel::input]
@@ -123,6 +123,8 @@ pub async fn update(
     )
     .await?;
 
+    audit::by(&user, Did::HistoryChanged).save().await?;
+
     Ok(redirect!(show))
 }
 
@@ -130,6 +132,7 @@ pub async fn update(
 pub async fn destroy(Authenticated(user): Authenticated<User>) -> laravel::Result<Redirect> {
     if let Some(history) = work_history::of((&user).into()).await? {
         sign_ins::remove(McpServer::clone(&history.mcp_server)).await?;
+        audit::by(&user, Did::HistoryEnded).save().await?;
     }
 
     Ok(redirect!(show))

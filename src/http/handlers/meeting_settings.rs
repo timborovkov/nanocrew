@@ -3,9 +3,10 @@ use laravel::prelude::*;
 use laravel::session::Session;
 use laravel::validation::invalid;
 
+use crate::actions::audit;
 use crate::actions::devices::Login;
 use crate::actions::meeting_settings::{self, BadChoice};
-use crate::models::{InstallPolicy, MeetingService, Person, User};
+use crate::models::{Did, InstallPolicy, MeetingService, Person, User};
 
 #[laravel::input]
 #[validate(authorize(InstallPolicy::manage))]
@@ -41,7 +42,11 @@ pub async fn show(Authenticated(user): Authenticated<User>) -> laravel::Result<P
     ))
 }
 
-pub async fn update(session: Session, Valid(input): Valid<MeetingChoice>) -> laravel::Result<Redirect> {
+pub async fn update(
+    Authenticated(user): Authenticated<User>,
+    session: Session,
+    Valid(input): Valid<MeetingChoice>,
+) -> laravel::Result<Redirect> {
     match meeting_settings::choose(
         &Login::of(&session),
         input.service,
@@ -56,6 +61,8 @@ pub async fn update(session: Session, Valid(input): Valid<MeetingChoice>) -> lar
         Ok(()) => {}
     }
 
+    audit::by(&user, Did::ServiceSetUp).detail("meetings").save().await?;
+
     Ok(redirect!(show))
 }
 
@@ -63,6 +70,8 @@ pub async fn update(session: Session, Valid(input): Valid<MeetingChoice>) -> lar
 pub async fn destroy(Authenticated(user): Authenticated<User>) -> laravel::Result<Redirect> {
     user.authorize(InstallPolicy::manage, ()).await?;
     meeting_settings::turn_off().await?;
+
+    audit::by(&user, Did::ServiceRemoved).detail("meetings").save().await?;
 
     Ok(redirect!(show))
 }

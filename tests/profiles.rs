@@ -1,8 +1,8 @@
 use app::actions::nanos::open_conversation;
 use app::actions::runs;
-use app::models::{Nano, NanoPicture, Run, RunStatus, Trigger, User};
+use app::models::{Did, Nano, NanoPicture, Run, RunStatus, Trigger, User};
 use app::services::runner::Runner;
-use app::testing::{owner, space_of};
+use app::testing::{is_logged, owner, space_of};
 use laravel::http::client::Attachment;
 use laravel::model::create;
 use laravel::testing::prelude::*;
@@ -102,6 +102,7 @@ async fn a_nano_gets_a_picture_of_its_own(app: Application) -> laravel::Result<(
     edit(json!({ "picture": null })).await;
     assert_eq!(NanoPicture::query().count().await?, 0);
     assert_eq!(Nano::find_or_fail(nano.id).await?.picture, None);
+    assert!(is_logged(Did::NanoChanged).await?);
 
     Ok(())
 }

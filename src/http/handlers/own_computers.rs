@@ -3,11 +3,12 @@ use laravel::prelude::*;
 use laravel::session::Session;
 use laravel::validation::invalid;
 
+use crate::actions::audit;
 use crate::actions::devices::Login;
 use crate::actions::keychain::Access;
 use crate::actions::own_computers::{self, BadComputer};
 use crate::actions::spaces;
-use crate::models::{OwnComputer, OwnComputerPolicy, User};
+use crate::models::{About, Did, OwnComputer, OwnComputerPolicy, User};
 
 #[laravel::input]
 #[validate(authorize(OwnComputerPolicy::manage, route))]
@@ -34,6 +35,7 @@ pub async fn index(Authenticated(user): Authenticated<User>) -> laravel::Result<
 }
 
 pub async fn update(
+    Authenticated(user): Authenticated<User>,
     own_computer: OwnComputer,
     session: Session,
     Valid(input): Valid<EditComputer>,
@@ -47,7 +49,14 @@ pub async fn update(
     let login = Login::of(&session);
 
     match own_computers::change(&own_computer, &login, &input.name, note, &access).await? {
-        Ok(()) => Ok(redirect!(index)),
+        Ok(()) => {
+            audit::by(&user, Did::OwnComputerChanged)
+                .about(About::OwnComputer, own_computer.id)
+                .save()
+                .await?;
+
+            Ok(redirect!(index))
+        }
         Err(BadComputer::Name) => invalid!(name => "Another of your computers has this name."),
     }
 }
@@ -55,7 +64,13 @@ pub async fn update(
 pub async fn destroy(Authenticated(user): Authenticated<User>, own_computer: OwnComputer) -> laravel::Result<Redirect> {
     user.authorize(OwnComputerPolicy::manage, &own_computer).await?;
 
+    let id = own_computer.id;
     own_computers::disconnect(own_computer).await?;
+
+    audit::by(&user, Did::OwnComputerRemoved)
+        .about(About::OwnComputer, id)
+        .save()
+        .await?;
 
     Ok(redirect!(index))
 }

@@ -8,11 +8,11 @@ use serde::Serialize;
 
 use crate::actions::devices::Login;
 use crate::actions::sso::{self, Failed, NotJoined, Purpose, Shown};
-use crate::actions::{confirmations, devices};
+use crate::actions::{audit, confirmations, devices};
 use crate::config::services::Registration;
 use crate::http::handlers::connection_sign_ins::is_at_home;
 use crate::http::handlers::{approval_queue, invites, nanos, passkeys, sessions};
-use crate::models::{SsoSetting, User};
+use crate::models::{Did, SsoSetting, User};
 use crate::services::oidc::{Callback, Identity};
 
 /// What pages for guests say about it.
@@ -83,7 +83,11 @@ pub async fn show(
             let owner = User::find_or_fail(id).await?;
 
             match sso::connect(&owner, &setting, &identity, Shown::Password(&password)).await? {
-                Ok(true) => enter(&auth, &session, &setting, &owner).await,
+                Ok(true) => {
+                    audit::by(&owner, Did::SsoConnected).save().await?;
+
+                    enter(&auth, &session, &setting, &owner).await
+                }
                 Ok(false) => back_with(
                     None,
                     format!(
@@ -96,7 +100,7 @@ pub async fn show(
         }
         (Purpose::Connect(id), Some(user)) if user.id == id => {
             match sso::connect(&user, &setting, &identity, Shown::Login(&Login::of(&session))).await? {
-                Ok(true) => {}
+                Ok(true) => audit::by(&user, Did::SsoConnected).save().await?,
                 Ok(false) => return back_with(Some(&user), taken(&setting)),
                 Err(failed) => return back_with(Some(&user), failed.to_string()),
             }

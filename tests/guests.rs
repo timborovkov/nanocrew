@@ -7,10 +7,10 @@ use app::actions::artifact_data::{self, Change, Part};
 use app::actions::guests::{self, Following, Joined, MAX_GUESTS, Terms, Visit};
 use app::actions::nanos::open_conversation;
 use app::actions::{invites, members, pages, spaces};
-use app::models::{ArtifactEntry, GuestLink, GuestRole, Nano, Page, PageGuest, PageKind, SpaceMember, User};
+use app::models::{ArtifactEntry, Did, GuestLink, GuestRole, Nano, Page, PageGuest, PageKind, SpaceMember, User};
 use app::services::feed::{Audience, Feed, FeedEvent};
 use app::services::sandbox::Sandbox;
-use app::testing::{join, login};
+use app::testing::{is_logged, join, login};
 use laravel::model::{create, update};
 use laravel::testing::TestResponse;
 use laravel::testing::prelude::*;
@@ -536,7 +536,7 @@ async fn deleting_a_nano_ends_it_for_the_guests_of_its_artifacts(app: Applicatio
         .await
         .ok();
 
-    app::actions::nanos::retire(home.nano.clone(), &Sandbox::fake(), false).await?;
+    app::actions::nanos::retire(home.nano.clone(), &Sandbox::fake(), false, None).await?;
 
     let ended = tokio::time::timeout(Duration::from_secs(5), events.next()).await;
     assert!(ended.expect("heard at once")?.is_none());
@@ -842,6 +842,7 @@ async fn a_guest_can_leave(app: Application) -> laravel::Result<()> {
         .assert_cookie_expired("guest");
 
     home.open(&mia).await.assert_not_found();
+    assert!(is_logged(Did::GuestJoined).await?);
 
     Ok(())
 }

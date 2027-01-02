@@ -2,9 +2,9 @@
 
 use app::actions::{approvals::Gate, computers, members, tailnets};
 use app::ai::NanoAgent;
-use app::models::{Computer, Nano, SpaceMember, User};
+use app::models::{Computer, Did, Nano, SpaceMember, User};
 use app::services::sandbox::{Browser, Sandbox};
-use app::testing::join;
+use app::testing::{is_logged, join};
 use laravel::ai::Agent;
 use laravel::testing::TestResponse;
 use laravel::testing::prelude::*;
@@ -58,6 +58,7 @@ async fn a_computer_joins_and_leaves_someones_network(app: Application) -> larav
         .await
         .assert_redirect();
     assert_eq!(shown(&app, &user, &nano).await, json!({ "state": "off" }));
+    assert!(is_logged(Did::TailnetJoined).await?);
 
     Ok(())
 }

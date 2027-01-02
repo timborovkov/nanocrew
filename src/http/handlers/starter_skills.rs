@@ -5,8 +5,8 @@ use laravel::session::Session;
 use super::skills::{refuse, saved};
 use crate::actions::devices::Login;
 use crate::actions::skills::{self, Author, Contents};
-use crate::actions::{spaces, starter_skills};
-use crate::models::User;
+use crate::actions::{audit, spaces, starter_skills};
+use crate::models::{About, Did, User};
 
 #[laravel::input]
 #[validate(authenticated)]
@@ -51,6 +51,11 @@ pub async fn store(
             .transaction(async || skills::add(&user, &contents, Author::Owner, input.nano_ids.as_deref(), None).await)
             .await?,
     )?;
+
+    audit::by(&user, Did::SkillAdded)
+        .about(About::Skill, skill.id)
+        .save()
+        .await?;
 
     Ok(Redirect::to(format!("/settings/skills/{}", skill.id)))
 }

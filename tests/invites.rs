@@ -1,7 +1,7 @@
 use app::actions::{invites, spaces};
 use app::mail::Invitation;
-use app::models::{Role, Space, SpaceInvite, SpaceMember, User};
-use app::testing::join;
+use app::models::{Did, Role, Space, SpaceInvite, SpaceMember, User};
+use app::testing::{is_logged, join};
 use laravel::mail;
 use laravel::model::update;
 use laravel::testing::TestResponse;
@@ -106,6 +106,7 @@ async fn a_link_lets_one_person_without_an_account_in(app: Application) -> larav
         .assert_redirect_to("/invite");
     app.get("/register").await.assert_not_found();
     assert_eq!(User::query().count().await?, 2);
+    assert!(is_logged(Did::Registered).await?);
 
     Ok(())
 }
@@ -143,6 +144,8 @@ async fn someone_with_an_account_logs_in_and_joins(app: Application) -> laravel:
         .await
         .assert_redirect_to("/");
     assert_eq!(members_of(&space).await?, 2);
+    assert!(is_logged(Did::LoggedIn).await?);
+    assert!(is_logged(Did::Joined).await?);
 
     Ok(())
 }

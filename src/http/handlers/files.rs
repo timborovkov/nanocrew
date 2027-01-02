@@ -3,8 +3,9 @@ use laravel::prelude::*;
 use laravel::validation::invalid;
 
 use super::computers::{computer_error, takes_work};
+use crate::actions::audit;
 use crate::actions::places;
-use crate::models::{Nano, NanoPolicy, User};
+use crate::models::{Did, Nano, NanoPolicy, User};
 use crate::services::feed::Feed;
 use crate::services::sandbox::Sandbox;
 
@@ -70,6 +71,8 @@ pub async fn store(
 
     feed.changed(&nano);
 
+    audit::by(&user, Did::FileAdded).on(&nano).save().await?;
+
     Ok(Redirect::back())
 }
 
@@ -88,6 +91,8 @@ pub async fn destroy(
     }
 
     feed.changed(&nano);
+
+    audit::by(&user, Did::FileDeleted).on(&nano).save().await?;
 
     Ok(Redirect::back())
 }

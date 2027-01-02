@@ -1,11 +1,12 @@
 use laravel::prelude::*;
 use laravel::session::Session;
 
+use crate::actions::audit;
 use crate::actions::devices::Login;
 use crate::actions::registered_apps::{self, BadApp, Copied, Whose};
 use crate::http::handlers::connection_sign_ins::read_secret;
 use crate::http::handlers::connections::refused;
-use crate::models::{InstallPolicy, RegisteredApp, RegisteredAppPolicy, User};
+use crate::models::{Did, InstallPolicy, RegisteredApp, RegisteredAppPolicy, User};
 use crate::services::registrars::Registrar;
 
 #[laravel::input]
@@ -53,6 +54,12 @@ pub async fn store(
         ));
     }
 
+    let entry = match whose {
+        Whose::Everyones => audit::by(&user, Did::InstallChanged).detail("an app that everyone signs in with"),
+        Whose::Own(_) => audit::by(&user, Did::AppRegistered),
+    };
+    entry.save().await?;
+
     Ok(Redirect::back())
 }
 
@@ -66,6 +73,8 @@ pub async fn update(
     let registrar = known(&registered_app.registrar).await?;
     let copied = checked(&user, &registrar, input.client_id, input.client_secret).await?;
     registered_apps::change(&Login::of(&session), &registered_app, &copied).await?;
+
+    audit::by(&user, Did::AppRegistered).save().await?;
 
     Ok(Redirect::back())
 }
@@ -83,6 +92,11 @@ pub async fn share(
         return Err(refused("share", "Everyone here has an app for that already."));
     }
 
+    audit::by(&user, Did::InstallChanged)
+        .detail("an app that everyone signs in with")
+        .save()
+        .await?;
+
     Ok(Redirect::back())
 }
 
@@ -92,6 +106,8 @@ pub async fn destroy(
 ) -> laravel::Result<Redirect> {
     user.authorize(RegisteredAppPolicy::manage, &registered_app).await?;
     registered_apps::remove(registered_app).await?;
+
+    audit::by(&user, Did::AppRegistrationRemoved).save().await?;
 
     Ok(Redirect::back())
 }

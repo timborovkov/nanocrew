@@ -8,8 +8,8 @@ use laravel::time::Timestamp;
 use crate::actions::delegation::Aftermath;
 use crate::actions::pictures::Redrawn;
 use crate::actions::{
-    delegation, groups, guest_chats, guests, message_queue, pull_requests, routine_runs, routines, runs, steering,
-    subagents, tasks, uploads, waiting,
+    audit, delegation, groups, guest_chats, guests, message_queue, pull_requests, routine_runs, routines, runs,
+    steering, subagents, tasks, uploads, waiting,
 };
 use crate::models::{ChatId, Computer, Memory, Nano, NanoPicture, Pause, Person, Run, RunStatus, UsageRecord, User};
 use crate::services::feed::Feed;
@@ -44,6 +44,20 @@ pub struct Edit {
     pub manages: Option<bool>,
     /// What the text being changed said when the owner started on it.
     pub seen: String,
+}
+
+impl Edit {
+    /// Whether anything is about the nano itself, and not about how it works for one person.
+    pub fn changes_anything(&self) -> bool {
+        self.name.is_some()
+            || self.role.is_some()
+            || self.job.is_some()
+            || self.introduction.is_some()
+            || self.color.is_some()
+            || self.glyph.is_some()
+            || self.picture.is_some()
+            || self.manages.is_some()
+    }
 }
 
 /// A face for each of several new nanos, so they're easy to tell apart.
@@ -315,7 +329,7 @@ pub async fn restore(nano: &mut Nano) -> laravel::Result<()> {
 }
 
 /// Delete a nano. `keep_memory` leaves what it remembered to the rest of the crew.
-pub async fn retire(nano: Nano, sandbox: &Sandbox, keep_memory: bool) -> laravel::Result<()> {
+pub async fn retire(nano: Nano, sandbox: &Sandbox, keep_memory: bool, by: Option<Person>) -> laravel::Result<()> {
     let removed = sandbox.retire(&nano.sandbox).await;
 
     if let Err(error) = &removed {
@@ -348,6 +362,12 @@ pub async fn retire(nano: Nano, sandbox: &Sandbox, keep_memory: bool) -> laravel
         tasks::lose(&nano).await?;
         subagents::forget(&nano, None).await?;
         groups::forget_conversation(&nano.conversation_id).await?;
+
+        // With its space, everything in the log of that goes too...
+        if let Some(person) = by {
+            audit::nano_goes(&nano, person).await?;
+        }
+
         nano.delete().await?;
         guest_chats::sweep().await?;
 

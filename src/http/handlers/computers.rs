@@ -2,7 +2,8 @@ use laravel::prelude::*;
 use laravel::validation::{InvalidInput, invalid};
 
 use crate::actions;
-use crate::models::{Nano, NanoPolicy, User};
+use crate::actions::audit;
+use crate::models::{Did, Nano, NanoPolicy, User};
 use crate::services::feed::Feed;
 use crate::services::runner::Runner;
 use crate::services::sandbox::Sandbox;
@@ -86,6 +87,8 @@ pub async fn destroy(
     }
 
     feed.changed(&nano);
+
+    audit::by(&user, Did::ComputerReset).on(&nano).save().await?;
 
     Ok(Redirect::back())
 }

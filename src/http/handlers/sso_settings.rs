@@ -6,11 +6,11 @@ use serde_json::{Value, json};
 
 use crate::actions::confirmations::{Confirmation, Purpose};
 use crate::actions::sso::{self, BadChoice, Choice, MAX_DOMAINS};
-use crate::actions::{devices, passkeys};
+use crate::actions::{audit, devices, passkeys};
 use crate::http::handlers::connection_sign_ins::read_secret;
 use crate::http::handlers::sso_accounts;
 use crate::http::handlers::sso_accounts::here;
-use crate::models::{InstallPolicy, SsoAccount, SsoSetting, User};
+use crate::models::{About, Did, InstallPolicy, SsoAccount, SsoSetting, User};
 
 /// Where whoever runs the install connects a provider.
 pub async fn show(Authenticated(user): Authenticated<User>, session: Session) -> laravel::Result<Page> {
@@ -133,7 +133,11 @@ pub async fn update(
     };
 
     match sso::choose(choice, &confirmation).await? {
-        Ok(()) => Ok(redirect!(show)),
+        Ok(()) => {
+            audit::by(&user, Did::SsoSetUp).save().await?;
+
+            Ok(redirect!(show))
+        }
         Err(BadChoice::Provider(problem)) => invalid!(issuer => problem.to_string()),
         Err(BadChoice::Required) => {
             invalid!(issuer => "Stop requiring it first. If the new details were wrong, nobody could log in.")
@@ -151,6 +155,8 @@ pub async fn destroy(
     Confirmation::of(&user, &session, &request, Purpose::Login)
         .transaction(sso::turn_off)
         .await?;
+
+    audit::by(&user, Did::SsoTurnedOff).save().await?;
 
     Ok(redirect!(show))
 }
@@ -178,6 +184,8 @@ pub async fn require(
         .await?;
     devices::end_without_sso().await?;
 
+    audit::by(&user, Did::SsoRequired).save().await?;
+
     Ok(redirect!(show))
 }
 
@@ -190,6 +198,8 @@ pub async fn stop_requiring(
     Confirmation::of(&user, &session, &request, Purpose::Login)
         .transaction(async || sso::set_required(here().await?, false).await)
         .await?;
+
+    audit::by(&user, Did::SsoNotRequired).save().await?;
 
     Ok(redirect!(show))
 }
@@ -225,6 +235,11 @@ pub async fn disconnect(
         })
         .await?;
     devices::tell(&owner).await?;
+
+    audit::by(&user, Did::SsoEnded)
+        .about(About::User, owner.id)
+        .save()
+        .await?;
 
     Ok(Redirect::back())
 }

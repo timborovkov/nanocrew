@@ -2,12 +2,18 @@ use laravel::prelude::*;
 use laravel::session::Session;
 
 use super::skills::SkillSettings;
+use crate::actions::audit;
 use crate::actions::devices::Login;
 use crate::actions::skills;
-use crate::models::Skill;
+use crate::models::{About, Did, Skill, User};
 
 /// Turn a skill on or off, or choose who may use it.
-pub async fn update(skill: Skill, session: Session, Valid(input): Valid<SkillSettings>) -> laravel::Result<Redirect> {
+pub async fn update(
+    Authenticated(user): Authenticated<User>,
+    skill: Skill,
+    session: Session,
+    Valid(input): Valid<SkillSettings>,
+) -> laravel::Result<Redirect> {
     Login::of(&session)
         .transaction(async || {
             if let Some(active) = input.active.present() {
@@ -21,6 +27,11 @@ pub async fn update(skill: Skill, session: Session, Valid(input): Valid<SkillSet
 
             Ok(())
         })
+        .await?;
+
+    audit::by(&user, Did::SkillChanged)
+        .about(About::Skill, skill.id)
+        .save()
         .await?;
 
     Ok(Redirect::back())

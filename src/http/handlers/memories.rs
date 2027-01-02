@@ -2,9 +2,10 @@ use laravel::prelude::*;
 use laravel::session::Session;
 use laravel::validation::invalid;
 
+use crate::actions::audit;
 use crate::actions::devices::Login;
 use crate::actions::memories::{self, Saved};
-use crate::models::{Memory, MemoryPolicy, Nano, NanoPolicy, User};
+use crate::models::{Did, Memory, MemoryPolicy, Nano, NanoPolicy, User};
 
 #[laravel::input]
 #[validate(authorize(NanoPolicy::manage, route))]
@@ -29,11 +30,14 @@ pub async fn store(
     session: Session,
     Valid(input): Valid<NewMemory>,
 ) -> laravel::Result<Redirect> {
-    reply(
+    let page = reply(
         Login::of(&session)
             .transaction(async || memories::save(nano.space_id, Some(nano.id), &user, &input.text).await)
             .await?,
-    )
+    )?;
+    audit::by(&user, Did::MemoryAdded).on(&nano).save().await?;
+
+    Ok(page)
 }
 
 pub async fn update(
@@ -42,17 +46,30 @@ pub async fn update(
     session: Session,
     Valid(input): Valid<EditMemory>,
 ) -> laravel::Result<Redirect> {
-    reply(
+    let page = reply(
         Login::of(&session)
             .transaction(async || memories::correct(&memory, &user, Some(&input.seen), &input.text).await)
             .await?,
-    )
+    )?;
+    audit::by(&user, Did::MemoryChanged)
+        .about_memory(&memory)
+        .await?
+        .save()
+        .await?;
+
+    Ok(page)
 }
 
 pub async fn destroy(Authenticated(user): Authenticated<User>, memory: Memory) -> laravel::Result<Redirect> {
     user.authorize(MemoryPolicy::manage, &memory).await?;
 
     memories::forget(&memory, None).await?;
+
+    audit::by(&user, Did::MemoryDeleted)
+        .about_memory(&memory)
+        .await?
+        .save()
+        .await?;
 
     Ok(Redirect::back())
 }

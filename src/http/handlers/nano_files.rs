@@ -8,8 +8,8 @@ use serde::Serialize;
 
 use crate::actions::devices::Login;
 use crate::actions::nano_files::{self, Draft, Made};
-use crate::actions::{nano_choices, spaces};
-use crate::models::{Nano, NanoPolicy, User};
+use crate::actions::{audit, nano_choices, spaces};
+use crate::models::{Did, Nano, NanoPolicy, User};
 
 #[laravel::input]
 #[validate(authorize(NanoPolicy::give_away, route))]
@@ -93,6 +93,9 @@ pub async fn store(
     let made = nano_files::make(&nano, &user, &chosen, &input.seen).await?;
     still_may(&nano, &user, &Login::of(&session)).await?;
 
+    if made.is_ok() {
+        audit::by(&user, Did::NanoExported).on(&nano).save().await?;
+    }
     match made {
         Ok(made) => Ok(Json(made)),
         Err(reason) => invalid!(seen => reason),
