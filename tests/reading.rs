@@ -142,7 +142,8 @@ fn result(request: &Value, id: &str) -> String {
 async fn a_model_that_reads_little_gets_little(app: Application) -> laravel::Result<()> {
     let (user, nano) = nano(Some(60_000)).await?;
     let sandbox = app.swap(Sandbox::fake());
-    sandbox.answer_commands(&format!("START {} END", "line of output\n".repeat(600)));
+    // Three of these have to fit next to the instructions and tools, with some room for more of those...
+    sandbox.answer_commands(&format!("START {} END", "line of output\n".repeat(500)));
     let (_model, asked, summaries) = model(|time, _| match time {
         ..=60 => calls(time, "run_command", &json!({ "command": format!("sort {time}.txt") })),
         _ => says("All sorted."),
