@@ -76,6 +76,10 @@ pub async fn store(
         }
 
         Box::pin(expiries::begin(&mcp_server, ends)).await?;
+        audit::by(&user, Did::AppChanged)
+            .about(About::Connection, mcp_server.id)
+            .save()
+            .await?;
 
         return Ok(redirect!(pages::show, &mcp_server).into_response());
     };

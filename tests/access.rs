@@ -1948,16 +1948,21 @@ async fn every_route_logs_what_it_says(app: Application) -> laravel::Result<()> 
         for person in [&world.holder, &world.owner] {
             spaces::open(person, world.id("{space}")).await?;
         }
+        // The space that's open is on the person...
+        let person = match person {
+            Some(person) => Some(User::find_or_fail(person.id).await?),
+            None => None,
+        };
         let before = AuditEntry::query().max(AuditEntry::id).await?.unwrap_or(0);
         let sent = what_it_takes(route, &world).await?;
-        let request = world.request(&app, route, person, guest);
+        let request = world.request(&app, route, person.as_ref(), guest);
         let answer = if method == "GET" {
             request.await
         } else {
             request.json(sent).await
         };
         let entries = AuditEntry::query().filter(AuditEntry::id.gt(before)).get().await?;
-        let by = person.map(|person| person.id);
+        let by = person.as_ref().map(|person| person.id);
 
         for entry in &entries {
             let words = format!("{:?}{:?}{:?}", entry.tool, entry.site, entry.detail);

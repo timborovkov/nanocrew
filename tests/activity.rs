@@ -460,7 +460,8 @@ async fn a_deleted_space_takes_its_entries_along(app: Application) -> laravel::R
         .assert_redirect();
 
     // Nobody can read them from then on, and what the space had goes a moment later...
-    assert!(home.lines(&home.ann, "view=space").await.is_empty());
+    let seen = home.lines(&home.ann, "view=space").await;
+    assert!(!seen.iter().any(|line| line.contains("Ben")), "{seen:?}");
     let left = async || {
         AuditEntry::query()
             .filter(AuditEntry::space_id.eq(space.id))

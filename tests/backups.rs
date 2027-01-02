@@ -12,8 +12,8 @@ use app::actions::tasks::{self, Change, Doer};
 use app::actions::{group_chats, groups, invites, page_links, pages};
 use app::ai::NanoAgent;
 use app::models::{
-    ArtifactEntry, Block, Byline, Exchange, ExchangeStatus, FieldKind, Group, IncomingMail, MailAccount, Mailbox, Nano,
-    OutgoingMail, Page, PagePicture, PageRevision, Payment, PaymentCard, PaymentStatus, Recording, Routine, Run,
+    ArtifactEntry, Block, Byline, Did, Exchange, ExchangeStatus, FieldKind, Group, IncomingMail, MailAccount, Mailbox,
+    Nano, OutgoingMail, Page, PagePicture, PageRevision, Payment, PaymentCard, PaymentStatus, Recording, Routine, Run,
     RunStatus, SharedFile, Space, Task, TaskChange, TaskComment, TaskStatus, Trigger, Upload, User,
 };
 use app::services::archive::{self, About, Writer};
@@ -243,6 +243,15 @@ async fn a_backup_comes_back_on_an_empty_machine() -> laravel::Result<()> {
 
     assert_eq!(new.emails().await?, ["owner@example.com"]);
     assert_eq!(fs::read(new.at("app/private/uploads/1/0193-ab"))?, b"sent");
+    // Its log says at least where the gap is...
+    let restored = Did::BackupRestored;
+    let logged: Option<i64> = db::query!(
+        new.database().await?,
+        "SELECT COUNT(*) FROM audit_entries WHERE did = {restored}"
+    )
+    .scalar()
+    .await?;
+    assert_eq!(logged, Some(1));
     // Saved provider keys can't be read without it...
     assert_eq!(
         fs::read_to_string(new.at("app/app.key"))?.trim(),

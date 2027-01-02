@@ -315,6 +315,7 @@ async fn whoever_installed_it_sets_up_whatsapp(app: Application) -> laravel::Res
     page.assert_dont_see(&after.greeting)
         .assert_inertia()
         .equals("whatsappApp.callback", Value::Null);
+    assert!(is_logged(Did::ServiceSetUp).await?);
 
     Ok(())
 }
@@ -472,7 +473,6 @@ async fn files_come_along(app: Application) -> laravel::Result<()> {
 
     assert_eq!(meta.last_text(), "A receipt.");
     assert!(meta.calls.lock().expect("lock").iter().any(|(path, _)| path == "77"));
-    assert!(is_logged(Did::ServiceSetUp).await?);
 
     Ok(())
 }
