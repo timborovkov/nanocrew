@@ -419,17 +419,10 @@ impl NanoAgent {
         // What it hears about working together tells it to keep the board up to date...
         let shares_board = self.team.as_ref().is_some_and(Team::has_peers);
 
-        // Only for the trial of #286...
-        let lays_out = super::tools::layouts::setting("LAYOUT_OFFER", "always") == "always";
-
-        [
-            ("code workplaces", has_workplaces),
-            ("tasks", shares_board),
-            ("layouts", lays_out),
-        ]
-        .into_iter()
-        .filter_map(|(group, is_likely)| is_likely.then_some(group))
-        .collect()
+        [("code workplaces", has_workplaces), ("tasks", shares_board)]
+            .into_iter()
+            .filter_map(|(group, is_likely)| is_likely.then_some(group))
+            .collect()
     }
 
     /// What this run has shortened of what its tools returned.
@@ -545,7 +538,6 @@ impl NanoAgent {
             routines::list_routines,
             routines::change_routine,
             routines::delete_routine,
-            layouts::show_layout,
             pages::make_page,
             pages::change_page,
             artifacts::make_artifact,
@@ -696,6 +688,11 @@ impl NanoAgent {
             }
 
             tools.push(team::give_files::tool());
+        }
+
+        // Another nano only hears words, a guest's chat has nothing but those, and nobody asked for a look back...
+        if self.may_ask {
+            tools.push(layouts::show_layout::tool());
         }
 
         // What it keeps at has a question of its own, which also makes that wait...

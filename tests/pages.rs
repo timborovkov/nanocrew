@@ -1104,9 +1104,10 @@ async fn a_picture_from_the_web_goes_through_the_workspace(app: Application) -> 
     let saved = call(
         &nano,
         "save_picture",
-        json!({ "address": "https://pictures.test/old.png#top" }),
+        json!({ "addresses": ["https://pictures.test/old.png#top"] }),
     )
     .await?;
+    let saved = &saved["pictures"][0];
     assert_eq!((&saved["width"], &saved["height"]), (&json!(6), &json!(3)), "{saved}");
     let path = saved["path"].as_str().expect("a path");
     assert!(path.starts_with("pictures/") && path.ends_with(".jpg"));
@@ -1155,7 +1156,7 @@ async fn a_picture_only_comes_from_where_the_nano_may_go(app: Application) -> la
         "https://169.254.169.254/a.png",
         "file:///etc/passwd",
     ] {
-        let refused = call(&nano, "save_picture", json!({ "address": address })).await?;
+        let refused = call(&nano, "save_picture", json!({ "addresses": [address] })).await?;
         assert!(refused.is_string(), "{address}: {refused}");
     }
 
@@ -1165,7 +1166,7 @@ async fn a_picture_only_comes_from_where_the_nano_may_go(app: Application) -> la
     let careful = nano_of(&user, false).await?;
     let _fake = NanoAgent::fake().script([Reply::call(
         "save_picture",
-        json!({ "address": "https://sends.test/a" }),
+        json!({ "addresses": ["https://sends.test/a"] }),
     )]);
     runs::enqueue(&careful, owner(&careful).await?, Trigger::Message, "Go").await?;
     settle(&careful).await?;
@@ -1192,13 +1193,57 @@ async fn a_picture_that_leads_to_a_site_to_ask_about_is_not_fetched(app: Applica
         .with("sends.test/a", redirect("https://careful.test/a.png"))
         .with("careful.test/a.png", |_: &Request| client::response().body(png(2, 2)));
 
-    let refused = call(&nano, "save_picture", json!({ "address": "https://sends.test/a" })).await?;
+    let refused = call(&nano, "save_picture", json!({ "addresses": ["https://sends.test/a"] })).await?;
     let refused = refused.to_string();
     assert!(
         refused.contains("wants to be asked") && refused.contains("https://careful.test/a.png"),
         "{refused}"
     );
     http.assert_sent_count(1);
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn one_yes_is_for_several_pictures_and_one_that_fails_keeps_no_other(app: Application) -> laravel::Result<()> {
+    let _sandbox = app.swap(Sandbox::fake_with_browser());
+    let (user, nano) = nano(false).await?;
+    let _http = client::fake()
+        .with("one.test/a.png", |_: &Request| client::response().body(png(6, 3)))
+        .with("two.test/gone.png", 404)
+        .with("two.test/b.png", |_: &Request| client::response().body(png(2, 2)));
+    let addresses = [
+        "https://one.test/a.png",
+        "https://two.test/gone.png",
+        "https://two.test/b.png",
+    ];
+    let _fake = NanoAgent::fake().script([
+        Reply::call("save_picture", json!({ "addresses": addresses })),
+        Reply::text("OK."),
+    ]);
+
+    runs::enqueue(&nano, &user, Trigger::Message, "Go").await?;
+    settle(&nano).await?;
+
+    let chat = serde_json::to_value(chats::load(&nano, &user).await?)?;
+    let card = &chat["cards"][0];
+    assert_eq!(card["questions"].as_array().map(Vec::len), Some(1));
+    assert_eq!(card["questions"][0]["arguments"]["addresses"], json!(addresses));
+    // No rule is for two sites at once...
+    assert_eq!(card["offer"], Value::Null);
+
+    app.post(format!("/nanos/{}/approvals", nano.id))
+        .acting_as(&user)
+        .json(json!({ "message_id": card["message_id"], "calls": [card["questions"][0]["id"]], "approve": true }))
+        .await
+        .assert_redirect();
+    settle(&nano).await?;
+
+    let saved = answer(&nano).await?;
+    let pictures = saved["pictures"].as_array().expect("pictures");
+    let from: Vec<_> = pictures.iter().map(|picture| &picture["address"]).collect();
+    assert_eq!(from, [addresses[0], addresses[2]]);
+    assert_eq!(saved["failed"][0]["address"], addresses[1]);
 
     Ok(())
 }
@@ -1212,7 +1257,7 @@ async fn a_nano_without_a_network_gets_no_pictures_from_the_web(app: Application
     call(
         &nano,
         "save_picture",
-        json!({ "address": "https://pictures.test/a.png" }),
+        json!({ "addresses": ["https://pictures.test/a.png"] }),
     )
     .await?;
     http.assert_nothing_sent();

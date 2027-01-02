@@ -347,6 +347,7 @@ pub fn name(question: &Question) -> String {
         "create_routine" => "Set up a routine",
         "change_routine" => "Change a routine",
         "delete_routine" => "Delete a routine",
+        "show_layout" => "Lay out an answer in the chat",
         "make_page" => "Make a page",
         "change_page" => "Change the page",
         "make_artifact" => "Make an artifact",

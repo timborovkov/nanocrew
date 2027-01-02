@@ -13,7 +13,7 @@ use crate::actions::transcripts::{Draft, Entry, ToolUse, Transcript};
 use crate::actions::uploads::{self, Sent};
 use crate::actions::waiting::Step;
 use crate::actions::{
-    awaited_commands, coding_steps, goals, meetings, own_commands, phone_calls, pull_requests, questions, runs,
+    awaited_commands, coding_steps, goals, layouts, meetings, own_commands, phone_calls, pull_requests, questions, runs,
 };
 use crate::models::{ChatId, Nano, Person, Run, RunStatus, Trigger, User};
 use crate::services::runner::Runner;
@@ -214,6 +214,7 @@ pub async fn load(nano: &Nano, viewer: impl Into<Person>) -> laravel::Result<Cha
         &transcript.hidden(nano).await?,
     );
     questions::fill(&mut entries, viewer).await?;
+    layouts::fill(&mut entries).await?;
 
     Ok(Chat {
         entries,
@@ -295,6 +296,7 @@ pub async fn around(nano: &Nano, viewer: impl Into<Person>, key: &str) -> larave
         .transcript
         .entries(viewer, &writers, &files, &quotes, &prompts, &[]);
     questions::fill(&mut entries, viewer).await?;
+    layouts::fill(&mut entries).await?;
 
     Ok(Some(Earlier {
         entries,

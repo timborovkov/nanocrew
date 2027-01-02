@@ -1,9 +1,0 @@
-@import '../../resources/css/app.css';
-@source '../286';
-@source '../../resources/js';
-html,
-body {
-    overflow: auto !important;
-    height: auto !important;
-    position: static !important;
-}

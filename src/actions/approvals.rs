@@ -204,7 +204,7 @@ impl Gate {
                 self.visited
                     .lock()
                     .unwrap_or_else(PoisonError::into_inner)
-                    .extend(Declared::of(tool).site(arguments));
+                    .extend(Declared::of(tool).sites(tool, arguments));
 
                 Ok(true)
             }

@@ -703,6 +703,9 @@ export function describeTool(
                 title: `Look at ${nameOf(use.arguments.for_nano) ? `the routines${forNano(use.arguments, 'of')}` : 'its routines'}`,
                 output: routineNames(result.routines) || plain,
             };
+        // It's in the chat itself once it's shown...
+        case 'show_layout':
+            return { title: 'Lay out an answer', output: use.layout ? '' : plain };
         case 'make_page':
         case 'change_page': {
             const { title: _, ...rest } = use.arguments;
@@ -809,10 +812,7 @@ export function describeTool(
             };
         }
         case 'save_picture':
-            return {
-                title: `Save the picture at ${text('address')}`,
-                output: result.path ? workspacePath(reveal(asText(result.path))) : plain,
-            };
+            return savedPictures(use, plain);
         case 'save_linked_file':
             return {
                 title: `Save the file at ${text('address')}`,
@@ -1034,6 +1034,28 @@ function entries(changes: unknown): string {
                 : `Delete ${reveal(asText(key))}`,
         )
         .join('\n');
+}
+
+function savedPictures(use: ToolUse, plain: string): ToolView {
+    const result = asRecord(use.output?.value);
+    // In older chats it took one at a time...
+    const { addresses = [use.arguments.address] } = use.arguments;
+    const all = (Array.isArray(addresses) ? addresses : []).map((address) =>
+        reveal(asText(address)),
+    );
+    const saved = asList(result.pictures ?? [result]).map(asRecord);
+    const failed = asList(result.failed ?? []).map(asRecord);
+    const lines = [
+        ...saved.filter(({ path }) => path).map(({ path }) => workspacePath(reveal(asText(path)))),
+        ...failed.map(({ address, why }) => `${reveal(asText(address))}: ${reveal(asText(why))}`),
+    ];
+    const isOne = all.length === 1;
+
+    return {
+        title: isOne ? `Save the picture at ${all[0]}` : `Save ${all.length} pictures`,
+        input: isOne ? '' : all.join('\n'),
+        output: lines.join('\n') || plain,
+    };
 }
 
 function readable(input: Record<string, unknown>): string {

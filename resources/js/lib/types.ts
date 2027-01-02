@@ -1,6 +1,7 @@
 import type { CodingAgent } from '@/lib/coding';
 import type { ScreenKind } from '@/lib/screen';
 import type { AskedPayment } from '@/lib/payments';
+import type { Layout } from '@/lib/layouts';
 import type { Setup } from '@/lib/setup';
 
 /** What the server shares with every signed-in page. */
@@ -662,6 +663,8 @@ export interface ToolUse {
     offered?: { name: string; person: string };
     /** How the question it asked stands. Only whoever was asked gets it. */
     question?: AskedQuestion;
+    /** The answer it laid out. */
+    layout?: Layout;
 }
 
 export interface AskedQuestion {

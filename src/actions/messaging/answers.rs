@@ -4,7 +4,7 @@ use laravel::model::update;
 
 use crate::actions::app_offers::{Offer, offered};
 use crate::actions::transcripts::{self, page_in};
-use crate::actions::{delegation, groups, pull_requests, questions, shared_files};
+use crate::actions::{delegation, groups, layouts, pull_requests, questions, shared_files};
 use crate::models::{
     ChatId, IncomingMail, MessageRequest, Nano, Page, PullRequest, Question, Run, RunStatus, SharedFile,
 };
@@ -20,10 +20,11 @@ pub struct Said {
 /// What the tools in one step answered.
 #[derive(db::FromRow)]
 struct Step {
+    id: u64,
     payload: String,
 }
 
-/// What a nano said during a run, after a message, oldest first.
+/// What a nano said during a run, after a message, oldest first. What it laid out is there in words.
 pub async fn said(nano: &Nano, run_id: u64, after: u64) -> laravel::Result<Vec<Said>> {
     let conversation_id = nano.conversation_id.as_str();
 
@@ -36,8 +37,27 @@ pub async fn said(nano: &Nano, run_id: u64, after: u64) -> laravel::Result<Vec<S
     .await?;
     // With that it says that there's nothing to say yet...
     said.retain(|said| !groups::is_pass(&said.content));
+    said.extend(laid_out(nano, run_id, after).await?);
+    said.sort_by_key(|said| said.id);
 
     Ok(said)
+}
+
+/// What a nano laid out during a run, after a message, in words.
+pub async fn laid_out(nano: &Nano, run_id: u64, after: u64) -> laravel::Result<Vec<Said>> {
+    let shown: Vec<_> = returned_by_step(nano, run_id, after)
+        .await?
+        .into_iter()
+        .filter_map(|(step, result)| Some((step, layouts::shown_in(&result.name, &result.output)?)))
+        .collect();
+    let mut words = layouts::said_by(shown.iter().map(|(_, layout)| *layout).collect()).await?;
+
+    Ok(shown
+        .into_iter()
+        .filter_map(|(id, layout)| Some((id, words.remove(&layout)?)))
+        .filter(|(_, content)| !content.is_empty())
+        .map(|(id, content)| Said { id, content })
+        .collect())
 }
 
 /// The last thing a nano said in a run, also if that's only that there's nothing to say yet.
@@ -56,9 +76,16 @@ pub async fn last_words(nano: &Nano, run_id: u64) -> laravel::Result<Option<Stri
 
 /// What a run's tools returned after a message.
 pub async fn returned(nano: &Nano, run_id: u64, after: u64) -> laravel::Result<Vec<ToolResult>> {
+    let results = returned_by_step(nano, run_id, after).await?.into_iter();
+
+    Ok(results.map(|(_, result)| result).collect())
+}
+
+/// The same, each with the message it's in.
+async fn returned_by_step(nano: &Nano, run_id: u64, after: u64) -> laravel::Result<Vec<(u64, ToolResult)>> {
     let conversation_id = nano.conversation_id.as_str();
     let steps: Vec<Step> = db::query!(
-        "SELECT payload FROM agent_conversation_messages
+        "SELECT id, payload FROM agent_conversation_messages
         WHERE conversation_id = {conversation_id} AND id > {after} AND role = 'tool'
         AND json_extract(meta, '$.run_id') = {run_id} ORDER BY id"
     )
@@ -67,10 +94,10 @@ pub async fn returned(nano: &Nano, run_id: u64, after: u64) -> laravel::Result<V
     let mut results = Vec::new();
 
     for step in steps {
-        let step: Message = serde_json::from_str(&step.payload)?;
+        let message: Message = serde_json::from_str(&step.payload)?;
 
-        results.extend(step.content.into_iter().filter_map(|part| match part {
-            ContentPart::ToolResult(result) => Some(result),
+        results.extend(message.content.into_iter().filter_map(|part| match part {
+            ContentPart::ToolResult(result) => Some((step.id, result)),
             _ => None,
         }));
     }
@@ -92,6 +119,8 @@ pub struct Made {
     pub pulls: Vec<PullRequest>,
     /// What it asked, with options to click.
     pub questions: Vec<Question>,
+    /// Whether it laid out an answer. What that says is in `said`.
+    pub has_layout: bool,
 }
 
 impl Made {
@@ -101,6 +130,7 @@ impl Made {
             && self.apps.is_empty()
             && self.pulls.is_empty()
             && self.questions.is_empty()
+            && !self.has_layout
     }
 }
 
@@ -154,6 +184,9 @@ pub async fn made(nano: &Nano, run_id: u64, after: u64) -> laravel::Result<Made>
         apps,
         pulls,
         questions,
+        has_layout: results
+            .iter()
+            .any(|result| layouts::shown_in(&result.name, &result.output).is_some()),
     })
 }
 

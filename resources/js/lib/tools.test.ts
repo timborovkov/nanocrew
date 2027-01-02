@@ -601,6 +601,24 @@ describe('describeTool', () => {
             title: 'Save the picture at https://a.test/b',
             output: '/workspace/pictures/a.jpg',
         });
+
+        const addresses = ['https://a.test/b', 'https://c.test/d'];
+        expect(describeTool(use('save_picture', { addresses }))).toMatchObject({
+            title: 'Save 2 pictures',
+            input: addresses.join('\n'),
+        });
+        expect(
+            describeTool(
+                use(
+                    'save_picture',
+                    { addresses },
+                    {
+                        pictures: [{ address: addresses[0], path: 'pictures/a.jpg' }],
+                        failed: [{ address: addresses[1], why: 'Too large' }],
+                    },
+                ),
+            ).output,
+        ).toBe('/workspace/pictures/a.jpg\nhttps://c.test/d: Too large');
     });
 
     test('shows a picture it made, and all that was asked for', () => {
@@ -765,6 +783,7 @@ describe('describeTool', () => {
             'create_routine',
             'change_routine',
             'list_routines',
+            'show_layout',
             'make_page',
             'look_at_page',
             'answer_comment',

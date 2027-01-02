@@ -134,6 +134,7 @@ const TOOLS: Record<string, string> = {
     answer_mail: 'Answer mail from others',
     make_artifact: 'Make HTML, documents, spreadsheets, code and drawings',
     change_artifact: 'Change its HTML, documents, spreadsheets, code and drawings',
+    show_layout: 'Lay out answers in the chat',
     make_page: 'Make pages',
     change_page: 'Change its pages',
     list_pages: 'List artifacts',
@@ -326,6 +327,12 @@ export function question(asked: Question[], services: Service[] = []): string {
         return `Allow these ${count} actions?`;
     }
 
+    const { addresses } = only.arguments;
+
+    if (only.tool === 'save_picture' && Array.isArray(addresses) && addresses.length > 1) {
+        return `Save these ${addresses.length} pictures?`;
+    }
+
     const use = serviceCall(only.tool, services);
 
     if (use && !use.review) {
@@ -372,6 +379,7 @@ const QUESTIONS: Record<string, string> = {
     make_artifact: 'Make this artifact?',
     change_artifact: 'Change this artifact?',
     answer_comment: 'Answer the comment with this?',
+    show_layout: 'Show you an answer laid out?',
     make_page: 'Make this page?',
     change_page: 'Change this page?',
     save_artifact_data: 'Change what this artifact remembers?',

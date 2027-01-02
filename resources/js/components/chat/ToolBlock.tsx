@@ -19,6 +19,7 @@ import {
     InfinityIcon,
     KeyRoundIcon,
     LaptopIcon,
+    LayoutGridIcon,
     ListIcon,
     PaperclipIcon,
     MailIcon,
@@ -38,6 +39,7 @@ import {
 import type { LucideIcon } from 'lucide-react';
 
 import ArtifactCard from '@/components/artifacts/ArtifactCard';
+import LaidOut from '@/components/chat/LaidOut';
 import NanoLine from '@/components/chat/NanoLine';
 import OfferCard from '@/components/chat/OfferCard';
 import QuestionCard from '@/components/chat/QuestionCard';
@@ -134,6 +136,7 @@ const ICONS: Record<string, LucideIcon> = {
     change_artifact: ShapesIcon,
     read_artifact_data: ShapesIcon,
     save_artifact_data: ShapesIcon,
+    show_layout: LayoutGridIcon,
     make_page: FileChartColumnIcon,
     change_page: FileChartColumnIcon,
     make_list: ListIcon,
@@ -208,6 +211,10 @@ export default function ToolBlock(props: Props) {
 
     if (question) {
         return <QuestionCard asked={question} />;
+    }
+
+    if (props.use.layout) {
+        return <LaidOut layout={props.use.layout} />;
     }
 
     if (files) {
