@@ -27,8 +27,8 @@ use super::tool_catalog::{self, Catalog, find_tools};
 use super::tools::coding::Coding;
 use super::tools::{
     apps, artifact_comments, artifact_data, artifacts, browser, calls, chats, coding, commands, desktop, drawing,
-    files, goals, history, keychain, lists, mails, meetings, nanos, own_computers, pages, payments, pull_requests,
-    questions, recording, routines, seeing, skills, tasks, web,
+    files, goals, history, keychain, layouts, lists, mails, meetings, nanos, own_computers, pages, payments,
+    pull_requests, questions, recording, routines, seeing, skills, tasks, web,
 };
 use crate::actions::approvals::Gate;
 use crate::actions::delegation::{plain, quoted};
@@ -419,10 +419,17 @@ impl NanoAgent {
         // What it hears about working together tells it to keep the board up to date...
         let shares_board = self.team.as_ref().is_some_and(Team::has_peers);
 
-        [("code workplaces", has_workplaces), ("tasks", shares_board)]
-            .into_iter()
-            .filter_map(|(group, is_likely)| is_likely.then_some(group))
-            .collect()
+        // Only for the trial of #286...
+        let lays_out = super::tools::layouts::setting("LAYOUT_OFFER", "always") == "always";
+
+        [
+            ("code workplaces", has_workplaces),
+            ("tasks", shares_board),
+            ("layouts", lays_out),
+        ]
+        .into_iter()
+        .filter_map(|(group, is_likely)| is_likely.then_some(group))
+        .collect()
     }
 
     /// What this run has shortened of what its tools returned.
@@ -538,6 +545,7 @@ impl NanoAgent {
             routines::list_routines,
             routines::change_routine,
             routines::delete_routine,
+            layouts::show_layout,
             pages::make_page,
             pages::change_page,
             artifacts::make_artifact,

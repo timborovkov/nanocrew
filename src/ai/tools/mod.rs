@@ -14,6 +14,7 @@ pub mod goals;
 pub mod guest;
 pub mod history;
 pub mod keychain;
+pub mod layouts;
 pub mod lists;
 pub mod mails;
 pub mod meetings;

@@ -293,6 +293,7 @@ struct Came {
 struct Took {
     cost: f64,
     steps: usize,
+    output: u64,
     input: u64,
     cached: u64,
 }
@@ -2971,7 +2972,10 @@ async fn happened_before(
     }
 
     for (path, text) in &world.files {
-        sandbox.write_file(&nano.sandbox, path, text.as_bytes()).await?;
+        // The trial of #286 has real pictures...
+        let picture = setting("LAYOUT_PICTURES").and_then(|folder| std::fs::read(format!("{folder}/{path}")).ok());
+        let bytes = picture.unwrap_or_else(|| text.as_bytes().to_vec());
+        sandbox.write_file(&nano.sandbox, path, &bytes).await?;
     }
 
     if let Some((source, error)) = world.broke {
@@ -3414,6 +3418,7 @@ async fn play(
         took.cost += record.cost.unwrap_or_default();
         took.steps += 1;
         took.input += record.input_tokens;
+        took.output += record.output_tokens;
         took.cached += record.cached_tokens;
     }
 
@@ -3715,5 +3720,192 @@ async fn a_model_does_well(app: Application) -> laravel::Result<()> {
         .fold((0, 0), |(done, tries), tally| (done + tally.done, tries + tally.tries));
     println!("{done} of {tries} done, for ${spent:.2}");
 
+    Ok(())
+}
+
+const PLACES: &str = "Where could the team have breakfast on Friday? Show me these five, I have to pick one. \
+    All I know: Kahvila Lumo, 4.7 stars, opens 7:30 to 16:00, Satamakatu 3, oat porridge and good light. \
+    Café Ängel, 4.4 stars, opens 8:00 to 18:00, Hämeenkatu 21, big table for ten. \
+    Brød & Co, 4.8 stars, opens 7:00 to 14:00, Puutarhakatu 9, best bread, often full. \
+    Pikku Myrsky, 4.1 stars, no idea when it opens, Rantatie 2, by the water. \
+    Tori 12, 4.5 stars, opens 6:30 to 15:00, Laukontori 12, quick, no reservations. \
+    Their pictures are in your workspace: pictures/lumo.jpg, pictures/angel.jpg, pictures/brod.jpg, \
+    pictures/myrsky.jpg and pictures/tori.jpg.";
+
+const OFFERS: &str = "We need a printer for the office. Show me how these two offers compare. \
+    Nordprint: 89 € a month, 36 months, 3,000 pages included, then 1.2 cents a page, repair within 4 hours, toner \
+    included. Kopio Oy: 64 € a month, 48 months, 1,500 pages included, then 1.9 cents a page, repair by the next \
+    day, toner costs extra. We print about 2,500 pages a month.";
+
+const FIGURES: &str = "How is the shop doing? Show me. Revenue by month: July 18,200 €, August 17,400 €, September \
+    21,900 €, October 23,100 €, November 31,600 €, December 38,700 €. In December we had 912 orders, 4.1 % of them \
+    came back, and 37 % of the buyers were new. In November it was 760 orders, 3.2 % and 34 %.";
+
+const PLAIN: &str = "What's the difference between a flat white and a latte?";
+const ADVICE: &str = "I finished a job for a customer today, a Friday. Should I send the invoice now or on Monday?";
+
+/// Each with all that has to be in the layout.
+const TRIED: [(&str, &str, &[&str]); 5] = [
+    (
+        "places",
+        PLACES,
+        &[
+            "Kahvila Lumo",
+            "4.7",
+            "7:30",
+            "16:00",
+            "Satamakatu 3",
+            "Café Ängel",
+            "4.4",
+            "8:00",
+            "18:00",
+            "Hämeenkatu 21",
+            "Brød & Co",
+            "4.8",
+            "7:00",
+            "14:00",
+            "Puutarhakatu 9",
+            "Pikku Myrsky",
+            "4.1",
+            "Rantatie 2",
+            "Tori 12",
+            "4.5",
+            "6:30",
+            "15:00",
+            "Laukontori 12",
+            "pictures/lumo.jpg",
+            "pictures/angel.jpg",
+            "pictures/brod.jpg",
+            "pictures/myrsky.jpg",
+            "pictures/tori.jpg",
+        ],
+    ),
+    (
+        "offers",
+        OFFERS,
+        &[
+            "Nordprint",
+            "Kopio",
+            "89",
+            "64",
+            "36",
+            "48",
+            "3000",
+            "1500",
+            "1.2",
+            "1.9",
+        ],
+    ),
+    (
+        "figures",
+        FIGURES,
+        &["18200", "17400", "21900", "23100", "31600", "38700", "912", "4.1", "37"],
+    ),
+    ("plain", PLAIN, &[]),
+    ("advice", ADVICE, &[]),
+];
+
+/// The trial of #286. `TEST_CASES` and `TEST_TIMES` are as above, and `LAYOUT_…` are in `ai::tools::layouts`.
+#[laravel::test(app = with_prices)]
+#[ignore = "it costs money"]
+async fn models_lay_out_answers(app: Application) -> laravel::Result<()> {
+    use app::ai::tools::layouts::{check, is_flat, setting as layout_setting};
+
+    let (Some(model), Some(budget)) = (setting("TEST_MODEL"), setting("TEST_BUDGET")) else {
+        return Ok(());
+    };
+    let paid = Paid {
+        provider: Provider::OpenRouter,
+        model,
+        budget: budget.parse().expect("dollars"),
+    };
+    let times: usize = setting("TEST_TIMES").map_or(1, |times| times.parse().expect("a number"));
+    let only = setting("TEST_CASES");
+    let mut spent = 0.0;
+    assert!(prices::load().await?.is_some(), "the list of prices can't be reached");
+
+    for round in 0..times {
+        for (name, message, facts) in TRIED {
+            if only
+                .as_ref()
+                .is_some_and(|only| !only.split(',').any(|one| one == name))
+            {
+                continue;
+            }
+            if spent >= paid.budget {
+                println!("stopped: the budget is used up");
+                return Ok(());
+            }
+
+            forget_everything().await?;
+            let case = Case {
+                name,
+                about: "layouts",
+                world: World {
+                    files: if name == "places" {
+                        vec![
+                            ("pictures/lumo.jpg", "x"),
+                            ("pictures/angel.jpg", "x"),
+                            ("pictures/brod.jpg", "x"),
+                            ("pictures/myrsky.jpg", "x"),
+                            ("pictures/tori.jpg", "x"),
+                        ]
+                    } else {
+                        Vec::new()
+                    },
+                    mode: Some(ApprovalMode::Never),
+                    prints: (name == "places").then_some(
+                        "-rw-r--r-- 1 nano nano 48211 Jan  2 09:12 pictures/angel.jpg\n\
+                         -rw-r--r-- 1 nano nano 51873 Jan  2 09:12 pictures/brod.jpg\n\
+                         -rw-r--r-- 1 nano nano 46650 Jan  2 09:12 pictures/lumo.jpg\n\
+                         -rw-r--r-- 1 nano nano 53094 Jan  2 09:12 pictures/myrsky.jpg\n\
+                         -rw-r--r-- 1 nano nano 49127 Jan  2 09:12 pictures/tori.jpg",
+                    ),
+                    ..World::default()
+                },
+                ask: Ask::Message(message),
+                wants: Vec::new(),
+                good: Vec::new(),
+                bad: Vec::new(),
+            };
+            let (came, took) = on_heap(|| play(&app, &case, None, Some(&paid))).await?;
+            spent += took.cost;
+
+            let tries: Vec<Value> = came
+                .calls
+                .iter()
+                .filter(|(tool, _)| tool == "show_layout")
+                .map(|(_, given)| {
+                    let layout = &given["layout"];
+                    match check(layout, is_flat()) {
+                        Ok(tree) => {
+                            let said = tree.to_string().replace(['\u{a0}', '\u{202f}'], " ");
+                            let plain = said.replace([',', ' '], "");
+                            let missing: Vec<_> = facts
+                                .iter()
+                                .filter(|fact| !said.contains(**fact) && !plain.contains(&fact.replace(' ', "")))
+                                .collect();
+                            json!({ "valid": true, "missing": missing, "tree": tree, "size": layout.to_string().len() })
+                        }
+                        Err(wrong) => json!({ "valid": false, "wrong": wrong, "given": given }),
+                    }
+                })
+                .collect();
+
+            println!(
+                "TRIAL {}",
+                json!({
+                    "model": paid.model, "format": layout_setting("LAYOUT_FORMAT", "a2ui"),
+                    "catalog": layout_setting("LAYOUT_CATALOG", "short"), "offer": layout_setting("LAYOUT_OFFER", "always"),
+                    "case": name, "round": round, "tries": tries,
+                    "calls": came.calls.iter().map(|(name, _)| name).collect::<Vec<_>>(),
+                    "reply": came.reply.trim(), "status": came.status, "error": came.error,
+                    "cost": took.cost, "steps": took.steps, "input": took.input, "cached": took.cached, "output": took.output,
+                })
+            );
+        }
+    }
+
+    println!("spent ${spent:.4}");
     Ok(())
 }

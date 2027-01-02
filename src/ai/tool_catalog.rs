@@ -52,7 +52,12 @@ struct Group {
 }
 
 /// What most chats never need. Whatever isn't here always goes along.
-const GROUPS: [Group; 8] = [
+const GROUPS: [Group; 9] = [
+    Group {
+        name: "layouts",
+        about: "show an answer in the chat itself as cards, a comparison, or figures with a chart",
+        tools: &["show_layout"],
+    },
     Group {
         name: "routines",
         about: "do something later, again and again, or when something happens, or wait for something once",

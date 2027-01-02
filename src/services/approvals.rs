@@ -78,7 +78,7 @@ pub enum Lasting {
 }
 
 /// Every tool a nano may have, for the list someone picks a rule from.
-const TOOLS: [&str; 113] = [
+const TOOLS: [&str; 114] = [
     "run_command",
     "check_command",
     "stop_command",
@@ -142,6 +142,7 @@ const TOOLS: [&str; 113] = [
     "message_subagent",
     "look_at_subagents",
     "stop_subagent",
+    "show_layout",
     "make_page",
     "change_page",
     "make_artifact",
@@ -271,7 +272,7 @@ impl Declared {
             // An artifact is only for its owner's eyes until they share it, which no tool can do. With guests,
             // `tells_guests` has a say. The ones that show one tell the gate when a stranger may have written
             // some of it...
-            "make_page" | "change_page" | "make_artifact" | "change_artifact" | "list_pages" | "look_at_page"
+            "show_layout" | "make_page" | "change_page" | "make_artifact" | "change_artifact" | "list_pages" | "look_at_page"
             | "answer_comment" => {
                 Self::LOOKS
             }
