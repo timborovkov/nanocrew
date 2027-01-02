@@ -11,10 +11,10 @@ use app::models::{
     ApprovalRule, Block, CallStatus, Can, ChatAccount, ChatApp, ChatKind, Choice, CodingSession, CodingWorkplace,
     Effect, FieldKind, Goal, GroupMessage, GuestLink, GuestRole, IncomingMail, MailAccount, McpServer, Meeting,
     MeetingService, MeetingStatus, Memory, ModelConnection, Nano, NanoPicture, OwnComputer, Page, PageGuest, PageKind,
-    PagePicture, PageRevision, Passkey, Pause, PaymentCard, PhoneCall, Platform, Provider, PushSubscription, Question,
-    QueuedMessage, Recording, RecordsPart, RecordsView, RegisteredApp, Routine, RuleKind, Run, SavedLogin, Screenshot,
-    SharedFile, Skill, SpaceInvite, SpaceMember, SsoAccount, SsoSetting, Subagent, TaskChange, TaskPart, TaskStatus,
-    TelegramAccount, Tidying, Trigger, Upload, User, WaitingMail,
+    PagePicture, PageRevision, Passkey, Pause, PaymentCard, PhoneCall, Platform, Provider, PullRequest,
+    PushSubscription, Question, QueuedMessage, Recording, RecordsPart, RecordsView, RegisteredApp, Routine, RuleKind,
+    Run, SavedLogin, Screenshot, SharedFile, Skill, SpaceInvite, SpaceMember, SsoAccount, SsoSetting, Subagent,
+    TaskChange, TaskPart, TaskStatus, TelegramAccount, Tidying, Trigger, Upload, User, WaitingMail,
 };
 use app::services::calls::talk::Line;
 use app::services::sandbox::{Sandbox, ScreenOf};
@@ -197,6 +197,7 @@ const ROUTES: &[(&str, Who)] = &[
     ("POST /pages/{page}/comments", Members),
     ("POST /pages/{page}/comment-requests", Members),
     ("PATCH /artifact-comments/{artifact_comment}", Members),
+    ("POST /pull-requests/{pull_request}/comments", Theirs),
     ("DELETE /artifact-comments/{artifact_comment}", MakerOrOwners),
     ("DELETE /pages/{page}/data", MakerOrOwners),
     ("GET /lists/{list}", Members),
@@ -641,6 +642,16 @@ impl World {
             told_at: laravel::now(),
         })
         .await?;
+        let pull = create!(PullRequest {
+            user_id: holder.id,
+            nano_id: nano.id,
+            address: "https://github.com/mara/private/pull/12",
+            repository: "mara/private",
+            number: 12_u32,
+            title: "Private change",
+            changed_at: laravel::now().timestamp(),
+        })
+        .await?;
         let question = create!(Question {
             nano_id: nano.id,
             user_id: holder.id,
@@ -1041,6 +1052,7 @@ impl World {
                 ("{group}", group.id),
                 ("{goal}", goal.id),
                 ("{question}", question.id),
+                ("{pull_request}", pull.id),
                 ("{meeting}", meeting.id),
                 ("{phone_call}", call.id),
                 ("{queued_message}", queued.id),

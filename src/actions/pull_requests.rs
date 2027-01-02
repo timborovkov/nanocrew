@@ -55,6 +55,7 @@ const MAX_BYTES: usize = 200_000;
 #[derive(Debug, Serialize)]
 pub struct Shown {
     id: u64,
+    nano_id: u64,
     run_id: Option<u64>,
     call_id: Option<String>,
     address: String,
@@ -80,6 +81,7 @@ impl From<PullRequest> for Shown {
         Self {
             on_github: is_on_github(&pull.address),
             id: pull.id,
+            nano_id: pull.nano_id,
             run_id: pull.run_id,
             call_id: pull.call_id,
             address: pull.address,
@@ -733,7 +735,7 @@ pub async fn changes(mut pull: PullRequest) -> laravel::Result<Option<Changes>> 
     }))
 }
 
-fn explain(trouble: Trouble) -> &'static str {
+pub fn explain(trouble: Trouble) -> &'static str {
     match trouble {
         Trouble::NotFound | Trouble::NotAllowed => {
             "Nanocrew can’t see this pull request. For a private one, connect GitHub in Settings, under Apps, with a \

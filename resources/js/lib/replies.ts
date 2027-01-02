@@ -243,17 +243,21 @@ export function idsOf(replies: Pick<Reply, 'key'>[]): string[] {
 
 /** The parts of a message that was sent, each with what it answers. */
 export function answersIn(text: string, quotes: Quote[]): Answer[] {
-    if (quotes.length < 2) {
+    // What they wrote about all of a pull request comes before what's about its lines...
+    const before = text.slice(0, quotes[0]?.at ?? 0).trim();
+
+    if (quotes.length < 2 && !before) {
         return [{ id: 'all', quote: quotes[0], text }];
     }
 
     const ids = idsOf(quotes);
-
-    return quotes.map((quote, index) => ({
+    const answers = quotes.map((quote, index) => ({
         id: ids[index] ?? '',
         quote,
         text: text.slice(quote.at, quotes[index + 1]?.at).trim(),
     }));
+
+    return before ? [{ id: 'before', text: before }, ...answers] : answers;
 }
 
 /** The same for one that's on its way. */

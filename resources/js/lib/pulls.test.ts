@@ -5,6 +5,7 @@ import type { PullRequest } from '@/lib/types';
 
 const pull = (change: Partial<PullRequest> = {}): PullRequest => ({
     id: 1,
+    nano_id: 1,
     run_id: 1,
     call_id: null,
     address: 'https://github.com/mara/shop/pull/12',

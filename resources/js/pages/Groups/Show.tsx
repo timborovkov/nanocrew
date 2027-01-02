@@ -55,6 +55,8 @@ export default function Show(props: Props) {
                 openedFile={openedFile}
                 pull={pull}
                 nano={nano}
+                pullNano={chat.members.find(({ id }) => id === pull?.nano_id)}
+                group={group.id}
                 services={services}
                 onClose={closeBeside}
             />

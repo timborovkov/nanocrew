@@ -280,6 +280,7 @@ test('in a group, only its own words fold the last thing a nano did', () => {
 describe('pull requests', () => {
     const pull = (id: number, callId: string | null, runId = 1): PullRequest => ({
         id,
+        nano_id: 1,
         run_id: runId,
         call_id: callId,
         address: `https://github.com/mara/shop/pull/${id}`,

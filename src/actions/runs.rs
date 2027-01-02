@@ -40,7 +40,8 @@ use crate::ai::summary::Summarizer;
 use crate::ai::thinking::Thinking;
 use crate::ai::{ChosenModel, Connections, NanoAgent, RunFailure};
 use crate::models::{
-    ChatId, Group, Nano, Page, Pause, Person, Purpose, Reply, Reviewed, Run, RunStatus, Trigger, User, Wait,
+    ChatId, Group, Nano, Page, Pause, Person, PullComments, Purpose, Reply, Reviewed, Run, RunStatus, Trigger, User,
+    Wait,
 };
 use crate::services::approvals::{Declared, Versions};
 use crate::services::feed::Feed;
@@ -353,6 +354,11 @@ pub async fn enqueue_reply(
     queue(nano, &work, files).await
 }
 
+/// `enqueue`, for a message that comes with more than its words.
+pub async fn enqueue_work(nano: &Nano, work: &Work<'_>) -> laravel::Result<Run> {
+    queue(nano, work, &[]).await
+}
+
 /// What a run is for.
 pub struct Work<'a> {
     pub person: Person,
@@ -364,6 +370,8 @@ pub struct Work<'a> {
     pub forwarded: bool,
     /// The messages it answers.
     pub replies: &'a [Reply],
+    /// The lines of a pull request it's about.
+    pub pull_comments: Option<&'a PullComments>,
     /// Whether the nano keeps at it until it's done.
     pub keeps_at: bool,
     /// Whether it was said in a voice chat, where the answer is read aloud.
@@ -389,6 +397,7 @@ impl<'a> Work<'a> {
             seen: Sight::default(),
             forwarded: false,
             replies: &[],
+            pull_comments: None,
             keeps_at: false,
             spoken: false,
             talk: None,
@@ -419,7 +428,7 @@ pub async fn save(nano: &Nano, work: &Work<'_>, kept: &[uploads::Kept]) -> larav
     update!(run {
         // Others would read the answer to whatever private work it joined...
         steers: run.steers && !work.among_others,
-        outside: work.seen.outside || work.forwarded || work.quoted.is_some(),
+        outside: work.seen.outside || work.forwarded || work.quoted.is_some() || work.pull_comments.is_some(),
         forwarded: work.forwarded,
         spoken: work.spoken,
         talk: work.talk.map(ToOwned::to_owned),
@@ -427,6 +436,7 @@ pub async fn save(nano: &Nano, work: &Work<'_>, kept: &[uploads::Kept]) -> larav
         quoted: work.quoted.map(ToOwned::to_owned),
         page_id: work.page_id,
         replies: work.replies.to_vec(),
+        pull_comments: work.pull_comments.cloned().map(Json),
     })
     .await?;
 

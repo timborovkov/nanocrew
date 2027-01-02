@@ -10,6 +10,7 @@ use serde::Serialize;
 use serde_json::json;
 
 use crate::actions::approvals::{self, Sight};
+use crate::actions::pull_comments::Lines;
 use crate::actions::{groups, people, previews, uploads};
 use crate::models::{GroupMessage, Nano, Person, Reply, Run, Trigger};
 use crate::services::shown;
@@ -215,12 +216,15 @@ fn answers<'a>(text: &'a str, replies: &[Reply]) -> Vec<&'a str> {
     replies
         .iter()
         .zip(ends)
-        .map(|(reply, end)| {
-            let (start, end) = (byte_at(text, reply.at), byte_at(text, end));
-
-            text[start..end.max(start)].trim()
-        })
+        .map(|(reply, end)| words_between(text, reply.at, end))
         .collect()
+}
+
+/// A part of what someone wrote, from and to where a browser counts.
+pub fn words_between(text: &str, start: usize, end: usize) -> &str {
+    let (start, end) = (byte_at(text, start), byte_at(text, end));
+
+    text[start..end.max(start)].trim()
 }
 
 /// The place in the text that a browser counts like this.
@@ -266,6 +270,9 @@ pub struct Quote {
     at: usize,
     /// Nothing once it's gone.
     original: Option<Excerpt>,
+    /// The lines of a pull request it's about, and then it's no message.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    lines: Option<Lines>,
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -282,6 +289,15 @@ struct Excerpt {
 }
 
 impl Quote {
+    pub fn of_lines(key: String, at: usize, lines: Lines) -> Self {
+        Self {
+            key,
+            at,
+            original: None,
+            lines: Some(lines),
+        }
+    }
+
     /// The same, as this answer shows it: with only the words that were picked in the message, if some were.
     fn for_reply(mut self, reply: &Reply) -> Self {
         self.at = reply.at;
@@ -622,6 +638,7 @@ pub async fn quotes<'a>(
                 original: originals
                     .get(key)
                     .map(|original| original.excerpt(original.is_of(viewer))),
+                lines: None,
             };
 
             (key.to_owned(), quote)

@@ -68,7 +68,12 @@ export default function GuestBar(props: Props) {
                     address={(revision) => (revision ? `${home}?revision=${revision}` : home)}
                 />
             )}
-            <CommentsButton state={comments} />
+            <CommentsButton
+                count={comments.open}
+                kind="open"
+                isOpen={comments.isOpen}
+                onOpen={comments.onOpen}
+            />
             {managed && (
                 <ManageGuests
                     page={page.id}

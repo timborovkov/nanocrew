@@ -1,8 +1,8 @@
 import { SendIcon, XIcon } from 'lucide-react';
 import { useEffect, useEffectEvent, useRef, useState } from 'react';
-import type { KeyboardEvent } from 'react';
 
 import CommentForm from '@/components/artifacts/CommentForm';
+import CommentsSection from '@/components/artifacts/CommentsSection';
 import CommentThread from '@/components/artifacts/CommentThread';
 import Problem from '@/components/Problem';
 import { Button } from '@/components/ui/button';
@@ -11,7 +11,6 @@ import { handOver, nameOf, newIn } from '@/lib/comments';
 import { coversChat } from '@/lib/media';
 import { say } from '@/lib/toasts';
 import type { CommentsState } from '@/lib/use-comments';
-import { cn } from '@/lib/utils';
 
 interface Props {
     state: CommentsState;
@@ -69,26 +68,12 @@ function Pane(props: Props) {
         });
     }
 
-    function closeOnEscape(event: KeyboardEvent) {
-        // Only this, and not the artifact too...
-        if (event.key === 'Escape' && !event.defaultPrevented) {
-            event.preventDefault();
-            onOpen(false);
-        }
-    }
-
     return (
-        <section
-            aria-label="Comments"
-            onKeyDown={closeOnEscape}
-            className={cn(
-                'flex max-h-[50%] shrink-0 flex-col border-t bg-card print:hidden',
-                className,
-            )}
-        >
-            <header className="flex shrink-0 items-center gap-1 py-1.5 pr-3 pl-5">
-                <h3 className="min-w-0 flex-1 text-body font-medium">Comments</h3>
-                {done > 0 && (
+        <CommentsSection
+            className={className}
+            onClose={() => onOpen(false)}
+            more={
+                done > 0 && (
                     <Button
                         variant="ghost"
                         size="sm"
@@ -97,16 +82,9 @@ function Pane(props: Props) {
                     >
                         {showsDone ? 'Hide done' : `Show ${done} done`}
                     </Button>
-                )}
-                <Button
-                    variant="ghost"
-                    size="icon"
-                    aria-label="Close comments"
-                    onClick={() => onOpen(false)}
-                >
-                    <XIcon />
-                </Button>
-            </header>
+                )
+            }
+        >
             {shown.length > 0 && (
                 <div ref={list} data-scroller className="min-h-0 flex-1 overflow-y-auto px-2">
                     <ol className="space-y-1 pb-2">
@@ -177,6 +155,6 @@ function Pane(props: Props) {
                     </div>
                 )}
             </div>
-        </section>
+        </CommentsSection>
     );
 }

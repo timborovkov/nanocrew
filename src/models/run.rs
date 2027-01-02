@@ -9,7 +9,7 @@ use serde_json::Value;
 
 use crate::ai::summary::Summary;
 
-use super::{CodingAgent, GithubEvent, Nano, OnBehalf, Reply, User};
+use super::{CodingAgent, GithubEvent, Nano, OnBehalf, PullComments, Reply, User};
 
 /// One piece of work for a nano, from the message that asked for it to the final reply.
 use crate::services::approvals::Declared;
@@ -81,6 +81,9 @@ pub struct Run {
     /// The messages this one answers. In a group, the `GroupMessage` has them.
     #[default]
     pub replies: Json<Vec<Reply>>,
+    /// The lines of a pull request it's about. In a group, the `GroupMessage` has them.
+    #[serde(skip)]
+    pub pull_comments: Option<Json<PullComments>>,
     /// The nano's question whose option they clicked to send this, and what that option says. The nano wrote both,
     /// so they're never in `prompt`.
     pub question_id: Option<u64>,

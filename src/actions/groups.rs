@@ -15,8 +15,8 @@ use crate::actions::nanos::PARTICIPANT;
 use crate::actions::replies;
 use crate::actions::runs::{self, Place};
 use crate::actions::{
-    chat_reads, delegation, guest_chats, message_queue, people, pins, previews, questions, shared_files, spaces,
-    subagents, uploads, waiting,
+    chat_reads, delegation, guest_chats, message_queue, people, pins, previews, pull_comments, questions, shared_files,
+    spaces, subagents, uploads, waiting,
 };
 use crate::ai::skills;
 use crate::models::{
@@ -657,6 +657,8 @@ pub async fn say(
         text,
         mentions: picked,
         replies,
+        only_to,
+        pull_comments,
         written_at,
         ..
     } = *words;
@@ -665,7 +667,11 @@ pub async fn say(
     let nanos: Vec<Nano> = members(group).await?.into_iter().map(|(_, nano)| nano).collect();
     let names: Vec<_> = nanos.iter().map(|nano| (nano.id, nano.name.clone())).collect();
 
-    let (wanted, may_pass) = match mentions::read(text, picked, &names) {
+    let addressed = match only_to {
+        Some(id) => Addressed::Named(vec![id]),
+        None => mentions::read(text, picked, &names),
+    };
+    let (wanted, may_pass) = match addressed {
         Addressed::Named(ids) => (ids, false),
         Addressed::Everyone => (nanos.iter().map(|nano| nano.id).collect(), false),
         Addressed::Open => {
@@ -711,6 +717,9 @@ pub async fn say(
         text: text,
         recipients: ids,
         replies: replies.to_vec(),
+        pull_comments: pull_comments.cloned().map(Json),
+        // The lines are a stranger's words, for everyone who reads them there...
+        mark: pull_comments.map(|_| Json(Mark::since(laravel::now().timestamp()))),
     })
     .await?;
     let chain = laravel::str::uuid7().to_string();
@@ -724,7 +733,11 @@ pub async fn say(
             ..Place::default()
         };
 
-        runs::add(nano, person, Trigger::Group, text, place).await?;
+        let mut run = runs::add(nano, person, Trigger::Group, text, place).await?;
+
+        if pull_comments.is_some() {
+            update!(run { outside: true }).await?;
+        }
     }
 
     Ok(Ok(recipients))
@@ -1170,7 +1183,12 @@ pub async fn told(
     }
 
     let writers = writers(&missed).await?;
-    let answered = replies::framed_in_group(nano, run.into(), &missed).await?;
+    let mut answered = replies::framed_in_group(nano, run.into(), &missed).await?;
+    answered.extend(
+        missed
+            .iter()
+            .filter_map(|message| Some((message.id, pull_comments::framed_in_group(message)?))),
+    );
     let missed: String = missed
         .iter()
         .map(|message| match &message.author {
