@@ -213,6 +213,8 @@ On a phone the list has the same ground as every page, up to the top edge, and r
 
 A chat with something new since someone last looked has a dot at the end of its second line, before the pin, in `primary` like the badge in the `TabBar`. Its name is one step bolder, and its time and what it says are in the colour of the text instead of the muted one. A status keeps its own colour. The chat that's open never has it.
 
+When a key or sign-in has to be replaced, a dot in `destructive` (`NeedsYou`) leads there: on the account in the sidebar and the `TabBar`, in its menu, and on the page in the list of settings. It goes away once that's done.
+
 What someone pinned is on top, in the order they put it, with a little space below it instead of a title. Below that, the nano or group used last comes first. The pin is under the time of its row. With several, dragging a row moves it, with a finger after a long press, and so does the menu that its pin opens. On a touch screen only what's pinned has one. Pulling a row to the left shows Pin and Archive (`SwipeRow`), and resting a finger on it opens a menu with both, which has a button for screen readers. From six chats on there's a search, because a field above three rows would only be in the way.
 
 The button beside it in the header (`TextSearchIcon`) is for what was said, in all chats of all spaces. It opens a page with one field and the messages below it (`pages/Search`), each with the face and name of its chat, when it was, and the words in bold. Its icon isn't the one of the field, which only looks at names. What someone typed there can go on to that page, in a row below what it found.

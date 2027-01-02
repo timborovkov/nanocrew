@@ -60,6 +60,11 @@ pub fn usage_address() -> String {
     address(USAGE)
 }
 
+/// Where someone replaces a key or signs in again.
+pub fn settings_address(path: &str) -> String {
+    address(path)
+}
+
 /// Where people in its space read a page. Nobody else can open it there, so this is never the address that
 /// was shared.
 pub fn page_address(page: &Page) -> String {
