@@ -33,6 +33,8 @@ const AGAIN: Duration = Duration::from_hours(1);
 const PART: &str = "part";
 
 const UNREACHABLE: &str = "Hugging Face, where the languages are, couldn’t be reached.";
+const BUSY: &str =
+    "Hugging Face, where the languages are, had too many downloads from here. Try again in a few minutes.";
 const BROKE_OFF: &str = "The download broke off.";
 const WRONG: &str = "What arrived isn’t the file it should be, so it was thrown away.";
 const UNSAVED: &str = "The server couldn’t save it. Check that it has enough space left.";
@@ -245,8 +247,10 @@ impl Downloads {
             .await
             .map_err(|_| UNREACHABLE)?;
 
-        if response.status().as_u16() != 200 {
-            return Err(UNREACHABLE);
+        match response.status().as_u16() {
+            200 => {}
+            429 => return Err(BUSY),
+            _ => return Err(UNREACHABLE),
         }
 
         let mut part = tokio::fs::File::create(packed).await.map_err(|_| UNSAVED)?;

@@ -405,6 +405,14 @@ async fn what_arrives_is_checked_and_nothing_half_done_stays(app: Application) -
         assert!(!downloads.is_due(pack), "it waits before it tries again by itself");
     }
 
+    let http = client::fake().with("*", 429);
+    downloads.start(pack, || ());
+    let Some(Progress::Failed { why }) = ended(pack).await? else {
+        panic!("it can't have worked")
+    };
+    assert!(why.contains("in a few minutes"), "{why}");
+    drop(http);
+
     // Someone who tries again right away doesn't have to wait...
     let http = client::fake().with("*", client::response().body(packed));
     downloads.start(pack, || ());
