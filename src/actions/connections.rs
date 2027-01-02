@@ -741,10 +741,6 @@ pub async fn record(server: &McpServer, opened: Result<&Session, Failure>) -> la
         tell(server).await?;
     }
 
-    if let Some(Failure::NeedsMore(_)) = failure {
-        Box::pin(expiries::app_failed(server)).await?;
-    }
-
     if let Some(Failure::NeedsMore(Some(scope))) = failure {
         ask_for_more(server.id, scope).await?;
     }

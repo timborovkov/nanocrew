@@ -487,12 +487,15 @@ pub fn blames_the_key(text: &str) -> bool {
 }
 
 /// Whether a provider doesn't take a key any more. One that may not do this, has no credit left or asks for too much
-/// still works for the rest, and OpenAI also says 401 when a key lacks a permission.
+/// still works for the rest, and OpenAI also says 401 when a key lacks a permission. OpenRouter passes on what the
+/// company behind a model says, which can be about a key that someone saved there.
 pub fn refuses_key(provider: Provider, status: u16, text: &str) -> bool {
     let text = text.to_ascii_lowercase();
 
     match status {
-        401 => !text.contains("scope") && !text.contains("permission"),
+        401 => !["scope", "permission", "provider returned error"]
+            .iter()
+            .any(|known| text.contains(known)),
         400 => matches!(provider, Provider::Gemini | Provider::Xai) && blames_the_key(&text),
         _ => false,
     }

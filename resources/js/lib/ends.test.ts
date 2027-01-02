@@ -1,6 +1,6 @@
 import { expect, test } from 'bun:test';
 
-import { endText, today } from '@/lib/ends';
+import { endText, today, typedDay } from '@/lib/ends';
 
 const now = new Date(2027, 0, 5, 20);
 const end = (on: string) => ({ on, typed: false, soon: false });
@@ -16,6 +16,15 @@ test('says when a key ends, on the day it was given', () => {
 test('names the year only if it is another one', () => {
     expect(endText(end('2027-03-01'), undefined, now)).not.toContain('2027');
     expect(endText(end('2028-03-01'), undefined, now)).toContain('2028');
+});
+
+test('fills in a typed day only as long as it can be saved again', () => {
+    const typed = (on: string) => typedDay({ ...end(on), typed: true }, now);
+
+    expect(typed('2027-01-05')).toBe('2027-01-05');
+    expect(typed('2027-01-04')).toBe('');
+    expect(typedDay(end('2027-01-09'), now)).toBe('');
+    expect(typedDay(null, now)).toBe('');
 });
 
 test('today is the day where they are', () => {

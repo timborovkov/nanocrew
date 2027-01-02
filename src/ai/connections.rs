@@ -437,15 +437,7 @@ impl Line {
             (answer, session) = self.ask(tool, &arguments, reply.as_ref(), rejected.token()).await?;
         }
 
-        match &answer {
-            Ok(Outcome::Returned(Returned { failed: false, .. })) => {
-                Box::pin(expiries::app_worked(&self.server)).await?
-            }
-            Ok(Outcome::Returned(Returned { text, .. })) | Err(Failure::Refused(text)) if mcp::blames_the_key(text) => {
-                Box::pin(expiries::app_failed(&self.server)).await?;
-            }
-            _ => {}
-        }
+        self.count(&answer).await;
 
         let name = &self.server.name;
         // Kept with the answer, because the tool may do something else later...
@@ -509,6 +501,24 @@ impl Line {
 
                 Err(refuse(self.explain(&failure, session.is_some())))
             }
+        }
+    }
+
+    /// Remember whether the key did what it's for. What goes wrong here says nothing about the call, which may be done.
+    async fn count(&self, answer: &Result<Outcome, Failure>) {
+        let saved = match answer {
+            Ok(Outcome::Returned(Returned { failed: false, .. })) => Box::pin(expiries::app_worked(&self.server)).await,
+            Ok(Outcome::Returned(Returned { text, .. })) | Err(Failure::Refused(text)) if mcp::blames_the_key(text) => {
+                Box::pin(expiries::app_failed(&self.server)).await
+            }
+            Err(failure @ Failure::NeedsMore(_)) if !self.lacks_questions(failure) => {
+                Box::pin(expiries::app_failed(&self.server)).await
+            }
+            _ => Ok(()),
+        };
+
+        if let Err(error) = saved {
+            laravel::report(error);
         }
     }
 
@@ -600,6 +610,11 @@ impl Line {
         let Some(server) = McpServer::find(self.server.id).await? else {
             return Err(refuse(GONE));
         };
+
+        // Many servers let anyone in, which would turn a key on again that was stopped...
+        if server.needs_sign_in && expiries::has_key(&server) {
+            return Err(refuse(self.explain(&Failure::NeedsSignIn, false)));
+        }
 
         let opened = match server.kind {
             ServerKind::Mcp => connections::check_without(&server, rejected).await?,

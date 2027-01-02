@@ -219,6 +219,27 @@ async fn the_backup_goes_on_without_asking_the_refused_key_each_time(app: Applic
 }
 
 #[laravel::test]
+async fn a_backup_whose_key_ended_too_is_not_promised(app: Application) -> laravel::Result<()> {
+    let mut user = owner(&app).await?;
+    let connection = key_of(&user, Provider::Anthropic).await?;
+    let backup = key_of(&user, Provider::OpenAi).await?;
+    update!(user {
+        backup_connection_id: Some(backup.id),
+        backup_model_name: Some("backup-model".to_owned()),
+    })
+    .await?;
+
+    expiries::refused(backup.id, &backup.version, true).await?;
+    expiries::refused(connection.id, &connection.version, true).await?;
+
+    let notices = notices().await?;
+    assert_eq!(notices.len(), 2, "{notices:?}");
+    assert!(!notices[1]["body"].to_string().contains("backup"), "{notices:?}");
+
+    Ok(())
+}
+
+#[laravel::test]
 async fn only_a_key_that_is_turned_down_ends(app: Application) -> laravel::Result<()> {
     let user = owner(&app).await?;
     let connection = key_of(&user, Provider::Anthropic).await?;
@@ -257,6 +278,9 @@ fn each_provider_says_in_its_own_way_that_a_key_is_over() {
         (Provider::Compatible, 400, "No API key", false),
         (Provider::Compatible, 401, "", true),
         (Provider::OpenRouter, 403, "API key", false),
+        (Provider::OpenRouter, 401, "User not found.", true),
+        // About a key that someone saved at OpenRouter...
+        (Provider::OpenRouter, 401, "Provider returned error", false),
     ] {
         assert_eq!(
             refuses_key(provider, status, text),
@@ -387,11 +411,10 @@ async fn an_app_that_keeps_turning_a_key_down_is_stopped_too(app: Application) -
     expiries::app_worked(&server).await?;
     assert_eq!(fresh().await?.key_failures, 0);
 
-    // It may also turn someone away at the door...
-    for _ in 0..2 {
-        connections::record(&server, Err(Failure::NeedsMore(None))).await?;
-    }
-    for _ in 0..9 {
+    // Only a call counts, and not that someone tried it out...
+    connections::record(&server, Err(Failure::NeedsMore(None))).await?;
+    assert_eq!(fresh().await?.key_failures, 0);
+    for _ in 0..11 {
         expiries::app_failed(&server).await?;
     }
     assert!(!fresh().await?.needs_sign_in);
@@ -654,6 +677,32 @@ async fn github_says_when_a_token_ends(app: Application) -> laravel::Result<()> 
         .await
         .assert_inertia()
         .equals("toReplace", json!(["/settings/connections"]));
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_day_typed_for_a_token_stays_when_github_says_nothing(app: Application) -> laravel::Result<()> {
+    let user = owner(&app).await?;
+    let server = github_of(&user).await?;
+    let sign_in = format!("/settings/connections/{}/sign-in", server.id);
+
+    {
+        let end = in_days(3).strftime("%Y-%m-%d %H:%M:%S UTC").to_string();
+        let _http = github(200, Some(end));
+        expiries::begin(&server, Default::default()).await?;
+    }
+    assert!(!McpServer::find_or_fail(server.id).await?.expires_typed);
+
+    let _http = github(200, None);
+    app.post(sign_in)
+        .acting_as(&user)
+        .json(json!({ "expires_on": in_days(20).to_string()[..10] }))
+        .await
+        .assert_redirect();
+
+    let server = McpServer::find_or_fail(server.id).await?;
+    assert!(server.expires_typed && server.expires_at > Some(in_days(10)));
 
     Ok(())
 }

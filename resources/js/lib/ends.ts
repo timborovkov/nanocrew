@@ -18,6 +18,11 @@ export function endText({ on }: End, of?: string, now = new Date()): string {
     return `${of ? `${of} ends` : 'Ends'} on ${name}`;
 }
 
+/** The day someone typed, to change it. One that's over can't be saved again. */
+export function typedDay(end: End | null | undefined, now = new Date()): string {
+    return end?.typed && end.on >= today(now) ? end.on : '';
+}
+
 /** Today, as a date field has it. */
 export function today(now = new Date()): string {
     const two = (part: number) => String(part).padStart(2, '0');

@@ -105,13 +105,26 @@ pub(super) async fn end(connection_id: u64, version: &str, is_told: bool) -> lar
 
     if is_told {
         let user = User::find_or_fail(connection.user_id).await?;
-        let goes_on = user.backup_connection_id.is_some_and(|id| id != connection.id);
+        let goes_on = has_backup(&user, connection.id).await?;
         let has_routines = has_routines(&user).await?;
 
         notices::key_ended(&user, &connection, goes_on, has_routines).await?;
     }
 
     Ok(Some(connection))
+}
+
+/// Whether someone's backup model can take over from this connection.
+async fn has_backup(user: &User, instead_of: u64) -> laravel::Result<bool> {
+    let Some(id) = user.backup_connection_id.filter(|id| *id != instead_of) else {
+        return Ok(false);
+    };
+
+    ModelConnection::query()
+        .filter(ModelConnection::id.eq(id))
+        .filter(ModelConnection::refused_at.is_null())
+        .exists()
+        .await
 }
 
 /// A request with this key failed. What goes wrong here never gets in the way of whoever asked.
@@ -270,7 +283,7 @@ pub async fn app_worked(server: &McpServer) -> laravel::Result<()> {
     Ok(())
 }
 
-fn has_key(server: &McpServer) -> bool {
+pub fn has_key(server: &McpServer) -> bool {
     matches!(server.sign_in, SignIn::Token | SignIn::Header)
 }
 
@@ -353,8 +366,11 @@ pub async fn to_replace(user: &User) -> laravel::Result<Vec<&'static str>> {
 pub async fn begin(server: &McpServer, typed: Ends) -> laravel::Result<()> {
     keep(server, typed).await?;
 
-    if github_access::is_possible(server) {
-        ask_github(server).await?;
+    // Again, because GitHub's answer is about what was just saved...
+    if github_access::is_possible(server)
+        && let Some(server) = McpServer::find(server.id).await?
+    {
+        ask_github(&server).await?;
     }
 
     Ok(())

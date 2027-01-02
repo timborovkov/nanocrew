@@ -8,6 +8,7 @@ import RegisterApp from '@/components/connections/RegisterApp';
 import { ClientFields, SecretField } from '@/components/connections/SecretFields';
 import Problem from '@/components/Problem';
 import { Button } from '@/components/ui/button';
+import { typedDay } from '@/lib/ends';
 import type { Registrar } from '@/lib/registrars';
 import type { Server } from '@/lib/types';
 
@@ -121,7 +122,7 @@ function SignIn({ server, redirectAddress, registrar }: Props) {
 }
 
 function ReplaceSecret({ server, keyPage }: Pick<Props, 'server' | 'keyPage'>) {
-    const typed = server.end?.typed ? server.end.on : '';
+    const typed = typedDay(server.end);
     const [open, setOpen] = useState(false);
     const { data, setData, post, reset, processing, errors } = useForm({
         address: '',

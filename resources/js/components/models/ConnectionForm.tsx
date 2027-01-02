@@ -7,6 +7,7 @@ import { SecretField } from '@/components/connections/SecretFields';
 import Field from '@/components/Field';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
+import { typedDay } from '@/lib/ends';
 import { CLAUDE_CREDITS_GUIDE, PROVIDERS } from '@/lib/providers';
 import type { Connection, Provider } from '@/lib/types';
 import { takeFocus } from '@/lib/focus';
@@ -25,7 +26,7 @@ export default function ConnectionForm({ provider, connection, onClose }: Props)
     const { data, setData, post, put, transform, processing, errors } = useForm({
         address: connection?.address ?? '',
         key: '',
-        expires_on: typedEnd(connection),
+        expires_on: typedDay(connection?.end),
     });
     const isMoved = custom && connection && data.address.trim() !== connection.address;
 
@@ -125,7 +126,9 @@ function KeyFields({ provider, connection, isMoved, values, errors, onChange }: 
                         key,
                         // The day of the old one says nothing about a new one...
                         expires_on:
-                            values.expires_on === typedEnd(connection) ? '' : values.expires_on,
+                            values.expires_on === typedDay(connection?.end)
+                                ? ''
+                                : values.expires_on,
                     })
                 }
             />
@@ -139,10 +142,6 @@ function KeyFields({ provider, connection, isMoved, values, errors, onChange }: 
             )}
         </>
     );
-}
-
-function typedEnd(connection?: Connection): string {
-    return connection?.end?.typed ? connection.end.on : '';
 }
 
 interface AddressProps {

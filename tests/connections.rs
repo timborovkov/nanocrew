@@ -2095,6 +2095,56 @@ async fn a_sign_in_nobody_uses_is_renewed_before_it_runs_out(app: Application) -
 }
 
 #[laravel::test(app = at_home)]
+async fn a_key_an_app_keeps_turning_down_stays_off_once_it_is_stopped(app: Application) -> laravel::Result<()> {
+    let user = User::factory().create().await?;
+    let nano = crew_of(&user, true).await?;
+    let server = FakeServer::start().await;
+    app.post("/settings/connections")
+        .acting_as(&user)
+        .json(json!({ "name": "Notes", "address": server.address(), "sign_in": "token", "secret": TOKEN }))
+        .await
+        .assert_redirect();
+    look_at_all(&saved().await?).await?;
+    let asks = async |times: usize| {
+        let replies = (0..times).map(|_| searches()).chain([Reply::text("Done.")]);
+        let _fake = NanoAgent::fake().script(replies);
+
+        send(&app, &user, &nano).await
+    };
+
+    // However far it lets someone in, a call counts once...
+    server.change().call = Call::Status(403);
+    asks(1).await?;
+    assert_eq!(saved().await?.key_failures, 1);
+    let refused = "HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
+    server.change().instead = vec![("/mcp".to_owned(), refused.to_owned())];
+    asks(1).await?;
+    assert_eq!(saved().await?.key_failures, 2);
+
+    // ...and the same run can't turn it on again, though the server lets anyone in.
+    server.change().instead.clear();
+    let mut connected = saved().await?;
+    update!(connected {
+        key_failures: 9_u32,
+        failing_since: Some(laravel::now().timestamp() - 25.hours()),
+    })
+    .await?;
+    let before = server.calls("tools/call").len();
+    asks(2).await?;
+    assert!(saved().await?.needs_sign_in);
+    assert_eq!(server.calls("tools/call").len(), before + 1);
+    asks(1).await?;
+    assert!(saved().await?.needs_sign_in);
+
+    // A test by its owner does.
+    assert!(connections::check(&saved().await?).await?.is_ok());
+    let connected = saved().await?;
+    assert_eq!((connected.needs_sign_in, connected.key_failures), (false, 0));
+
+    Ok(())
+}
+
+#[laravel::test(app = at_home)]
 async fn a_sign_in_that_ended_asks_for_a_new_one(app: Application) -> laravel::Result<()> {
     let user = User::factory().create().await?;
     let nano = crew_of(&user, true).await?;
