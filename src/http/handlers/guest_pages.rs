@@ -77,8 +77,9 @@ pub struct Version {
 pub async fn show(Extension(visit): Extension<Visit>, Query(version): Query<Version>) -> laravel::Result<View> {
     let may_edit = visit.guest.role.may_edit();
     let revision = match version.revision {
-        Some(number) => visit.version(number).await?.ok_or_else(|| laravel::abort(404))?,
-        None => visit.shown().await?,
+        Some(number) if may_edit => visit.version(number).await?.ok_or_else(|| laravel::abort(404))?,
+        // Their page may still be at an older one from when they could pick it...
+        _ => visit.shown().await?,
     };
     let mut shown = content(&visit.page, &revision).await?;
     let versions = may_edit.then_some(visit.versions().await?);

@@ -406,8 +406,13 @@ async fn an_editor_has_it_changed_and_goes_back(app: Application) -> laravel::Re
 
     // What it said before there were guests isn't for them, and the others don't hear of any...
     seen(&eve, "?revision=1").await.assert_not_found();
-    seen(&mia, "?revision=2").await.assert_not_found();
-    assert_eq!(props(&seen(&mia, "").await.text())["versions"], Value::Null);
+
+    for query in ["", "?revision=1", "?revision=2"] {
+        let page = props(&seen(&mia, query).await.assert_ok().text());
+        assert!(page["shown"]["source"].to_string().contains("Our trip"), "{query}");
+        assert_eq!(page["shown"]["number"], Value::Null);
+        assert_eq!(page["versions"], Value::Null);
+    }
 
     let restore = |by: &Joiner, revision: u32| {
         home.app

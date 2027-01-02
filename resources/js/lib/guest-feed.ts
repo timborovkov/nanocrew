@@ -8,6 +8,23 @@ import type { Heard } from '@/lib/feed-line';
 import type { FeedEvent } from '@/lib/types';
 
 /**
+ * Read all of the page again, where they are in it, and leave it if they may not be here any more.
+ *
+ * Whoever types something mustn't be able to hold this off, and it mustn't end a save that's on its way.
+ */
+export function lookAgain(): void {
+    router.visit(window.location.pathname + window.location.search, {
+        replace: true,
+        preserveState: true,
+        preserveScroll: true,
+        async: true,
+        // The server is only away for a moment, and everything is read again once it's back...
+        onHttpException: ({ status }) => status < 500,
+        onNetworkError: () => false,
+    });
+}
+
+/**
  * Keep a guest's page up to date, and end it once they may not be here any more.
  *
  * It's only connected while it can be seen, because browsers make few connections to a server without HTTPS.
@@ -31,10 +48,6 @@ export function useGuestFeed(address: string): void {
                 ...COMMENT_PROPS,
             ],
         }));
-        // Whoever types something mustn't be able to hold this off, and it mustn't end a save that's on its way...
-        const lookAgain = () =>
-            router.visit(address, { replace: true, preserveState: true, async: true });
-
         const receive = ({ type }: FeedEvent) => {
             if (type === 'guests_changed') {
                 lookAgain();
