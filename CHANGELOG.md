@@ -86,6 +86,7 @@ Fixed:
 - With a keyboard, you can skip the sidebar, and forms in Settings keep your place.
 - Prices in Teams look like prices and not like a formula.
 - The text on a connecting terminal can be read in the light theme.
+- An install without `APP_NAME`, such as one that doesn't use the Docker image, showed “Laravel” at the top of the sidebar and as the sender of mail.
 
 Security:
 
