@@ -629,7 +629,7 @@ mod tests {
             ("еще", "Ещё раз", Some("[Ещё] раз")),
             ("λογοσ", "Ο ΛΌΓΟΣ, ο λόγος", Some("Ο [ΛΌΓΟΣ], ο [λόγος]")),
             ("天気", "明日の天気は晴れ", Some("明日の[天気]は晴れ")),
-            ("aba", "ababa", Some("[aba]ba")),
+            ("121", "12121", Some("[121]21")),
             ("code pear", "The code word is plum.", None),
         ] {
             assert_eq!(found(query, text).as_deref(), expected, "{query}");

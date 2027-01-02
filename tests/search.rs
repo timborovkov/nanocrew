@@ -403,13 +403,13 @@ async fn talk_long(nano: &Nano, messages: u64) -> laravel::Result<()> {
     db::query!(
         "WITH RECURSIVE past(n, words) AS (
             SELECT 1, 'The first' UNION ALL
-            SELECT n + 1, 'Message ' || n || ' is about ' || hex(randomblob(200)) || iif(n = 7, ' a quince', '')
+            SELECT n + 1, 'Message ' || n || ' is about ' || hex(randomblob(200)) || CASE n WHEN 7 THEN ' a quince' ELSE '' END
             FROM past WHERE n < {messages}
         )
         INSERT INTO agent_conversation_messages
             (conversation_id, agent, role, status, content, payload, created_at)
-        SELECT {conversation}, 'nano', iif(n % 2, 'user', 'assistant'), 'completed', words,
-            replace(iif(n % 2, {asked}, {answered}), 'WORDS', words), datetime('2020-01-01', n || ' minutes')
+        SELECT {conversation}, 'nano', CASE n % 2 WHEN 1 THEN 'user' ELSE 'assistant' END, 'completed', words,
+            replace(CASE n % 2 WHEN 1 THEN {asked} ELSE {answered} END, 'WORDS', words), datetime('2020-01-01', n || ' minutes')
         FROM past"
     )
     .statement()
