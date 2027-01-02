@@ -53,6 +53,10 @@ To move from your own build to releases, take `COMPOSE_FILE` and `COMPOSE_PATH_S
 
 ## From 0.3.3 to the next version
 
+### The first start takes longer
+
+Nanocrew makes an index of all messages, for the new [search in all chats](using.md#find-what-was-said). That takes about ten seconds for 50,000 messages, and the page is away until it's done. The database grows by a bit more than half of what the text of the messages takes.
+
 ### Sort mail in Gmail
 
 Nanos can now [sort mail in Gmail](connections.md#files-from-your-apps), which needs a permission that earlier sign-ins don't have. It lets the connection change mail and move it to the trash. Until you do this, the rest of Gmail works as before:

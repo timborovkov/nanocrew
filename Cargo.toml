@@ -99,6 +99,8 @@ tower-http = { version = "0.7", default-features = false, features = [
     "compression-gzip",
 ] }
 tracing = "0.1"
+# Takes accents off letters, to compare words.
+unicode-normalization = { version = "=0.1.26", default-features = false }
 url = "=2.5.9"
 # Names a coding session the way Claude Code wants it.
 uuid = { version = "1", default-features = false, features = ["v4"] }

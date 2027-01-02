@@ -576,6 +576,33 @@ pub async fn find(nano: &Nano, key: &str) -> laravel::Result<Option<Original>> {
     Ok(find_all(nano, [key]).await?.remove(key))
 }
 
+/// The row a message in a nano's own chat is in, whoever or whatever wrote it. `find` only has those that can be
+/// answered.
+pub async fn row_of(nano: &Nano, key: &str) -> laravel::Result<Option<u64>> {
+    let conversation_id = nano.conversation_id.as_str();
+
+    match Place::parse(key) {
+        Some(Place::Run(run_id)) => {
+            db::query!(
+                "SELECT id FROM agent_conversation_messages
+                WHERE conversation_id = {conversation_id} AND role = 'user'
+                AND json_extract(meta, '$.run_id') = {run_id} ORDER BY id LIMIT 1"
+            )
+            .scalar()
+            .await
+        }
+        Some(Place::Row { id, .. }) => {
+            db::query!(
+                "SELECT id FROM agent_conversation_messages
+                WHERE conversation_id = {conversation_id} AND id = {id}"
+            )
+            .scalar()
+            .await
+        }
+        None => Ok(None),
+    }
+}
+
 /// The quotes to show this person above these answers, by their key.
 pub async fn quotes<'a>(
     within: Within<'_>,

@@ -27,7 +27,7 @@ import {
     startsOfTurns,
 } from '@/lib/chat';
 import { dayHeadings } from '@/lib/days';
-import { LoadEarlier, useReach } from '@/lib/earlier';
+import { LoadEarlier, useArrival, useReach } from '@/lib/earlier';
 import type { Outgoing } from '@/lib/drafts';
 import { useDraft } from '@/lib/feed';
 import { useGradually } from '@/lib/gradually';
@@ -62,7 +62,7 @@ export default function Conversation(props: Props) {
     const queued = chat.queued.filter(({ key }) => key !== arriving);
     const { cards, teamwork, subagents, working, error, note } = chat;
     const reach = useReach(chat, shownEntries(chat, useDraft(nano.id)));
-    const { entries, runs, pulls, gapsBefore, jump } = reach;
+    const { entries, runs, pulls, exchanges, gapsBefore } = reach;
     const { lines: all, keep, toggle } = useLines(entries, { cards, runs, pulls, gapsBefore });
     const lines = all.filter(({ key }) => key !== arriving);
     const places = placesOf(entries, subagents);
@@ -74,20 +74,23 @@ export default function Conversation(props: Props) {
     const lastTurn = [...turns].at(-1);
     const own = ownCards(cards);
     const passed = queued.length > 0 ? own[0] : passedCard(lines);
+    const jump = (key: string, smoothly?: boolean) => {
+        if (!isDrawn(messageId(key))) {
+            drawAll();
+        }
+
+        reach.jump(key, smoothly);
+    };
     const actions = {
         nano,
         place,
-        onJump: (key: string) => {
-            if (!isDrawn(messageId(key))) {
-                drawAll();
-            }
-
-            jump(key);
-        },
+        onJump: (key: string) => jump(key),
         onReply:
             onReply &&
             ((...[message, part]: Parameters<typeof answered>) => onReply(answered(message, part))),
     };
+
+    useArrival(jump);
 
     if (entries.length === 0 && chat.queued.length === 0 && !outgoing && !error) {
         return (
@@ -125,7 +128,7 @@ export default function Conversation(props: Props) {
                             {...actions}
                             line={line}
                             first={first.has(line.key)}
-                            exchanges={teamwork.exchanges}
+                            exchanges={exchanges}
                             started={line.kind === 'used' ? places.at.get(line.use.key) : undefined}
                             coding={line.kind === 'used' ? coding.at.get(line.use.key) : undefined}
                             services={services}

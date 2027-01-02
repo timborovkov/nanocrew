@@ -9,6 +9,7 @@ import {
     PinOffIcon,
     PlusIcon,
     SearchIcon,
+    TextSearchIcon,
     UsersIcon,
 } from 'lucide-react';
 import { useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from 'react';
@@ -35,9 +36,11 @@ import { hasMany, listCrew, nameOf, pinnedOf, placeBehind, withPin, withPlace } 
 import type { Crew, Listed } from '@/lib/crew';
 import { useSidebarFolded } from '@/lib/folding';
 import { neighbour } from '@/lib/order';
+import { isMac } from '@/lib/platform';
 import { archive } from '@/lib/archive';
 import { followPointer } from '@/lib/drag';
 import { inBackground, inTurn, orSay } from '@/lib/saves';
+import { SEARCH, searchFor } from '@/lib/chat-search';
 import { shortTime } from '@/lib/time';
 import { useTouch } from '@/lib/touch';
 import type { Member, SharedProps, Status } from '@/lib/types';
@@ -73,13 +76,20 @@ export default function Sidebar({ path, className }: Props) {
                     <Mark />
                     <span className="truncate">{props.appName}</span>
                 </Link>
+                <Link
+                    href={SEARCH}
+                    aria-label="Search all chats"
+                    aria-keyshortcuts="Control+K Meta+K"
+                    title={`Search all chats (${isMac() ? '⌘K' : 'Ctrl+K'})`}
+                    aria-current={path === SEARCH ? 'page' : undefined}
+                    className={cn(iconLink, 'max-md:ml-auto max-md:text-foreground')}
+                >
+                    <TextSearchIcon className="max-md:size-6" />
+                </Link>
                 <DropdownMenu>
                     <DropdownMenuTrigger
                         aria-label="Create"
-                        className={cn(
-                            iconLink,
-                            'max-md:-mr-2 max-md:ml-auto max-md:text-foreground',
-                        )}
+                        className={cn(iconLink, 'max-md:-mr-2 max-md:text-foreground')}
                     >
                         <PlusIcon className="max-md:size-6" />
                     </DropdownMenuTrigger>
@@ -141,8 +151,8 @@ function Chats({ path }: { path: string }) {
 
         const first = found.chats[0]?.path ?? found.archived.map(({ id }) => `/nanos/${id}`)[0];
 
-        if (event.key === 'Enter' && isSearching && first) {
-            router.visit(first, { onStart: clear });
+        if (event.key === 'Enter' && isSearching) {
+            router.visit(first ?? searchFor(query), { onStart: clear });
         }
     }
 
@@ -251,9 +261,24 @@ function Chats({ path }: { path: string }) {
                 )}
                 {isSearching && found.chats.length + found.archived.length === 0 && (
                     <li className="px-3 py-2 text-body text-muted-foreground">
-                        <span role="status">
-                            Nothing matches. This looks at names and roles, not at what was said.
-                        </span>
+                        <span role="status">No nano or group has that name or role.</span>
+                    </li>
+                )}
+                {isSearching && (
+                    <li>
+                        <Link
+                            href={searchFor(query)}
+                            onClick={clear}
+                            className="flex min-h-10 items-center gap-3 rounded-xl px-3 py-2 text-body outline-none hover:bg-sidebar-accent/60 focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset"
+                        >
+                            <TextSearchIcon
+                                aria-hidden="true"
+                                className="size-4 shrink-0 text-muted-foreground"
+                            />
+                            <span className="min-w-0 truncate">
+                                Find “{query.trim()}” in all chats
+                            </span>
+                        </Link>
                     </li>
                 )}
             </ul>
