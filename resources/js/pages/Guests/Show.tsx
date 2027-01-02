@@ -19,6 +19,8 @@ import { mayEdit } from '@/lib/guests';
 import type { GuestRole, Managed } from '@/lib/guests';
 import type { Version } from '@/lib/pages';
 import { useLightPrint } from '@/lib/print';
+import { useOwnApp } from '@/lib/own-app';
+import type { AppCard } from '@/lib/own-app';
 import { reveal } from '@/lib/reveal';
 import type { Editing } from '@/lib/sheets';
 import { useTheme } from '@/lib/theme';
@@ -27,6 +29,7 @@ import { useComments } from '@/lib/use-comments';
 import { cn } from '@/lib/utils';
 
 interface Props {
+    app: AppCard;
     page: { id: number; kind: Kind; language: string | null; title: string };
     /** Only an editor hears which version it is. */
     shown: Omit<Shown, 'number'> & { number?: number };
@@ -43,8 +46,9 @@ interface Props {
 
 /** An artifact, for someone who joined it without an account. There's nothing else here they could get to. */
 export default function Show(props: Props) {
-    const { page, shown, versions, guest, guestChat, artifactComments, managed } = props;
+    const { app, page, shown, versions, guest, guestChat, artifactComments, managed } = props;
     const address = `/guest/${page.id}`;
+    const home = `${address}/app`;
     const [error, setError] = useState<string>();
     // Only HTML has something to use, and not only to read...
     const isApp = page.kind === 'html';
@@ -57,6 +61,7 @@ export default function Show(props: Props) {
     const commenting = useComments(asGuest(page.id), artifactComments, guest.role === 'viewer');
 
     useGuestFeed(address);
+    useOwnApp(address, app);
     useTheme();
     useLightPrint();
 
@@ -74,6 +79,7 @@ export default function Show(props: Props) {
                 {newest !== undefined && (
                     <GuestVersion
                         address={address}
+                        home={home}
                         shown={shown.number}
                         newest={newest}
                         onError={setError}
@@ -108,6 +114,8 @@ export default function Show(props: Props) {
                 />
                 <GuestBar
                     page={page}
+                    app={app}
+                    home={home}
                     role={guest.role}
                     name={guest.name}
                     versions={versions}

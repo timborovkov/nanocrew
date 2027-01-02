@@ -212,6 +212,17 @@ A nano hears of comments when it looks at the artifact, or when someone presses 
 
 Who wrote a comment is its `Author`: a `Byline` for someone inside or a nano, or a guest's number and name. What guests get is in `artifact_comments::for_guests`, for their page and for what the nano tells them alike. `pages.comments_since`, which an invite sets together with `guests_since`, says after which comment that starts, and an answer counts as what it's about. It leaves out the words a comment is about when guests can't have seen those: in a version from before, or in a list. It also leaves out what's around them in anything but a document or code, because whoever picked them doesn't see that it goes along. Guests don't hear whom a nano worked for when it answered, and those who can only look don't hear its name. Known limit: a comment from after the first invite keeps its words for all guests, also for one who joined later and can't open that version.
 
+### An artifact as an app
+
+`/pages/{page}/app` shows an artifact without its chat, in the same parts as beside it, so HTML stays in the same frame. A guest has the same at `/guest/{page}/app`. Each has a manifest next to it (`actions::page_apps`), whose `id`, `start_url` and `scope` lie under the artifact's own address. So on a phone it's another app than Nanocrew, whose scope is everything.
+
+- Icons come from `/app-icons/{colour}/{sign}/{size}`, which everyone may open, because phones and Google's servers fetch them without a login. The address has a colour and the first letter, and nothing about the artifact.
+- A title is what a nano or a stranger wrote, and a home screen shows it without anything of ours beside it. So `page_apps::name` takes out what can't be seen, and puts "Artifact:" before a name that reads like ours, also with letters that only look the same.
+- A pin is a row in `pins`, in one order with someone's nanos and groups.
+- A guest's cookie has the path `/guest/{page}`, so the manifest is fetched with it (`use-credentials`), and a stranger gets a 404.
+- Known limit: Chrome and Edge count every address in the scope of an installed app as that app. With Nanocrew installed, they don't offer to install an artifact. The guide says what works then.
+- Known limit: Apple copies a site's cookies into an app on the home screen, but doesn't say which. A guest's app that wasn't given theirs asks for the link they were sent (`PasteLink`).
+
 ### Guests
 
 People without an account can join one artifact (`actions::guests`). A guest is a `PageGuest` and never a `Person`: no policy lets one in. What they may do is their `GuestRole`.

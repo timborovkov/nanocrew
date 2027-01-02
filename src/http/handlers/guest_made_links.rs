@@ -4,7 +4,7 @@ use laravel::validation::invalid;
 use serde_json::Value;
 
 use super::guest_links::{FULL, link};
-use super::guest_pages::address;
+use super::guest_pages::home;
 use crate::actions::guests::{Invited, Terms, Visit};
 use crate::models::GuestRole;
 
@@ -47,5 +47,5 @@ pub async fn destroy(
 ) -> laravel::Result<Redirect> {
     visit.end_link(link_id).await?;
 
-    Ok(Redirect::to(address(visit.page.id)))
+    Ok(Redirect::to(home(visit.page.id)))
 }

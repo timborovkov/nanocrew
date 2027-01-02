@@ -428,6 +428,7 @@ const LIVE_PROPS = [
     'setup',
     'wasAnswered',
     'groups',
+    'pinnedPages',
     'archived',
     'toApprove',
     'approvals',

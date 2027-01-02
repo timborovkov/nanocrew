@@ -75,6 +75,7 @@ pub mod notices;
 pub mod opened_files;
 pub mod own_commands;
 pub mod own_computers;
+pub mod page_apps;
 pub mod page_links;
 pub mod page_lists;
 pub mod page_nanos;

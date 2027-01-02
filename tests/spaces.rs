@@ -2,11 +2,11 @@ use std::time::Duration;
 
 use app::actions::marks::Mark;
 use app::actions::nanos::open_conversation;
-use app::actions::{chats, group_chats, groups, members, memories, spaces};
+use app::actions::{chats, group_chats, groups, members, memories, pages, spaces};
 use app::ai::NanoAgent;
 use app::models::{
-    ApprovalMode, ChatId, GithubEvent, Group, Memory, Nano, NanoChoice, Notify, Outcome, Pin, Role, Routine, Run,
-    RunStatus, Space, SpaceMember, Subagent, User,
+    ApprovalMode, GithubEvent, Group, Memory, Nano, NanoChoice, Notify, Outcome, Page, PageKind, Pin, Pinned, Role,
+    Routine, Run, RunStatus, Space, SpaceMember, Subagent, User,
 };
 use app::services::feed::{Feed, FeedEvent};
 use app::services::runner::Runner;
@@ -494,6 +494,13 @@ async fn groups_move_to_where_their_nanos_are(app: Application) -> laravel::Resu
 
     let (ann, ben) = (User::find_or_fail(2).await?, User::find_or_fail(5).await?);
 
+    // An artifact was pinned for everyone in its space, and is now for whoever hired its nano...
+    let pins = Pin::query().get().await?;
+    assert_eq!(
+        pins.iter().map(|pin| (pin.user_id, pin.what())).collect::<Vec<_>>(),
+        [(ben.id, Some(Pinned::Page(1)))]
+    );
+
     for (id, owner, other) in [(3, &ben, &ann), (4, &ann, &ben)] {
         let group = Group::find_or_fail(id).await?;
         assert_eq!((group.creator_id, group.name_by), (owner.id, Some(owner.id)));
@@ -521,6 +528,21 @@ async fn groups_move_to_where_their_nanos_are(app: Application) -> laravel::Resu
 type Chosen = (u64, u64, Option<ApprovalMode>, Option<u64>, Option<Notify>);
 
 const BEFORE_SPACES: &str = include_str!("fixtures/before-spaces.sql");
+
+async fn page_by(nano: &Nano) -> laravel::Result<Page> {
+    let sandbox = Sandbox::fake();
+
+    pages::make_source(
+        nano,
+        &sandbox,
+        PageKind::Document,
+        None,
+        "Trip",
+        "By train.".to_owned(),
+        false,
+    )
+    .await
+}
 
 async fn fill(statements: &[&'static str]) -> laravel::Result<()> {
     db::default_connection()?
@@ -740,6 +762,8 @@ async fn a_pin_is_only_for_whoever_set_it(app: Application) -> laravel::Result<(
     let nano = Nano::factory().of(&ann).create().await?;
     let other = Nano::factory().of(&ann).create().await?;
     join(&ben, nano.space_id).await?;
+    open_conversation(&nano).await?;
+    let page = page_by(&nano).await?;
     let group = groups::start(nano.space_id, &ann, "Shop", &[nano.id, other.id])
         .await?
         .expect("a group");
@@ -749,12 +773,14 @@ async fn a_pin_is_only_for_whoever_set_it(app: Application) -> laravel::Result<(
         format!("/nanos/{}/pin", other.id),
         // Once more changes nothing...
         format!("/groups/{}/pin", group.id),
+        format!("/pages/{}/pin", page.id),
+        format!("/pages/{}/pin", page.id),
     ] {
         app.post(path).acting_as(&ben).await.assert_redirect();
     }
 
     let pins = Pin::query().order_by(Pin::id.asc()).get().await?;
-    assert_eq!(pins.len(), 2);
+    assert_eq!(pins.len(), 3);
 
     app.get(format!("/groups/{}", group.id))
         .acting_as(&ben)
@@ -762,20 +788,36 @@ async fn a_pin_is_only_for_whoever_set_it(app: Application) -> laravel::Result<(
         .assert_inertia()
         .equals("groups.0.pinned", pins[0].position)
         .equals("crew.0.pinned", Value::Null)
-        .equals("crew.1.pinned", pins[1].position);
+        .equals("crew.1.pinned", pins[1].position)
+        .equals("pinnedPages.0.id", page.id)
+        .equals("pinnedPages.0.nano", nano.name.clone())
+        .equals("pinnedPages.0.pinned", pins[2].position);
     app.get(format!("/groups/{}", group.id))
         .acting_as(&ann)
         .await
         .assert_inertia()
         .equals("groups.0.pinned", Value::Null)
-        .equals("crew.1.pinned", Value::Null);
+        .equals("crew.1.pinned", Value::Null)
+        .equals("pinnedPages", json!([]));
 
     // Nobody else can take it away...
     app.delete(format!("/nanos/{}/pin", other.id))
         .acting_as(&ann)
         .await
         .assert_redirect();
-    assert_eq!(Pin::query().count().await?, 2);
+    app.delete(format!("/pages/{}/pin", page.id))
+        .acting_as(&ann)
+        .await
+        .assert_redirect();
+    assert_eq!(Pin::query().count().await?, 3);
+
+    // Only those of the space that's open...
+    let elsewhere = spaces::create("Elsewhere", &ben).await?;
+    app.get(format!("/spaces/{}/tasks", elsewhere.id))
+        .acting_as(&ben)
+        .await
+        .assert_inertia()
+        .equals("pinnedPages", json!([]));
 
     app.delete(format!("/nanos/{}/pin", other.id))
         .acting_as(&ben)
@@ -814,6 +856,9 @@ async fn people_put_their_pins_in_order(app: Application) -> laravel::Result<()>
     let group = groups::start(nano.space_id, &ann, "Shop", &[nano.id, other.id])
         .await?
         .expect("a group");
+    open_conversation(&nano).await?;
+    let page = page_by(&nano).await?;
+    let trip = format!("/pages/{}/pin", page.id);
     let [first, second, shop] = [
         format!("/nanos/{}/pin", nano.id),
         format!("/nanos/{}/pin", other.id),
@@ -825,7 +870,7 @@ async fn people_put_their_pins_in_order(app: Application) -> laravel::Result<()>
             .order_by(Pin::position.asc())
             .get()
             .await
-            .map(|pins| pins.iter().filter_map(Pin::chat).collect::<Vec<_>>())
+            .map(|pins| pins.iter().filter_map(Pin::what).collect::<Vec<_>>())
     };
     let place = async |path: &str, after: Value| {
         app.put(format!("{path}/place"))
@@ -834,7 +879,7 @@ async fn people_put_their_pins_in_order(app: Application) -> laravel::Result<()>
             .await
             .assert_redirect();
     };
-    let [nano_chat, other_chat, group_chat] = [ChatId::Nano(nano.id), ChatId::Nano(other.id), ChatId::Group(group.id)];
+    let [nano_pin, other_pin, group_pin] = [Pinned::Nano(nano.id), Pinned::Nano(other.id), Pinned::Group(group.id)];
 
     for user in [&ann, &ben] {
         for path in [&first, &second, &shop] {
@@ -843,24 +888,37 @@ async fn people_put_their_pins_in_order(app: Application) -> laravel::Result<()>
     }
 
     place(&shop, json!({})).await;
-    assert_eq!(order(&ann).await?, [group_chat, nano_chat, other_chat]);
+    assert_eq!(order(&ann).await?, [group_pin, nano_pin, other_pin]);
 
     place(&first, json!({ "after_nano": other.id })).await;
-    assert_eq!(order(&ann).await?, [group_chat, other_chat, nano_chat]);
+    assert_eq!(order(&ann).await?, [group_pin, other_pin, nano_pin]);
 
     place(&first, json!({ "after_group": group.id })).await;
-    assert_eq!(order(&ann).await?, [group_chat, nano_chat, other_chat]);
+    assert_eq!(order(&ann).await?, [group_pin, nano_pin, other_pin]);
 
     // What was unpinned meanwhile moves nothing, and doesn't come back...
     app.delete(&shop).acting_as(&ann).await.assert_redirect();
     place(&second, json!({ "after_group": group.id })).await;
     place(&shop, json!({})).await;
-    assert_eq!(order(&ann).await?, [nano_chat, other_chat]);
+    assert_eq!(order(&ann).await?, [nano_pin, other_pin]);
 
     // A new one goes last, and nobody else's list changed...
     app.post(&shop).acting_as(&ann).await.assert_redirect();
-    assert_eq!(order(&ann).await?, [nano_chat, other_chat, group_chat]);
-    assert_eq!(order(&ben).await?, [nano_chat, other_chat, group_chat]);
+    assert_eq!(order(&ann).await?, [nano_pin, other_pin, group_pin]);
+    assert_eq!(order(&ben).await?, [nano_pin, other_pin, group_pin]);
+
+    // An artifact goes between them like the others...
+    let page_pin = Pinned::Page(page.id);
+    app.post(&trip).acting_as(&ann).await.assert_redirect();
+    place(&trip, json!({ "after_nano": nano.id })).await;
+    assert_eq!(order(&ann).await?, [nano_pin, page_pin, other_pin, group_pin]);
+
+    place(&shop, json!({ "after_page": page.id })).await;
+    assert_eq!(order(&ann).await?, [nano_pin, page_pin, group_pin, other_pin]);
+
+    // And is gone with the artifact...
+    pages::delete(page).await?;
+    assert_eq!(order(&ann).await?, [nano_pin, group_pin, other_pin]);
 
     Ok(())
 }

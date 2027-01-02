@@ -22,7 +22,14 @@ export function showBadge(count: number): void {
  * that with each notification. Nobody is signed in on the pages to log in, so there it goes away.
  */
 export function useBadge(): void {
-    const { toApprove = 0 } = usePage<Partial<SharedProps>>().props;
+    const { component, props } = usePage<Partial<SharedProps>>();
+    const { toApprove = 0 } = props;
+    // An artifact that's an app has an icon of its own, and nothing waits there...
+    const isOurs = component !== 'Pages/App';
 
-    useEffect(() => showBadge(toApprove), [toApprove]);
+    useEffect(() => {
+        if (isOurs) {
+            showBadge(toApprove);
+        }
+    }, [isOurs, toApprove]);
 }

@@ -159,18 +159,18 @@ async fn what_it_changed_shows_in_its_own_chat(app: Application) -> laravel::Res
 
     let person = owner(&home.other).await?;
     let carded = chats::load(&home.other, person).await?.pages();
-    let listed = serde_json::to_value(pages::list(&home.other, &carded).await?)?;
+    let listed = serde_json::to_value(pages::list(&home.other, person, &carded).await?)?;
     assert_eq!(listed[0]["id"], home.page.id);
     assert_eq!(listed[0]["is_others"], true);
 
     // It's still the maker's, and another space's nano never gets to it...
     assert_eq!(
-        serde_json::to_value(pages::list(&home.maker, &carded).await?)?[0]["is_others"],
+        serde_json::to_value(pages::list(&home.maker, person, &carded).await?)?[0]["is_others"],
         false
     );
     let eve = User::factory().create().await?;
     let foreign = Nano::factory().of(&eve).create().await?;
-    assert!(pages::list(&foreign, &carded).await?.is_empty());
+    assert!(pages::list(&foreign, &eve, &carded).await?.is_empty());
 
     let role = PageNano::query().first_or_fail().await?.role;
     assert_eq!(role, NanoRole::Editor);

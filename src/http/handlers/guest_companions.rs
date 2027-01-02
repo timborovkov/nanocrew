@@ -1,7 +1,7 @@
 use axum::Extension;
 use laravel::prelude::*;
 
-use super::guest_pages::address;
+use super::guest_pages::home;
 use crate::actions::guests::Visit;
 use crate::models::GuestRole;
 
@@ -20,7 +20,7 @@ pub async fn update(
 ) -> laravel::Result<Redirect> {
     visit.change_role(guest_id, input.role).await?;
 
-    Ok(Redirect::to(address(visit.page.id)))
+    Ok(Redirect::to(home(visit.page.id)))
 }
 
 pub async fn destroy(
@@ -29,5 +29,5 @@ pub async fn destroy(
 ) -> laravel::Result<Redirect> {
     visit.remove(guest_id).await?;
 
-    Ok(Redirect::to(address(visit.page.id)))
+    Ok(Redirect::to(home(visit.page.id)))
 }

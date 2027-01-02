@@ -384,8 +384,8 @@ describe('sharing', () => {
         expect(found.filter(({ isLeftOut }) => isLeftOut)).toHaveLength(1);
     });
 
-    test('never goes to a page for people without an account', async () => {
-        const link = page('/p/abc', () => ({ person: '1', shares: [] }));
+    test.each(['/p/abc', '/guest/5/app', '/pages/5/app?own'])('never goes to %s', async (path) => {
+        const link = page(path, () => ({ person: '1', shares: [] }));
 
         expect((await start([link]).share(shared))?.status).toBe(303);
         expect(link.asked).toEqual([]);
@@ -411,7 +411,7 @@ describe('choosing a notification', () => {
     });
 
     test('opens a window if there is none, or none that answers', async () => {
-        const none = start([at('/p/abc')]);
+        const none = start([at('/p/abc'), at('/pages/5/app')]);
         await none.choose('/nanos/2');
         expect(none.opened).toEqual([`${ORIGIN}/nanos/2`]);
 

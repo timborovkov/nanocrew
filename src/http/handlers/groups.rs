@@ -143,7 +143,7 @@ pub async fn show(
                 actions::skills::choices(&present, &shown.user).await
             }),
             pages => lazy(shown, async move |shown| {
-                actions::pages::list_carded(shown.group.space_id, &shown.nano_ids(), &shown.chat().await?.pages()).await
+                actions::pages::list_carded(shown.group.space_id, &shown.nano_ids(), &shown.user, &shown.chat().await?.pages()).await
             }),
             mayDelete => lazy(shown, async move |shown| shown.user.can(GroupPolicy::delete, &shown.group).await),
             isShared => lazy(shown, async move |shown| spaces::is_shared(shown.group.space_id).await),
