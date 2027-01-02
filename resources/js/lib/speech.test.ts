@@ -14,6 +14,7 @@ import type { Voice } from '@/lib/types';
 
 const voice: Voice = {
     listens: 'model',
+    has_server: false,
     listener: {
         id: 'OpenRouter/openai/gpt-transcribe',
         provider: 'open_router',

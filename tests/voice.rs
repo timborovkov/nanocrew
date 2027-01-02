@@ -471,7 +471,10 @@ async fn nobody_else_listens_when_a_pick_is_gone(app: Application) -> laravel::R
     voice::pick(&user, &app::testing::login(), None).await?;
     let card = voice::card(&user).await?;
     assert_eq!(card.gone, None);
-    assert_eq!(card.listener.map(|listener| listener.provider), Some(Provider::OpenAi));
+    assert_eq!(
+        card.listener.map(|listener| listener.provider),
+        Some(Some(Provider::OpenAi))
+    );
 
     Ok(())
 }

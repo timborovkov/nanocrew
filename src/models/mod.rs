@@ -56,6 +56,7 @@ pub mod search_setting;
 pub mod skill;
 pub mod space;
 pub mod special_model;
+mod speech_pack;
 pub mod sso;
 pub mod subagent;
 pub mod task;
@@ -137,6 +138,7 @@ pub use search_setting::{SearchService, SearchSetting};
 pub use skill::{Skill, SkillFile, SkillPolicy};
 pub use space::{Role, Space, SpaceInvite, SpaceInvitePolicy, SpaceMember, SpaceMemberPolicy, SpacePolicy};
 pub use special_model::{SpecialModel, Specialty};
+pub use speech_pack::SpeechPack;
 pub use sso::{SsoAccount, SsoSetting};
 pub use subagent::{Outcome, Subagent, SubagentKind};
 pub use task::{

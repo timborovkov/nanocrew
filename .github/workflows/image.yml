@@ -28,6 +28,7 @@ on:
             - bun.lock
             - rust-toolchain.toml
             - .cargo/config.toml
+            - vendor/**
             - .github/workflows/image.yml
 
 permissions:

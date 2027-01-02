@@ -9,6 +9,8 @@ cose = "cose"
 pn = "pn"
 # An app...
 canva = "canva"
+# Bashkir, in what TinyASR calls its languages...
+ba = "ba"
 
 [files]
 extend-exclude = [
@@ -18,4 +20,5 @@ extend-exclude = [
     "public/",
     "src/services/imports/openclaw-templates.txt",
     "tests/fixtures/signed-mails.json",
+    "vendor/",
 ]

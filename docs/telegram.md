@@ -29,7 +29,7 @@ The server asks Telegram for messages, so it needs no public address. If it has 
 
 - What you and your nanos write goes through Telegram's servers, where it isn't end-to-end encrypted.
 - Whoever can open your Telegram can write to your nanos and answer their questions. Lock it, and unlink it if you lose a device.
-- A voice message is written down by the model from Settings, under Voice, and your nano gets the text. The bot asks you before your voice goes there for the first time. More is under [Where your voice goes](voice.md#where-your-voice-goes).
+- A voice message is written down by the model from Settings, under Voice, and your nano gets the text. If that's a provider, the bot asks you before your voice goes there for the first time. Without one, [your server](voice.md#on-your-own-server) writes it down itself. More is under [Where your voice goes](voice.md#where-your-voice-goes).
 - What you forward counts as a stranger's words, so your nanos are more careful with it. Files you send yourself count as yours. If they aren't, say so or forward them.
 - Files a nano gives you arrive right there.
 - When a nano has a question for you from a routine or the app, the message has the buttons too. If **Show names and messages** is off in Settings, under General, it only says that there's a question, with a link.

@@ -26,6 +26,7 @@ export interface Job {
 const BROWSER = 'This browser';
 const DEVICE = 'This device';
 const GONE = 'Its connection is gone';
+const DEAF = 'This server can’t write down speech any more';
 
 /** What a ChatGPT plan still needs for pictures. */
 const MISSING: Record<NonNullable<PictureModel['need']>, string> = {
@@ -94,9 +95,13 @@ function pictures(model: PictureModel | null, connections: Connection[]): Job {
 export function whatPlanLeavesOut(jobs: Job[], connections: Connection[]): string | undefined {
     const isLeftOut = jobs.some(({ by }) => by === BROWSER || by === DEVICE);
 
-    return isLeftOut && connections.some(({ provider }) => provider === 'chat_gpt')
-        ? 'OpenAI doesn’t let other apps use a ChatGPT plan for sound, so your browser and device do that, free.'
-        : undefined;
+    if (!isLeftOut || !connections.some(({ provider }) => provider === 'chat_gpt')) {
+        return undefined;
+    }
+
+    const listens = jobs.some(({ by }) => by === BROWSER) ? 'your browser' : 'this server';
+
+    return `OpenAI doesn’t let other apps use a ChatGPT plan for sound, so ${listens} and your device do that, free.`;
 }
 
 function dictation({ listens, listener, gone }: Voice): Job {
@@ -106,11 +111,13 @@ function dictation({ listens, listener, gone }: Voice): Job {
         return { ...job, by: 'Off', about: 'You turned it off.', has_no_model: true };
     }
 
-    if (listens === 'model' && gone) {
-        return { ...job, by: gone, about: GONE, problem: GONE, is_broken: true };
+    if (listens !== 'browser' && gone) {
+        const why = listens === 'server' ? DEAF : GONE;
+
+        return { ...job, by: gone, about: why, problem: why, is_broken: true };
     }
 
-    if (listens === 'model' && listener) {
+    if (listens !== 'browser' && listener) {
         return {
             ...job,
             by: listener.name,
@@ -173,7 +180,7 @@ function talking({ listens, gone: deaf, aloud, live: { model, gone } }: Voice): 
         };
     }
 
-    if ((listens === 'model' && deaf) || (speaks === 'model' && mute)) {
+    if (((listens === 'model' || listens === 'server') && deaf) || (speaks === 'model' && mute)) {
         return {
             ...job,
             by: 'The two above',

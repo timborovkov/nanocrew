@@ -1,6 +1,7 @@
 //! Speech and the services that understand it or make it. Sound is only passed on, never kept on disk or
 //! logged.
 
+pub mod here;
 pub mod listen;
 pub mod live;
 pub mod prose;

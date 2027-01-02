@@ -47,8 +47,10 @@ export interface Spending {
 
 /** How someone wants to speak to their nanos. */
 export interface Voice {
-    listens: 'model' | 'browser' | 'off';
-    /** The model that listens. Empty if nothing connected can, and then it's up to their browser. */
+    listens: 'model' | 'server' | 'browser' | 'off';
+    /** Whether this server can write down speech itself. */
+    has_server: boolean;
+    /** Who listens. Empty if nothing connected can, nor this server, and then it's up to their browser. */
     listener: VoiceModel | null;
     /** The model they picked, if its connection is gone. Nothing else listens until they pick again. */
     gone: string | null;
@@ -57,6 +59,32 @@ export interface Voice {
     sends_at_once: boolean;
     aloud: Aloud;
     live: Live;
+}
+
+/** The languages this server can write down itself. */
+export interface SpokenLanguages {
+    /** The added ones, and for whoever may add some also the others. */
+    packs: LanguagePack[];
+    manages: boolean;
+}
+
+/** Languages that share one file, so they come and go together. */
+export interface LanguagePack {
+    name: string;
+    languages: string[];
+    megabytes: number;
+    /** Whether it came with Nanocrew, and stays. */
+    is_built_in: boolean;
+    is_added: boolean;
+    /** How far it is, if it was added and isn't ready. */
+    progress: { state: 'downloading'; percent: number } | { state: 'failed'; why: string } | null;
+}
+
+/** A language someone just spoke, and can add where they are. */
+export interface AddableLanguage {
+    pack: string;
+    name: string;
+    megabytes: number;
 }
 
 /** The model that listens and speaks at the same time in a voice chat, if they picked one. */
@@ -99,7 +127,8 @@ export interface Aloud {
 export interface VoiceModel {
     /** Changes when that would go somewhere else. */
     id: string;
-    provider: Provider;
+    /** Empty if it's this server itself, so nobody else gets anything. */
+    provider: Provider | null;
     /** The provider's name, or the host of their own server. */
     label: string;
     /** Whether that's a host nobody here knows anything about. */

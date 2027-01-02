@@ -3,7 +3,7 @@ import { http, HttpResponseError } from '@inertiajs/core';
 import { keep, kept } from '@/lib/kept';
 import type { Recording } from '@/lib/recorder';
 import type { Browser } from '@/lib/speech';
-import type { Voice, VoiceModel } from '@/lib/types';
+import type { AddableLanguage, Voice, VoiceModel } from '@/lib/types';
 
 /** Where someone last agreed that their voice goes, after who they are: a listener's ID, or this. */
 const PLACE = 'voice-place';
@@ -28,6 +28,11 @@ export function knowsPlace(
     { told }: Voice,
     listener: VoiceModel | undefined,
 ): boolean {
+    // It stays with Nanocrew, which they're using already...
+    if (listener?.provider === null) {
+        return true;
+    }
+
     const place = lastPlace(person);
 
     return listener ? place === listener.id || (told && place !== BROWSER) : place === BROWSER;
@@ -104,8 +109,12 @@ export function whyNot(error: unknown): {
     inSettings: boolean;
     /** Whether nobody can be heard until they've signed in again. */
     isSignedOut: boolean;
+    /** Whether it's a language the server can't write down. The next words may be in another one. */
+    isLanguage: boolean;
+    /** The language that would help, if it's up to them to add it. */
+    language?: AddableLanguage;
 } {
-    const no = { canRetry: true, inSettings: false, isSignedOut: false };
+    const no = { canRetry: true, inSettings: false, isSignedOut: false, isLanguage: false };
 
     if (!(error instanceof HttpResponseError)) {
         return { ...no, problem: UNREACHABLE };
@@ -122,9 +131,15 @@ export function whyNot(error: unknown): {
         return { ...no, problem: SIGNED_OUT, isSignedOut: true };
     }
 
-    const { message = FAILED, in_settings: inSettings = false } = readAnswer(data);
+    const { message = FAILED, in_settings: inSettings = false, language } = readAnswer(data);
 
-    return { ...no, problem: message, inSettings };
+    return {
+        ...no,
+        problem: message,
+        inSettings,
+        isLanguage: language !== undefined,
+        language: language ?? undefined,
+    };
 }
 
 interface Answer {
@@ -133,6 +148,8 @@ interface Answer {
     listener?: VoiceModel;
     /** Whether Settings has a way out. */
     in_settings?: boolean;
+    /** There if it's about the language, and empty if they can't add it. */
+    language?: AddableLanguage | null;
 }
 
 /** What the server says about it, if this comes from Nanocrew at all. */

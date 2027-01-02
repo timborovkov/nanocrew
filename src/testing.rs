@@ -59,6 +59,7 @@ pub fn configure_without_database() -> ApplicationBuilder {
         ("SENTRY_DSN", ""),
         ("SESSION_DRIVER", "memory"),
         ("SMS_SENDER", "log"),
+        ("SPEECH_MODELS", ""),
         // Nobody has this address, so no test can reach the real one...
         ("TELEGRAM_API_URL", "https://telegram.test"),
         ("TELEMETRY", "off"),

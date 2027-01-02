@@ -65,6 +65,10 @@ impl Sound {
         })
     }
 
+    pub(super) fn into_bytes(self) -> Vec<u8> {
+        self.bytes
+    }
+
     fn file(self) -> Attachment {
         let extension = self.format.extension();
 
@@ -193,7 +197,7 @@ fn words(provider: Provider, answer: &Value) -> Option<String> {
 }
 
 /// Models answer silence with a lone full stop or a note, so that counts as nothing.
-fn clean(text: &str) -> String {
+pub(super) fn clean(text: &str) -> String {
     let text: String = text.chars().filter(|c| *c == '\n' || !c.is_control()).collect();
     let text = text.trim();
 

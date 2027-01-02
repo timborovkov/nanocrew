@@ -114,6 +114,7 @@ pub mod sources;
 pub mod spaces;
 pub mod special_models;
 pub mod spending;
+pub mod spoken_languages;
 pub mod sso;
 pub mod starter_skills;
 pub mod steering;

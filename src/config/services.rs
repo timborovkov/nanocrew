@@ -142,6 +142,13 @@ pub struct SearchConfig {
     pub built_in: Option<String>,
 }
 
+#[derive(Debug, Clone, Section)]
+pub struct SpeechConfig {
+    /// The folder with the models that write down speech on this server. Nanocrew's image sets it.
+    #[env("SPEECH_MODELS")]
+    pub models: Option<String>,
+}
+
 #[derive(Clone, Section)]
 pub struct RailwayConfig {
     /// A project token. With one, each nano's container runs in a Railway Sandbox of its own instead

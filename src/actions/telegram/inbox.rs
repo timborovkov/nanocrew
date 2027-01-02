@@ -719,7 +719,7 @@ async fn listen(
             deliver(api, rows, account, words.trim(), &[], how).await
         }
         Err(Unheard::Moved(listener)) => ask_to_listen(rows, account, &listener).await,
-        Err(Unheard::NotSetUp(reason)) => refuse_alone(rows, account, &reason).await,
+        Err(Unheard::NotAdded { reason, .. } | Unheard::NotSetUp(reason)) => refuse_alone(rows, account, &reason).await,
         Err(Unheard::Failed(failure)) => {
             refuse_alone(rows, account, &format!("{} Send it again, or write.", failure.reason)).await
         }

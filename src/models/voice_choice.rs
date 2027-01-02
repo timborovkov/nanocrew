@@ -49,6 +49,8 @@ pub struct VoiceChoice {
 pub enum Listens {
     #[default]
     Model,
+    /// Nanocrew itself, on this server, also for someone whose connections can listen.
+    Server,
     /// Whatever their browser has for it. The server never hears of it.
     Browser,
     Off,

@@ -193,6 +193,19 @@ jobs:
                   cargo test --locked --no-run $TARGETS
                   wait $! || { cat image.log; exit 1; }
 
+            # The same files as in the Dockerfile.
+            - name: Get the models that write down speech
+              run: |
+                  mkdir "$RUNNER_TEMP/speech"
+                  cd "$RUNNER_TEMP/speech"
+                  for file in en-ru-uk.tzf tinylid.bin silero_vad.onnx tinypar.tpar; do
+                      curl --fail --silent --show-error --location --retry 5 --retry-delay 30 --retry-all-errors --remote-name "https://huggingface.co/TelegramMessenger/TinyASR/resolve/688bb321efd4609a4ff1378647faba0a6ce4e48e/models/$file.gz"
+                  done
+                  grep --only-matching --perl-regexp 'sha256:\K\w+ https://huggingface\S+' "$GITHUB_WORKSPACE/Dockerfile" \
+                      | sed 's|https://.*/| |' | sha256sum --check --strict
+                  gunzip ./*.gz
+                  echo "SPEECH_MODELS=$RUNNER_TEMP/speech" >> "$GITHUB_ENV"
+
             - name: Test
               run: cargo test --locked --no-fail-fast $TARGETS -- --ignored
 

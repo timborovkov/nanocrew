@@ -2,6 +2,7 @@ import { Head, Link, router, usePage } from '@inertiajs/react';
 import { useEffect, useState } from 'react';
 
 import Intro from '@/components/settings/Intro';
+import Languages from '@/components/settings/Languages';
 import Setting from '@/components/settings/Setting';
 import Choice from '@/components/Choice';
 import Field from '@/components/Field';
@@ -10,16 +11,17 @@ import SwitchField from '@/components/SwitchField';
 import VoicePicker from '@/components/VoicePicker';
 import { learnPlace } from '@/lib/transcribe';
 import { inBackground, inTurn, orSay } from '@/lib/saves';
-import type { Aloud, Live, SharedProps, Voice as VoiceCard } from '@/lib/types';
+import type { Aloud, Live, SharedProps, SpokenLanguages, Voice as VoiceCard } from '@/lib/types';
 import { whereSoundGoes, whereTalkGoes, whereTextGoes } from '@/lib/voices';
 
 const LISTENERS: { value: VoiceCard['listens']; label: string }[] = [
     { value: 'model', label: 'A model' },
+    { value: 'server', label: 'This server' },
     { value: 'browser', label: 'This browser' },
     { value: 'off', label: 'Off' },
 ];
 
-export default function Voice() {
+export default function Voice({ languages }: { languages: SpokenLanguages | null }) {
     const { voice, userId } = usePage<SharedProps>().props;
 
     useEffect(() => {
@@ -46,6 +48,7 @@ export default function Voice() {
                 )}
                 {voice && <Dictation voice={voice} />}
             </Setting>
+            {languages && <Languages languages={languages} />}
             <Setting
                 id="aloud"
                 title="Reading aloud"
@@ -67,7 +70,10 @@ export default function Voice() {
 }
 
 function Dictation({ voice }: { voice: VoiceCard }) {
-    const { listens, sends_at_once } = voice;
+    const { listens, listener, has_server, sends_at_once } = voice;
+    const options = LISTENERS.filter(
+        ({ value }) => value !== 'server' || has_server || listens === 'server',
+    );
     const [problem, setProblem] = useState<string>();
 
     function save(changes: Partial<Pick<VoiceCard, 'listens' | 'sends_at_once'>>) {
@@ -89,12 +95,21 @@ function Dictation({ voice }: { voice: VoiceCard }) {
                     <Choice
                         {...control}
                         value={listens}
-                        options={LISTENERS}
+                        options={options}
                         onChange={(next) => save({ listens: next })}
                     />
                 )}
             </Field>
             {listens === 'model' && <ModelChoice voice={voice} />}
+            {listens === 'server' && listener?.provider === null && (
+                <About>{whereSoundGoes(listener)}</About>
+            )}
+            {listens === 'server' && !has_server && (
+                <p role="alert" className="rounded-xl border px-4 py-3 text-body">
+                    This server can’t write down speech any more, so nothing listens. Pick something
+                    else.
+                </p>
+            )}
             {listens === 'browser' && <About>{whereSoundGoes(null)}</About>}
             {listens !== 'off' && (
                 <SwitchField

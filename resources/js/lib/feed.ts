@@ -504,6 +504,7 @@ const LIVE_PROPS = [
     'invites',
     'places',
     'backups',
+    'languages',
 ];
 
 /**
@@ -549,6 +550,7 @@ const ACCOUNT_PROPS = [
     'hasPassword',
     'sso',
     'backups',
+    'languages',
 ];
 
 /** What an event can't have changed on the page at a path, so it isn't read again. */

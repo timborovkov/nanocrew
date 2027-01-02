@@ -53,6 +53,7 @@ Not in the file:
 - What nanos' browsers and tools are signed in to. A nano that gets a new computer from a restore has to sign in again.
 - [Your own computers](computers.md#your-own-computer), unless you restore on the same install and they're still connected. Connect them again.
 - [Payment cards](keychain.md#let-a-nano-pay). The file has the key to everything in it, so they stay out. Enter them again after a restore.
+- Languages you added for [writing down speech](voice.md#on-your-own-server). After a restore, Nanocrew downloads them again by itself.
 - Files on [the computer for coding agents](coding.md), and their sign-ins. After a restore on another machine, sign in again.
 - Nanos' own files, if their computers are in another place, like [on Railway](#on-railway).
 

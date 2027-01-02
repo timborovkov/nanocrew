@@ -15,7 +15,13 @@ import {
 import OtherModels from '@/components/OtherModels';
 import { Button } from '@/components/ui/button';
 import { Spinner } from '@/components/ui/spinner';
-import { agreeToListen, decline, finishDictation, retryDictation } from '@/lib/dictation';
+import {
+    addLanguage,
+    agreeToListen,
+    decline,
+    finishDictation,
+    retryDictation,
+} from '@/lib/dictation';
 import type { Dictation } from '@/lib/dictation';
 import { SPEAK } from '@/lib/speaking';
 import { barHeight, clock } from '@/lib/speech';
@@ -34,7 +40,7 @@ interface Props {
     elsewhere?: string;
     /** Whether there's something that a new recording would replace. */
     isBusy: boolean;
-    /** The model that writes it down, or their browser. */
+    /** The model that writes it down, or their browser or this server. */
     writer?: string;
     /** Missing if they turned it off. */
     start?: () => void;
@@ -86,7 +92,13 @@ const STEPS: Partial<Record<Dictation['step'], string>> = {
 
 /** Names the model, because nobody has to pick one, so they may wonder which it is. */
 function saysNow({ step, listener }: Dictation): string | undefined {
-    return step === 'writing' && listener ? `${listener.name} is writing it down` : STEPS[step];
+    if (step !== 'writing' || !listener) {
+        return STEPS[step];
+    }
+
+    return listener.provider
+        ? `${listener.name} is writing it down`
+        : 'Writing it down on this server';
 }
 
 /** Says what's going on to a screen reader, which only hears what changes in a place it already knows. */
@@ -113,7 +125,7 @@ export function DictationLine({ dictation, elsewhere, cancel }: Props) {
         return null;
     }
 
-    const { step, listener, levels, seconds, problem, canRetry, inSettings } = dictation;
+    const { step, listener, levels, seconds, canRetry } = dictation;
 
     if (step === 'notice') {
         return <Notice listener={listener} isMoved={canRetry} />;
@@ -140,23 +152,7 @@ export function DictationLine({ dictation, elsewhere, cancel }: Props) {
                     {saysNow(dictation)}
                 </p>
             )}
-            {step === 'problem' && (
-                <>
-                    <p role="alert" className="min-w-0 flex-1 wrap-anywhere text-foreground">
-                        {problem}{' '}
-                        {inSettings && (
-                            <Link href="/settings/voice" className="text-link hover:underline">
-                                Open Settings
-                            </Link>
-                        )}
-                    </p>
-                    {canRetry && (
-                        <Button variant="secondary" size="sm" onClick={retryDictation}>
-                            Try again
-                        </Button>
-                    )}
-                </>
-            )}
+            {step === 'problem' && <WhatWentWrong {...dictation} />}
             <button
                 type="button"
                 aria-label={step === 'problem' ? 'Dismiss' : 'Cancel speaking'}
@@ -166,6 +162,32 @@ export function DictationLine({ dictation, elsewhere, cancel }: Props) {
                 <XIcon className="size-3.5" />
             </button>
         </div>
+    );
+}
+
+/** What went wrong, and what they can do about it right here. */
+function WhatWentWrong({ problem, canRetry, inSettings, language }: Dictation) {
+    return (
+        <>
+            <p role="alert" className="min-w-0 flex-1 wrap-anywhere text-foreground">
+                {problem}{' '}
+                {inSettings && !language && (
+                    <Link href="/settings/voice" className="text-link hover:underline">
+                        Open Settings
+                    </Link>
+                )}
+            </p>
+            {language && (
+                <Button variant="secondary" size="sm" onClick={addLanguage}>
+                    Add {language.name}
+                </Button>
+            )}
+            {canRetry && !language && (
+                <Button variant="secondary" size="sm" onClick={retryDictation}>
+                    Try again
+                </Button>
+            )}
+        </>
     );
 }
 

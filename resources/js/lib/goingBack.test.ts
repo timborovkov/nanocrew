@@ -11,6 +11,7 @@ import type { Voice } from '@/lib/types';
 
 const SPEAKS: Voice = {
     listens: 'model',
+    has_server: false,
     listener: {
         id: 'openai',
         provider: 'open_ai',

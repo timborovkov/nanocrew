@@ -51,6 +51,8 @@ mail-builder = { version = "=2.1.0", default-features = false }
 # Takes a mail apart. Whether its sender is real is checked in `services/mail/verify.rs`.
 mail-parser = { version = "=1.1.2", default-features = false, features = ["full_encoding"] }
 mimalloc = "3"
+# Unpacks the sound of a recording that browsers and messengers make.
+opus-pure = "=0.2.7"
 # Reads the text of a PDF.
 pdf-inspector = { version = "=1.27.2", default-features = false }
 percent-encoding = "=2.3.2"
@@ -84,8 +86,19 @@ snow = { version = "=0.10.3", default-features = false, features = [
 # rmcp's own stream type, which limiting a whole stream needs by name. Keep it at the version rmcp uses.
 sse-stream = "=0.2.6"
 subtle = "=2.6.1"
+# Takes recordings apart, and unpacks the sound of an iPhone's.
+symphonia = { version = "=0.6.1", default-features = false, features = [
+    "aac",
+    "isomp4",
+    "mkv",
+    "ogg",
+    "pcm",
+    "wav",
+] }
 tar = { version = "=0.4.47", default-features = false }
 thiserror = "2"
+# Writes down speech on the server. It's a copy, because the version on crates.io is under the GPL.
+tinyasr = { path = "vendor/tinyasr", version = "=0.1.0" }
 tokio = { version = "1", features = ["io-util", "macros", "net", "process", "rt", "sync", "time"] }
 # Encrypts what goes to and from a mail server. Keep it at the version hyper uses.
 tokio-rustls = { version = "=0.26.6", default-features = false, features = ["aws_lc_rs", "tls12"] }
@@ -125,4 +138,14 @@ debug = false
 
 # Each test sets up a database of its own, which takes several times as long without this.
 [profile.dev.package.libsqlite3-sys]
+opt-level = 2
+
+# Writing down a few seconds of speech would take minutes without these.
+[profile.dev.package.tinyasr]
+opt-level = 3
+
+[profile.dev.package.opus-pure]
+opt-level = 2
+
+[profile.dev.package.symphonia-codec-aac]
 opt-level = 2

@@ -122,7 +122,7 @@ pub async fn start(
     };
     let name = match named.or_else(|| speaker.usual_voice().map(str::to_owned)) {
         Some(name) => Some(name),
-        None => speak::voices(speaker.provider, &speaker.model).await.into_iter().next(),
+        None => speaker.voices().await.into_iter().next(),
     };
 
     let pieces = texts.len();
@@ -238,7 +238,7 @@ async fn read(
         ));
     };
 
-    if let Some(hold) = spending::before_asking(user.into(), None, Some(speaker.provider)).await? {
+    if let Some(hold) = spending::before_asking(user.into(), None, speaker.provider).await? {
         let failure = Failure {
             reason: hold.reason().into_owned(),
             in_settings: true,
@@ -283,7 +283,7 @@ async fn read(
         nano_id: None::<u64>,
         nano_name: "",
         connection_id: speaker.connection_id,
-        provider: Some(speaker.provider),
+        provider: speaker.provider,
         model: speaker.model.clone(),
         asked_model: speaker.model,
         purpose: Purpose::Speak,

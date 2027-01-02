@@ -14,6 +14,7 @@ RUN apt-get update && apt-get install --yes --no-install-recommends build-essent
 # The dependencies first, in a layer of their own, so building it again after a change only compiles Nanocrew.
 COPY Cargo.toml Cargo.lock ./
 COPY .cargo .cargo
+COPY vendor vendor
 RUN mkdir src && touch src/lib.rs && echo 'fn main() {}' > src/main.rs && cargo build --release --locked
 COPY . .
 # Cargo goes by when a file changed, and these can be older than the empty ones.
@@ -38,6 +39,17 @@ RUN mkdir /opt/searxng \
     && .venv/bin/pip uninstall --yes pip \
     && python3 -m compileall -q searx
 COPY docker/search/settings.yml docker/search/serve.sh /opt/searxng/
+
+# What writes down speech in English, and tells other languages apart. People add those in Settings. The
+# address has the version, which is the one in src/services/voice/here/languages.rs.
+FROM debian:trixie-slim@sha256:faa19aad47c2bab02ff384beff2e98af8a452d6a089015a639b502e123d48979 AS speech
+WORKDIR /speech
+ADD --checksum=sha256:5215d4e6c90b9c119f1267862d83833ba5b6ea9c28c5df4ebefe4265e26f2f53 https://huggingface.co/TelegramMessenger/TinyASR/resolve/688bb321efd4609a4ff1378647faba0a6ce4e48e/models/en-ru-uk.tzf.gz ./
+ADD --checksum=sha256:40237963d6012b31ac8a62a3efe887f0a1a1a07ed6dd99bf0b3e48b739029876 https://huggingface.co/TelegramMessenger/TinyASR/resolve/688bb321efd4609a4ff1378647faba0a6ce4e48e/models/tinylid.bin.gz ./
+ADD --checksum=sha256:4f4fd094f7d05a852d037c5c190c91fd2c0b87047f4f788da63ad7322e7fbc13 https://huggingface.co/TelegramMessenger/TinyASR/resolve/688bb321efd4609a4ff1378647faba0a6ce4e48e/models/silero_vad.onnx.gz ./
+ADD --checksum=sha256:cc84c450dd4e4fd84932e09f1e4154cced22ce2026a2e949d26ceeca072a4d50 https://huggingface.co/TelegramMessenger/TinyASR/resolve/688bb321efd4609a4ff1378647faba0a6ce4e48e/models/tinypar.tpar.gz ./
+COPY vendor/tinyasr/LICENSE ./
+RUN gunzip *.gz && chmod 644 *
 
 # All but Nanocrew itself, so docker/search/test.sh can try the search without compiling it.
 FROM debian:trixie-slim@sha256:faa19aad47c2bab02ff384beff2e98af8a452d6a089015a639b502e123d48979 AS runtime
@@ -66,6 +78,10 @@ FROM runtime AS app
 COPY --from=server /app/target/release/nanocrew ./
 COPY --from=server /app/resources/views ./resources/views
 COPY --from=frontend /app/public ./public
+COPY --from=speech /speech ./speech
+ENV SPEECH_MODELS=/app/speech
+# Says what in here is by others, and under which licence.
+COPY NOTICE LICENSE ./
 
 # For a machine with Docker. compose.yaml hands in that machine's socket.
 FROM app AS docker

@@ -39,6 +39,21 @@ The frontend checks include [React Doctor](https://react.doctor), which has to r
 
 Two things are slow, so a pull request only runs them if it changes what they're about: the tests with real containers, and building the app's own image. `main` runs the first after every merge, and the second whenever something changed that the image is made of. If one fails there, fix it before the next release, which needs both.
 
+## Write down speech
+
+Nanocrew can only [write down speech itself](voice.md#on-your-own-server) if it has the models, which are in the image but not in the repository. Put them in a folder, and set `SPEECH_MODELS` in `.env` to its full path:
+
+```sh
+mkdir -p storage/speech-models
+for file in en-ru-uk.tzf tinylid.bin silero_vad.onnx tinypar.tpar; do
+    curl --fail --location "https://huggingface.co/TelegramMessenger/TinyASR/resolve/688bb321efd4609a4ff1378647faba0a6ce4e48e/models/$file.gz" | gunzip > "storage/speech-models/$file"
+done
+```
+
+With the same variable, `cargo test --test spoken_languages -- --include-ignored` tries them too.
+
+To take a newer version of TinyASR, copy its `src` to `vendor/tinyasr`, keep our `Cargo.toml` there, and write the commit into [`NOTICE`](../NOTICE). The models' version is in `src/services/voice/here/languages.rs` with the size and checksum of each file, in the [`Dockerfile`](../Dockerfile), and above.
+
 ## Test with real containers
 
 Tests that start containers are left out unless you ask for them. Build the computer's image first:

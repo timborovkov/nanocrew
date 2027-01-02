@@ -4,6 +4,7 @@ import { afterEach, beforeEach, expect, spyOn, test } from 'bun:test';
 import { currentReading, readByItself, stopReading } from '@/lib/aloud';
 import { ALOUD, NO_LIVE } from '@/lib/aloud.fake';
 import {
+    addLanguage,
     agreeToListen,
     cancelDictation,
     currentDictation,
@@ -35,10 +36,18 @@ const OPENAI: VoiceModel = {
     picked: false,
 };
 const OPENROUTER: VoiceModel = { ...OPENAI, id: 'openrouter', provider: 'open_router' };
+const HERE: VoiceModel = {
+    ...OPENAI,
+    id: 'here/tinyasr',
+    provider: null,
+    label: 'This server',
+    connection_id: null,
+};
 const CHROME = { isSecure: true, records: true, recognises: true, isIPhone: false };
 
 const client = spyOn(http, 'getClient');
 const reload = spyOn(router, 'reload');
+const post = spyOn(router, 'post');
 
 let browser: FakeMicrophone;
 let sent: { form: FormData; answer: PromiseWithResolvers<{ data: string }> }[];
@@ -66,11 +75,13 @@ afterEach(() => {
     leave.forEach((left) => left());
     browser.remove();
     client.mockReset();
+    post.mockReset();
 });
 
 function voice(listener: VoiceModel | null, changes: Partial<Voice> = {}): Voice {
     return {
         listens: 'model',
+        has_server: false,
         listener,
         gone: null,
         told: false,
@@ -254,6 +265,32 @@ test('a recording stays while nothing can listen', async () => {
         canRetry: true,
         inSettings: true,
     });
+});
+
+test('nobody is asked when the server itself listens', () => {
+    press('/nanos/1', voice(HERE, { listens: 'server', has_server: true }));
+    expect(step()).not.toBe('notice');
+});
+
+test('what someone said waits while its language is added', async () => {
+    const words = open('/nanos/1');
+    const language = { pack: 'fr-de', name: 'German', megabytes: 33 };
+    post.mockImplementation(() => undefined);
+    await say('/nanos/1', voice(HERE, { has_server: true }));
+    await refuse(409, { message: 'German isn’t added.', in_settings: true, language });
+    expect(currentDictation()).toMatchObject({ language, canRetry: true });
+
+    addLanguage();
+    expect(post.mock.calls[0]?.slice(0, 2)).toEqual([
+        '/settings/voice/languages',
+        { pack: 'fr-de' },
+    ]);
+    expect(currentDictation()).toMatchObject({ canRetry: true, language: undefined });
+    expect(currentDictation()?.problem).toContain('Adding German');
+
+    retryDictation();
+    await answer('Guten Tag');
+    expect(words).toEqual(['Guten Tag']);
 });
 
 test('trying again is only for what may work then', async () => {
