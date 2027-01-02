@@ -479,6 +479,9 @@ pub struct Reviewed {
     /// What it would pay, and on which page.
     #[serde(default)]
     pub payment: Option<AskedPayment>,
+    /// The mail it would send.
+    #[serde(default)]
+    pub mail: Option<AskedMail>,
     /// What its server wants to know before it goes on with it.
     #[serde(default)]
     pub inquiry: Option<Inquiry>,
@@ -504,6 +507,26 @@ pub struct AskedPayment {
     pub more_amounts: usize,
     /// Stands for the whole page.
     pub page: String,
+}
+
+/// A mail to people outside, as its owner saw it. Its text is in the call.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AskedMail {
+    pub to: Vec<String>,
+    pub cc: Vec<String>,
+    pub subject: String,
+    pub files: Vec<AskedFile>,
+}
+
+/// A file that would go along with it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AskedFile {
+    pub path: String,
+    /// What it's called in the mail.
+    pub name: String,
+    pub size: u64,
+    /// Stands for what's in it, so a yes doesn't count for anything else.
+    pub digest: String,
 }
 
 /// Where a coding agent would work, as its owner saw it.

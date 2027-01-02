@@ -75,7 +75,7 @@ A backup from an older version works too. Its database is updated when Nanocrew 
 
 ### The new machine takes over
 
-It has the same key and the same connections, so it goes on where the backup was made: routines run on schedule, webhooks work once your domain points there, and a nano that was busy starts on that task again. If the old Nanocrew still runs, both do all of that, with the same accounts.
+It has the same key and the same connections, so it goes on where the backup was made: routines run on schedule, webhooks work once your domain points there, and a nano that was busy starts on that task again. If you had just said yes to something it asked, such as a mail or a command, it asks once more, because that may have happened since the backup. If the old Nanocrew still runs, both do all of that, with the same accounts.
 
 A backup also has the [guests of your artifacts](sharing.md#guests). Restoring one from before you removed someone lets them in again, and links you ended since may work again. Look through **Share** on those artifacts afterwards.
 

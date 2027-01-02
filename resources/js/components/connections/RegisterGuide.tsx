@@ -16,6 +16,9 @@ const GOOGLE_APIS = `${GOOGLE}/flows/enableapi?apiid=${[
     'drivemcp.googleapis.com',
 ].join(',')}`;
 
+const MICROSOFT =
+    'https://entra.microsoft.com/#view/Microsoft_AAD_RegisteredApps/ApplicationsListBlade';
+
 interface Props {
     registrar: Registrar;
     redirectAddress: string;
@@ -34,6 +37,8 @@ export default function RegisterGuide({ registrar, redirectAddress, several }: P
             ) : (
                 <GoogleForOne redirect={redirect} />
             );
+        case 'microsoft':
+            return <Microsoft scopes={registrar.scopes} redirect={redirect} />;
         case 'slack':
             return <Slack page={slackAppPage(registrar, redirectAddress)} />;
         case 'hubspot':
@@ -107,6 +112,47 @@ function GoogleForSeveral({ scopes, redirect }: { scopes: string[]; redirect: Re
                 With an external app, Google warns people that it hasn’t verified it. That’s
                 expected, because it’s your own, and they can go on from there. Up to 100 people can
                 sign in to an app like that.
+            </Fact>
+        </>
+    );
+}
+
+function Microsoft({ scopes, redirect }: { scopes: string[]; redirect: ReactNode }) {
+    return (
+        <>
+            <Steps>
+                <li>
+                    Open <Page href={MICROSOFT}>App registrations</Page> at Microsoft and choose
+                    “New registration”. With a private account, Microsoft first asks you to{' '}
+                    <Page href="https://azure.microsoft.com/free">sign up for Azure</Page>, which
+                    takes a payment card.
+                </li>
+                <li>
+                    Give it a name. As the account types, pick “Any Entra ID Tenant + Personal
+                    Microsoft accounts”. With any other, nobody can sign in here.
+                </li>
+                <li>
+                    As the redirect URI, pick “Web”, enter this address and register the app:
+                    {redirect}
+                </li>
+                <li>
+                    Under “API permissions”, add a permission, choose “Microsoft Graph” and then
+                    “Delegated permissions”, and tick each of these:
+                    <CopyLine label="Permissions" text={scopes.join(', ')} />
+                </li>
+                <li>
+                    Under “Certificates & secrets”, make a client secret. Copy what’s under “Value”
+                    below, not its ID. Microsoft shows it only once.
+                </li>
+                <li>
+                    Under “Overview”, copy the “Application (client) ID” below. It isn’t the object
+                    ID.
+                </li>
+            </Steps>
+            <Fact>
+                A secret lasts up to two years. After that, make a new one and enter it here. Many
+                companies only let an admin approve an app. They can do that on its page under “API
+                permissions”, with “Grant admin consent”.
             </Fact>
         </>
     );

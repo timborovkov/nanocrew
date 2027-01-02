@@ -1,6 +1,6 @@
 use std::collections::HashMap;
 
-use laravel::time::SignedDuration;
+use laravel::time::{SignedDuration, Timestamp};
 
 use crate::actions::backup_schedules::PAGE as BACKUPS;
 use crate::actions::delegation::Errand;
@@ -8,11 +8,11 @@ use crate::actions::goals::News;
 use crate::actions::messaging::{self, answers, asked};
 use crate::actions::spending::Hold;
 use crate::actions::telegram::{self, accounts, cards, replies};
-use crate::actions::{chat_apps, mail};
+use crate::actions::{chat_apps, mail, models};
 use crate::actions::{delegation, guest_chats, nano_choices, previews, push, questions, routine_runs, subagents};
 use crate::models::{
-    ChatId, Group, GroupMessage, Nano, Notify, Person, Question, Routine, Run, RunStatus, TelegramAccount, Trigger,
-    User,
+    ChatId, Group, GroupMessage, McpServer, ModelConnection, Nano, Notify, Person, Provider, Question, Routine, Run,
+    RunStatus, SignIn, TelegramAccount, Trigger, User,
 };
 use crate::services::telegram::format::Rich;
 use crate::services::watchers::{Looking, Watchers};
@@ -536,14 +536,105 @@ pub async fn limit_reached(user: &User, nano: Option<&Nano>, hold: &Hold) -> lar
     tell_about(user, &path, &address, "You reached a spending limit.", notice).await
 }
 
-/// Tell someone about something that isn't one chat's. `what` says it without giving anything away.
-async fn tell_about(
+/// What people hear about a key when names are private.
+const ABOUT_A_KEY: &str = "A key or sign-in of yours needs you.";
+
+/// A model's provider stopped taking someone's key. `goes_on` is whether their nanos have a backup model. Call it in
+/// the transaction that saves it.
+pub async fn key_ended(
     user: &User,
-    path: &str,
-    address: &str,
-    what: &str,
-    mut notice: push::Notice,
+    connection: &ModelConnection,
+    goes_on: bool,
+    has_routines: bool,
 ) -> laravel::Result<()> {
+    let name = models::label(connection);
+    let is_plan = connection.provider == Provider::ChatGpt;
+    let mut body = if is_plan {
+        "OpenAI ended it. Your nanos don’t use your plan until you sign in again.".to_owned()
+    } else {
+        format!("{name} turned it down. Your nanos don’t use it until you replace it.")
+    };
+
+    if goes_on {
+        body.push_str(" Meanwhile they work with your backup model.");
+    } else if has_routines {
+        body.push_str(ROUTINES_FAIL);
+    }
+
+    let title = if is_plan {
+        "Your sign-in to ChatGPT ended".to_owned()
+    } else {
+        format!("Your {name} key stopped working")
+    };
+
+    about_a_key(user, models::PROVIDERS, title, body).await
+}
+
+/// The same for an app.
+pub async fn sign_in_ended(user: &User, server: &McpServer, has_routines: bool) -> laravel::Result<()> {
+    let has_key = matches!(server.sign_in, SignIn::Token | SignIn::Header);
+    let (title, what) = if has_key {
+        (format!("Your key for {} stopped working", server.name), "replace it")
+    } else {
+        (format!("Your sign-in to {} ended", server.name), "sign in again")
+    };
+    let mut body = format!("Your nanos can’t use {} until you {what}.", server.name);
+
+    if has_routines {
+        body.push_str(ROUTINES_FAIL);
+    }
+
+    about_a_key(user, &format!("/settings/connections/{}", server.id), title, body).await
+}
+
+/// A key failed a few times in a row, and nobody knows why. `service` is who turned it down.
+pub async fn keeps_failing(user: &User, name: &str, service: &str, path: &str) -> laravel::Result<()> {
+    let body = format!(
+        "{service} turned it down a few times in a row. See there what it may do, or replace it. If this goes on, \
+         your nanos stop using it."
+    );
+
+    about_a_key(user, path, format!("Your {name} keeps failing"), body).await
+}
+
+const ROUTINES_FAIL: &str = " Your routines stay on, but those that need it fail until then.";
+
+/// A key ends in a few days. `name` says which, without anything of the key itself.
+pub async fn ends_soon(user: &User, name: &str, at: Option<Timestamp>, path: &str) -> laravel::Result<()> {
+    let Some(at) = at else {
+        return Ok(());
+    };
+    let day = at.to_zoned_datetime(user.zone()).strftime("%-d %B").to_string();
+    let body = "Make a new one and replace it before then, so your nanos can go on working.".to_owned();
+
+    about_a_key(user, path, format!("Your {name} ends on {day}"), body).await
+}
+
+async fn about_a_key(user: &User, path: &str, title: String, body: String) -> laravel::Result<()> {
+    // Where there's no title, the first line has to say which one it is...
+    let what = if user.private_notifications {
+        ABOUT_A_KEY
+    } else {
+        &title
+    };
+    let notice = push::Notice {
+        title: title.clone(),
+        body,
+        tag: "key",
+    };
+
+    tell_about(user, path, &messaging::settings_address(path), what, notice).await
+}
+
+/// Tell someone about something that isn't one chat's. `what` says it without giving anything away.
+async fn tell_about(user: &User, path: &str, address: &str, what: &str, notice: push::Notice) -> laravel::Result<()> {
+    let notice = tell_apps(user, address, what, notice).await?;
+
+    push::queue_for_page(user, path, &notice).await
+}
+
+/// Tell someone in the chat apps they linked. Returns what their browsers may show of it.
+async fn tell_apps(user: &User, address: &str, what: &str, mut notice: push::Notice) -> laravel::Result<push::Notice> {
     let is_private = user.private_notifications;
     let account = accounts::of(user.id).await?;
 
@@ -562,7 +653,31 @@ async fn tell_about(
 
     chat_apps::replies::notify(user.into(), None, &notice.title, &notice.body, address, &[], None).await?;
 
-    push::queue_for_page(user, path, &notice).await
+    Ok(notice)
+}
+
+/// A mail that someone said yes to didn't get out, or nobody knows. `mail` is its number, and `problem` says what
+/// happened. Call it in the transaction that saves it.
+pub async fn mail_unsent(user: &User, nano: &Nano, mail: u64, problem: &str) -> laravel::Result<()> {
+    if nano_choices::of(nano, user).await?.notify != Notify::Everything {
+        return Ok(());
+    }
+
+    let notice = push::Notice {
+        title: format!("{}’s mail may not have arrived", nano.name),
+        body: problem.to_owned(),
+        tag: "mail",
+    };
+    // Where there's no title, the first line has to say whose it is...
+    let what = if user.private_notifications {
+        "A nano’s mail may not have arrived."
+    } else {
+        &notice.title.clone()
+    };
+    let address = messaging::chat_address(ChatId::Nano(nano.id));
+    let notice = tell_apps(user, &address, what, notice).await?;
+
+    push::queue_for_mail(user, nano, mail, &notice).await
 }
 
 /// Work that's done, for whoever isn't looking.

@@ -14,6 +14,7 @@ import { tint } from '@/lib/colors';
 import { useNoStrayDrops } from '@/lib/drops';
 import { useFeed } from '@/lib/feed';
 import { useKeyboard } from '@/lib/keyboard';
+import { useSearchKey } from '@/lib/chat-search';
 import { isSettings } from '@/lib/settings';
 import { useBar, useTheme } from '@/lib/theme';
 import { useDetectedTimezone } from '@/lib/timezone';
@@ -54,6 +55,7 @@ export default function AppLayout({ children }: { children: ReactNode }) {
     useAppScreen();
     useBadge();
     useKeyboard();
+    useSearchKey();
     useKeptFocus(isCovered);
 
     return (

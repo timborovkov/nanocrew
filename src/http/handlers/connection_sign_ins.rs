@@ -7,12 +7,13 @@ use crate::actions::apis;
 use crate::actions::connections::{self, NewServer};
 use crate::actions::devices::Login;
 use crate::actions::sign_ins::{self, Failed, Origin, Purpose, TypedClient};
-use crate::actions::work_history;
+use crate::actions::{expiries, work_history};
 use crate::http::handlers::connections::{self as pages, no_way_in, refused};
+use crate::http::handlers::model_connections::read_end;
 use crate::http::handlers::{managed_apps, work_histories};
 use crate::models::{McpServer, McpServerPolicy, ServerKind, SignIn, User};
 use crate::services::addresses::Address;
-use crate::services::apps;
+use crate::services::apps::{self, App};
 use crate::services::mcp::Credential;
 use crate::services::mcp::oauth::{self, Callback, Problem};
 
@@ -21,6 +22,9 @@ use crate::services::mcp::oauth::{self, Callback, Problem};
 pub struct NewSignIn {
     #[validate(max_length(8000))]
     pub secret: Option<String>,
+    /// The day it ends, if they know.
+    #[validate(max_length(20))]
+    pub expires_on: Option<String>,
     #[validate(max_length(2000))]
     pub client_id: Option<String>,
     #[validate(max_length(2000))]
@@ -63,7 +67,17 @@ pub async fn store(
         return send_away(&session, user.id, &address, purpose, client, Some(&mcp_server)).await;
     }
 
-    let secret = read_secret("secret", input.secret)?.ok_or_else(|| refused("secret", "Enter the new one."))?;
+    let ends = read_end(&user, input.expires_on.as_deref())?;
+    let Some(secret) = read_secret("secret", input.secret)? else {
+        // They may only want to say when the one that's saved ends...
+        if ends.at.is_none() && !mcp_server.expires_typed {
+            return Err(refused("secret", "Enter the new one."));
+        }
+
+        Box::pin(expiries::begin(&mcp_server, ends)).await?;
+
+        return Ok(redirect!(pages::show, &mcp_server).into_response());
+    };
     let secret = match (&mcp_server.header_name, apps::at(&mcp_server.address)) {
         (Some(name), Some(app)) => match app.header(&secret) {
             Some((own, value)) if own == name => value,
@@ -89,6 +103,11 @@ pub async fn store(
     }
 
     connections::replace_secret(&mcp_server, &Login::of(&session), &secret).await?;
+
+    if let Some(server) = McpServer::find(mcp_server.id).await? {
+        Box::pin(expiries::begin(&server, ends)).await?;
+    }
+
     check_again(mcp_server.id).await
 }
 
@@ -114,13 +133,24 @@ pub async fn show(
         Purpose::Add { name, nano_ids, origin } => {
             // Kept even if this fails, so nobody has to sign in twice...
             let secret = sign_ins::write_grant(&grant)?;
-            let opened =
-                connections::connect(user.id, &address, &Credential::Bearer(grant.access_token.clone())).await?;
+            let app = apps::at(&address.url).filter(|app| app.is_api());
+            let opened = match app.and_then(|app| app.key_api.as_ref()) {
+                Some(api) => apis::open_with_key(user.id, api, &grant.access_token)
+                    .await?
+                    .map(|(_, session)| session),
+                None => {
+                    connections::connect(user.id, &address, &Credential::Bearer(grant.access_token.clone())).await?
+                }
+            };
             let new = NewServer {
                 name,
-                kind: ServerKind::Mcp,
+                kind: if app.is_some() {
+                    ServerKind::Api
+                } else {
+                    ServerKind::Mcp
+                },
                 address: address.clone(),
-                description_address: None,
+                description_address: app.map(App::own_description),
                 sign_in: SignIn::Oauth,
                 header_name: None,
                 secret: Some(secret),

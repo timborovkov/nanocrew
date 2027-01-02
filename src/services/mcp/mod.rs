@@ -14,6 +14,7 @@ use std::error::Error;
 use std::sync::Arc;
 use std::time::Duration;
 
+use axum::body::Bytes;
 use laravel::http::client::reqwest;
 use laravel::http::client::reqwest::header::{AUTHORIZATION, HeaderName, HeaderValue};
 use rmcp::model::{
@@ -103,6 +104,43 @@ pub enum Failure {
     Status(u16),
     /// The server answered, and turned this down in its own words.
     Refused(String),
+}
+
+/// How services say that a key is no good, where the server lets everyone in and only finds out later. Plain words
+/// like "unauthorized" can be about a page that a tool looked up.
+const NO_GOOD: [&str; 16] = [
+    "invalid api key",
+    "invalid_api_key",
+    "incorrect api key",
+    "api key is invalid",
+    "api key expired",
+    "api key has expired",
+    "invalid token",
+    "invalid_token",
+    "invalid access token",
+    "invalid authentication",
+    "invalid_auth",
+    "token expired",
+    "token_expired",
+    "token has expired",
+    "token is expired",
+    "bad credentials",
+];
+
+/// Longer than this, it's content and not an error.
+const MAX_BLAME_BYTES: usize = 1_000;
+
+/// Whether what a tool failed with is about the key. It's a stranger's text, so it only ever counts as one failure of
+/// many.
+pub fn blames_the_key(text: &str) -> bool {
+    if text.len() > MAX_BLAME_BYTES {
+        return false;
+    }
+
+    let text = text.to_ascii_lowercase();
+
+    // An API's own status comes first...
+    NO_GOOD.iter().any(|known| text.contains(known)) || text.starts_with("status 403\n") && !text.contains("rate limit")
 }
 
 /// An open connection to a server, closed when it's dropped, or an API that's ready to use.
@@ -205,8 +243,8 @@ impl Session {
     /// An API, with the tools its description makes. Nothing is sent before one is used.
     pub fn of_api(api: Api, tools: Vec<Offered>) -> Self {
         Self {
+            token: api.token().map(str::to_owned),
             way: Way::Api(api),
-            token: None,
             key_check: None,
             tools,
             attachments: None,
@@ -252,11 +290,7 @@ impl Session {
         let (running, meter) = match &self.way {
             Way::Mcp(running, meter) => (running, meter),
             Way::Api(api) => {
-                let offered = self.tools.iter().find(|offered| offered.name == tool);
-                let operation = offered.and_then(|offered| offered.operation.as_ref());
-                let returned = api.call(operation.ok_or(Failure::NotMcp)?, &arguments).await?;
-
-                return Ok(Outcome::Returned(returned));
+                return self.call_api(api, tool, &arguments, None).await;
             }
         };
         let mut request = CallToolRequestParams::new(tool.to_owned()).with_arguments(arguments);
@@ -312,6 +346,28 @@ impl Session {
         }
 
         Ok(Outcome::Unasked(Unasked::Unknown))
+    }
+
+    /// Use a tool of an API that sends a file.
+    pub async fn send_file(&self, tool: &str, arguments: &JsonObject, file: Bytes) -> Result<Outcome, Failure> {
+        match &self.way {
+            Way::Api(api) => self.call_api(api, tool, arguments, Some(file)).await,
+            Way::Mcp(..) => Err(Failure::NotMcp),
+        }
+    }
+
+    async fn call_api(
+        &self,
+        api: &Api,
+        tool: &str,
+        arguments: &JsonObject,
+        file: Option<Bytes>,
+    ) -> Result<Outcome, Failure> {
+        let offered = self.tools.iter().find(|offered| offered.name == tool);
+        let operation = offered.and_then(|offered| offered.operation.as_ref());
+        let returned = api.call(operation.ok_or(Failure::NotMcp)?, arguments, file).await?;
+
+        Ok(Outcome::Returned(returned))
     }
 
     /// Some turn a key down like any input that doesn't fit, so only their words tell.

@@ -466,6 +466,13 @@ async fn a_model_that_does_not_answer_says_why(app: Application) -> laravel::Res
     assert!(!refused.text().contains("sk-secret"), "{}", refused.text());
     drop(refusing);
 
+    // The key is fine after all...
+    ModelConnection::query()
+        .filter(ModelConnection::id.eq(connection.id))
+        .update()
+        .refused_at(None::<laravel::time::Timestamp>)
+        .await?;
+
     let _empty = Greeter::fake().script([Reply::text("  ")]);
     let empty = test_model(&app, &user).await;
     empty.assert_invalid(&["model"]);

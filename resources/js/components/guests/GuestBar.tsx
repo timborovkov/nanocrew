@@ -1,16 +1,20 @@
 import { router } from '@inertiajs/react';
-import { MessageCircleIcon, PrinterIcon } from 'lucide-react';
+import { MessageCircleIcon, PrinterIcon, SmartphoneIcon } from 'lucide-react';
+import { useState } from 'react';
 
 import CommentsButton from '@/components/artifacts/CommentsButton';
 import VersionsMenu from '@/components/artifacts/VersionsMenu';
 import ConfirmButton from '@/components/ConfirmButton';
 import ManageGuests from '@/components/guests/ManageGuests';
+import AddAppDialog from '@/components/install/AddAppDialog';
 import { Button } from '@/components/ui/button';
 import type { Kind } from '@/lib/artifacts';
 import type { GuestChat } from '@/lib/guest-chat';
 import type { GuestRole, Managed } from '@/lib/guests';
 import type { Version } from '@/lib/pages';
 import { printArtifact } from '@/lib/frames';
+import { addLabel, isInstalled } from '@/lib/install';
+import type { AppCard } from '@/lib/own-app';
 import { reveal } from '@/lib/reveal';
 import { orSay } from '@/lib/saves';
 import type { CommentsState } from '@/lib/use-comments';
@@ -18,6 +22,9 @@ import { cn } from '@/lib/utils';
 
 interface Props {
     page: { id: number; kind: Kind };
+    app: AppCard;
+    /** Where they see the newest version. */
+    home: string;
     name: string;
     role: GuestRole;
     /** Only for an editor, and so is the number of the one that's shown. */
@@ -36,7 +43,8 @@ interface Props {
 /** Under an artifact: who a guest is here, and what else they can do. */
 export default function GuestBar(props: Props) {
     const { page, name, role, versions, shown, chat, isChatting, onChat, onError } = props;
-    const { comments, managed } = props;
+    const { comments, managed, app, home } = props;
+    const [isAdding, setIsAdding] = useState(false);
     const address = `/guest/${page.id}`;
     const isApp = page.kind === 'html';
     const fills = isApp || page.kind === 'sheet';
@@ -57,7 +65,7 @@ export default function GuestBar(props: Props) {
                     versions={versions}
                     shown={shown}
                     newest={versions[0]?.number ?? shown}
-                    address={(revision) => (revision ? `${address}?revision=${revision}` : address)}
+                    address={(revision) => (revision ? `${home}?revision=${revision}` : home)}
                 />
             )}
             <CommentsButton
@@ -79,6 +87,17 @@ export default function GuestBar(props: Props) {
                     <MessageCircleIcon /> Write to {reveal(chat.nano)}
                 </Button>
             )}
+            {!isInstalled() && (
+                <Button variant="ghost" size="sm" onClick={() => setIsAdding(true)}>
+                    <SmartphoneIcon /> {addLabel()}
+                </Button>
+            )}
+            <AddAppDialog
+                app={{ name: app.name, path: home, isGuest: true }}
+                icon={app.icon}
+                open={isAdding}
+                onOpenChange={setIsAdding}
+            />
             <Button variant="ghost" size="sm" onClick={printArtifact}>
                 <PrinterIcon /> Print
             </Button>

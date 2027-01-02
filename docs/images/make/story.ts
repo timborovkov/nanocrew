@@ -38,6 +38,7 @@ export const ASKED = {
     refund: 'Yes, please write to them and ask for it back.',
     order: 'We’re running low on the Colombian. Can you order two sacks from Northern Greens again?',
     monday: 'Yes, Monday is fine. Tell her we’ll add a small bag of the new Ethiopian.',
+    tasting: 'Make us a small app to note how each coffee tasted, so Jonas and I can both use it.',
     box: '@Scout @Ledger What would a gift box with three small bags cost us?',
     text: 'Love it! @Pip can you write a line for the shop?',
 } as const;
@@ -103,6 +104,36 @@ const costs = [
     },
 ];
 
+const TASTED: [coffee: string, roast: string, notes: string, stars: number][] = [
+    ['Ethiopian, Guji', 'Light', 'Blueberry, jasmine, honey', 5],
+    ['Colombian, Huila', 'Medium', 'Caramel, red apple', 4],
+    ['Kenyan, Nyeri', 'Light', 'Blackcurrant, a little sharp', 3],
+    ['Brazilian, Cerrado', 'Dark', 'Hazelnut, cocoa', 4],
+];
+
+const TASTING = `<!doctype html>
+<meta name="viewport" content="width=device-width">
+<style>
+:root { color-scheme: light dark; font: 16px/1.5 system-ui; }
+body { max-width: 40rem; margin: auto; padding: 24px 20px; }
+h1 { font-size: 1.6rem; margin: 0 0 4px; }
+p { margin: 0; opacity: .7; }
+li { list-style: none; padding: 16px; margin-top: 12px; border-radius: 16px; background: color-mix(in srgb, CanvasText 6%, Canvas); }
+ul { margin: 20px 0; padding: 0; }
+b { display: flex; justify-content: space-between; gap: 12px; }
+i { font-style: normal; color: light-dark(#b45309, #fbbf24); white-space: nowrap; }
+button { width: 100%; padding: 14px; border: 0; border-radius: 14px; font: inherit; font-weight: 600; color: #fff; background: #7c3f1d; }
+</style>
+<h1>Tasting notes</h1>
+<p>Four coffees this week</p>
+<ul>
+${TASTED.map(
+    ([coffee, roast, notes, stars]) =>
+        `<li><b>${coffee}<i>${'★'.repeat(stars)}${'☆'.repeat(5 - stars)}</i></b><p>${roast}. ${notes}</p></li>`,
+).join('\n')}
+</ul>
+<button>Add a coffee</button>`;
+
 const refund = `Hello,
 
 In November you charged us twice for 14 parcels to Norway, €212 in all. Could you take that off the next invoice?
@@ -139,6 +170,14 @@ export const PLANS: Record<Name, [asked: string, steps: Step[]][]> = {
         ],
     ],
     Scout: [
+        [
+            ASKED.tasting,
+            [
+                use('find_tools', { query: 'artifacts' }),
+                use('make_artifact', { title: 'Tasting notes', kind: 'html', source: TASTING }),
+                'Here it is. You both see the same notes, and it keeps them.',
+            ],
+        ],
         [
             ASKED.order,
             [

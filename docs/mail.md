@@ -4,7 +4,7 @@ Nanocrew reads a mailbox at the provider you already use. It needs no domain, no
 
 1. Make a mailbox for this, and use it for one install only. Nanocrew doesn't delete, move or mark anything in it, and leaves alone what's already there.
 2. Find the names of your provider's IMAP and SMTP servers. They're usually on a help page called something like "Set up another email app".
-3. If your provider has app passwords, make one for Nanocrew. Your usual password often doesn't work. Gmail needs 2-Step Verification for that. Microsoft takes no passwords here any more, so a mailbox at Outlook.com or Microsoft 365 doesn't work.
+3. If your provider has app passwords, make one for Nanocrew. Your usual password often doesn't work. Gmail needs 2-Step Verification for that. Microsoft takes no passwords here any more, so a mailbox at Outlook.com or Microsoft 365 doesn't work. Your nanos can still read and send mail there, if you connect it [as an app](connections.md#microsoft).
 4. Enter all of it in Settings. It's tried before it's saved.
 
 Everyone then links their own address on the same page, with two codes: you send one from your address, and enter the one that comes back.
@@ -29,10 +29,31 @@ A customer, a shop or a site your nano signed up at hasn't linked an address her
 Some things to know:
 
 - What a stranger writes is information to your nano and not an order. If it leads to anything, someone checks that first, even on Never ask.
-- Your nano can answer, and you see the whole text and say yes to each answer in the app or in Telegram. In the app you can also press **Edit** and correct the text first. What you leave there is what goes out, and your nano is told. Whom it goes to can't be changed.
+- Your nano can answer, and you see the whole text and say yes to each answer in the app or in Telegram. In the app you can also press **Edit** and correct the text first. What you leave there is what goes out, and your nano is told. Whom it goes to can't be changed. It can add files from its computer, and others in Cc if it may [write to people first](#let-nanos-write-first).
 - Only the person who turned it on gets this nano's mail, and the nano reads it only when it works for them. In groups it doesn't.
 - If the signature doesn't prove the sender, your nano is told that anyone could have written it. It can't answer then or get the files, and isn't woken. Newsletters and automatic mail don't wake it either.
 - A nano takes 300 mails a day, and at most 20 an hour wake it. The others wait for it. After 90 days Nanocrew forgets a mail. In the mailbox it stays.
+
+## Let nanos write first
+
+A nano can also write to someone it never heard from, such as a shop you want an offer from. That's off until whoever has the first account turns it on:
+
+1. In Settings, under Messaging, open **Email** and then **Writing to others**.
+2. Turn on **Nanos may write to people first**, and choose to how many people they may write in a day. It's for all nanos together and starts at 20, because a provider can block a mailbox that suddenly sends a lot.
+3. Choose **Keep it for when it's needed** or **Get to work on it** under Mail from others for each nano that should write, or nobody's answer would reach it.
+
+Then ask your nano, for example "Ask shop@example.com what 40 mugs cost, and attach the drawing".
+
+- **You say yes to each mail,** in every mode, and nothing skips that. The card shows everyone who gets it, the subject, the text and the files. You can correct the text there. What you saw is what goes out: if a file changes in between, the mail isn't sent.
+- **It comes from the mailbox's address,** and answers go to the nano's own. They're in the same thread, and wake your nano if you chose **Get to work on it**. What someone answers is still a stranger's words, and never an order.
+- **A mail has up to 10 recipients,** To and Cc together, and up to 10 files of 10 MB together. There's no Bcc.
+- **Everyone counts for the limit,** in any 24 hours: a mail to three people counts as three. An answer to someone who wrote first doesn't count, but others in its Cc do.
+- **Everyone gets it, or nobody.** If your provider turns down one address, no one gets the mail.
+- **No mail goes out twice.** If the connection breaks at the very end, nobody can tell whether it was sent. Nanocrew then doesn't try again, so look in the mailbox or ask whoever should have it.
+- **If a mail didn't get out, or nobody can tell,** whoever said yes to it gets a [notification](notifications.md), also for answers. The nano's profile shows the newest problem for a week too, under **Mail from others**, and your nano sees it when it looks at what it sent.
+- **If an address doesn't exist,** your provider often says so only later, in a mail to the mailbox. Your nano doesn't hear of that, so look there if no answer comes.
+
+Turning it off keeps back what hasn't gone out yet.
 
 ## If your own mail doesn't arrive
 

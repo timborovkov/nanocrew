@@ -7,6 +7,7 @@ import Message from '@/components/chat/Message';
 import QuoteLine from '@/components/chat/QuoteLine';
 import { readableIn } from '@/lib/aloud';
 import { isByItself, SOURCES } from '@/lib/chat';
+import { messageId } from '@/lib/jump';
 import { answersBeingSent, answersIn, namesIn } from '@/lib/replies';
 import type { Answer } from '@/lib/replies';
 import { reveal } from '@/lib/reveal';
@@ -80,7 +81,7 @@ export function Bubble({ entry, author, ...actions }: BubbleProps) {
     }
 
     if (trigger === 'inbox') {
-        return <MailFromOthers text={text} />;
+        return <MailFromOthers name={key} text={text} />;
     }
 
     if (isByItself(trigger)) {
@@ -124,10 +125,10 @@ function RoutineName({ name }: { name: string }) {
 }
 
 /** The first line says who sent it. */
-function MailFromOthers({ text }: { text: string }) {
+function MailFromOthers({ name, text }: { name: string; text: string }) {
     const [sender = '', ...rest] = reveal(text).split('\n');
 
-    return <Note summary={`Mail from ${sender}`} text={rest.join('\n')} />;
+    return <Note id={messageId(name)} summary={`Mail from ${sender}`} text={rest.join('\n')} />;
 }
 
 function RoutineStart({ name, instruction }: { name: string; instruction: string }) {
@@ -135,9 +136,9 @@ function RoutineStart({ name, instruction }: { name: string; instruction: string
 }
 
 /** Nobody here typed this, so it doesn't look like a message. */
-function Note({ summary, text }: { summary: string; text: string }) {
+function Note({ id, summary, text }: { id?: string; summary: string; text: string }) {
     return (
-        <details className="chat-note">
+        <details id={id} tabIndex={id ? -1 : undefined} className="chat-note outline-none">
             <summary className="mx-auto w-fit max-w-full cursor-pointer rounded-md px-1.5 outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring pointer-coarse:py-2.75">
                 {summary}
             </summary>

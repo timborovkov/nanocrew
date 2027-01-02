@@ -51,6 +51,9 @@ export interface Mailbox {
     username?: string;
     /** Whether its servers are on this server's own network. */
     at_home?: boolean;
+    /** Whether nanos may write to people who never wrote to them, and to how many a day. */
+    writes_first?: boolean;
+    most_a_day?: number;
     /** Why mail can't be read or sent. */
     reading_problem?: string | null;
     sending_problem?: string | null;

@@ -14,6 +14,9 @@ test('redirectProblem tells where a company can’t send people back to', () => 
     expect(at('google', 'http://localhost:8000')).toBeNull();
     expect(at('google', 'http://127.0.0.1:8000')).toBeNull();
     expect(at('google', 'http://crew.example.com')).toContain('https');
+    expect(at('microsoft', 'http://crew.example.com')).toContain('https');
+    expect(at('microsoft', 'http://localhost:8000')).toBeNull();
+    expect(at('microsoft', 'http://127.0.0.1:8000')).toContain('localhost');
     expect(at('google', 'https://203.0.113.7')).toContain('IP address');
     expect(at('google', 'https://[2001:db8::1]')).toContain('IP address');
     expect(at('slack', 'https://203.0.113.7')).toBeNull();

@@ -1467,6 +1467,23 @@ async fn adjust(
         database.query("DELETE FROM mail_outgoing").delete().await?;
         database.query("DELETE FROM mail_codes").delete().await?;
 
+        if has_table(database, "mails_sent").await? {
+            let unknown = "It may have been sent, or not, because a backup was restored since.";
+            db::query!(
+                database,
+                "UPDATE mails_kept SET answer_problem = {unknown} WHERE id IN \
+                 (SELECT kept_mail_id FROM mails_sent WHERE sent_at IS NULL AND problem IS NULL)"
+            )
+            .update()
+            .await?;
+            db::query!(
+                database,
+                "UPDATE mails_sent SET problem = {unknown} WHERE sent_at IS NULL AND problem IS NULL"
+            )
+            .update()
+            .await?;
+        }
+
         // And someone who has one of those could send it again...
         let (mark, expires_at) = (inbox::RESTORED, laravel::now().timestamp() + inbox::MAX_AGE);
         db::query!(
@@ -1475,6 +1492,18 @@ async fn adjust(
         )
         .statement()
         .await?;
+    }
+
+    // A yes that wasn't used yet may have been used since, and what it let go could happen twice. So its card comes
+    // back, which `runs::recover` does for a run that's cut off without an answer...
+    if has_column(database, "runs", "waits_in").await? {
+        database
+            .query(
+                "UPDATE runs SET status = 'running', approved = NULL \
+                 WHERE status IN ('queued', 'running') AND waits_in IS NOT NULL AND approved = 1",
+            )
+            .update()
+            .await?;
     }
 
     // The old install may have sent these since...

@@ -1,6 +1,6 @@
 ---
 paths:
-    - 'src/actions/{runs,kit,begun,history,transcripts,tries,waiting,message_queue,chats,chat_search,group_chats,groups,people,nano_choices,heard}.rs'
+    - 'src/actions/{runs,kit,begun,history,transcripts,tries,waiting,message_queue,chats,chat_search,group_chats,groups,people,nano_choices,heard,search}.rs'
     - 'src/services/{runner,feed}.rs'
     - 'src/models/{run,person,nano,nano_choice,group,queued_message}.rs'
     - 'src/ai/{nano_agent,room,summary,thinking,results,repeats,abilities}.rs'
@@ -11,7 +11,7 @@ paths:
 ## Whose work it is
 
 - What someone sets for one nano, its mode, its model and what they hear about it, is in `nano_choices` and only counts for them.
-- A `Pin` is only for whoever set it. It keeps a nano or a group on top of one person's sidebar.
+- A `Pin` is only for whoever set it. It keeps a nano, a group or an artifact on top of one person's sidebar.
 - So is a `ChatRead`: until when someone has read a chat. Only a page that's in front of them moves it: an open `/watch` tells it of news, and it answers (`chat_reads::read`). The connection alone says nothing, because one that broke off can look open for minutes. What a run leaves without words, a failure for example, is in `runs.news_at`. What a nano says while it's still at it isn't unread yet, and neither is what it does when it looks back.
 - What was asked in a group of a chat app (`runs.among_others`) never joins a run, and nothing joins it. Or others would read the answer to private work. `runs::add` passes it on to what the nano goes on with in that chain, and such a run leaves private messages that weren't read yet to the next private one.
 - A message never joins a run for someone else. If it was held, only its writer's next run reads it.
@@ -46,6 +46,8 @@ paths:
 - A run asks a model again only through `actions::tries`, which goes on from what's saved. Give a new failure its `Remedy`, and only `TryAgain` if the same request may well work in a moment. A pause, a limit or a refused request never is. A model that doesn't answer is no error of ours: every such failure is a `RunFailure`, which Sentry doesn't get unless we may have caused it (`RunFailure::is_to_be_expected`).
 - A backup model is only ever one that the run's person picked, because its provider reads their work and costs them money. When a run switches, everything that goes by the model switches with it (`With`, `Summarizer::go_on_with`).
 - `read_result` only has what the same run was shown before, so it needs no other check. Never save that anywhere.
+- `actions::search` is for people, over all chats they may open. Its index (`chat_words` and `group_words`) only names messages that may have the words. Each is then put together as its chat shows it to that person (`Transcript::said`), and only what's in that counts. So whatever a chat hides is hidden there without another rule. Never answer from the index alone, also not how many there are.
+- What's in the index is in the views `chat_texts` and `group_texts`, and triggers keep it right. A new way for people or nanos to say something in a chat (`Trigger`) goes into the view, with a migration that fills the index again, and into `search::in_entry`.
 - `search_chat` and `read_chat` only look in the chat the nano is loaded for, and find what people and nanos wrote, never what tools returned. Each message brings back what was in sight when it was written (`Found::sight`).
 - Claude's thinking only goes back while everything before it is exactly what it was, or Anthropic refuses the request. `Thinking::keep_valid` in `ai/thinking.rs` sees to that, at the end of `NanoAgent::prepare_step`. Whatever changes a step's instructions, tools or messages goes before it. Only marks for caching go after.
 - Whatever changes who is in a space calls `Feed::moved`, so open pages stop hearing about it.

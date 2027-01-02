@@ -51,6 +51,23 @@ Several people can write to the same nano. Each run spends one person's money, o
 
 What others can't see on the page, the model doesn't get either when it works for them. Otherwise they could just ask the nano.
 
+## Search in all chats
+
+`actions::search` finds what was said, for a person. It's in two steps:
+
+1. **Which messages may have the words.** SQLite's FTS5 has two tables for that, `chat_words` and `group_words`, with the parts of three characters (trigrams) of each message. So it finds words in every language, also those without spaces between words, and in the middle of others. The tables have neither the text nor where in it a part is (`content = ''`, `detail = none`), which keeps them to a bit more than half the size of the text. So a few messages they name have all the parts, but not the words.
+2. **What the chat shows.** Each of those is put together as its chat shows it to this person, with `Transcript::said` or as a group's line, and the words have to be in that. What a chat leaves out, such as a pass or an answer that never came, is left out here by the same code.
+
+It only asks for the chats of the person's spaces: `nanos.conversation_id` and their groups. What a nano reads in a group or gives a subagent is in conversations of its own, and nobody's search looks there. Chats with guests aren't even in the index.
+
+Triggers keep the index right, so it doesn't matter what saves, changes or deletes a message. Two views say what goes into it. It's part of the database, so a backup has it, and an older backup gets one from the migration.
+
+Words of one or two characters have no trigram. If all are that short, it looks through the messages themselves, newest first, until it has enough. With longer ones beside them, it only looks at what the index names. Either way SQLite compares them with a pattern that has every capital and accent of their letters (`any_way`).
+
+Known limit: one search puts together at most 3,000 messages of each kind of chat. It only gets that far with words that many messages have where no chat shows them, such as in the addresses of links.
+
+A result leads to `/nanos/1?around=…` or `/groups/1?around=…`. The page opens as always, and then goes to that message (`useArrival`), like a click on a quote does. If the page doesn't have it, it loads the part around it (`chats::around` and `group_chats::around`).
+
 ## Routines
 
 Nobody may be watching what a routine started. That's why its questions expire, and why nanos can't plan work for each other without end.
@@ -71,7 +88,7 @@ The owner chooses Ask, Auto or Never ask, and rules for single tools and sites. 
 
 - Every tool checks again when it starts, because the rules may have changed since its step began.
 - A click is bound to what the owner saw. A page can change between the question and the answer, and then the same button may do something else.
-- The owner can correct a mail on its card instead of refusing it and explaining. `Declared::editable` names the texts that may change, for now only that of `answer_mail`, and everything else on the card is locked: who gets it was checked, and a new recipient would need a check of its own. The change is saved with the answer, in `Reviewed::edited`, and used up with it. So a restart in between sends the changed text, and one after that sends nothing, because the nano has to ask again. If the step is cut off while or after the mail goes out, the nano hears that it may have been sent, and with which text. That's written down with the step right before (`transcripts::edited`), because the results of a step are saved together, once all of its calls are done. Until then, the chat shows the changed text from there.
+- The owner can correct a mail on its card instead of refusing it and explaining. `Declared::editable` names the texts that may change, for now only those of `answer_mail` and `write_mail`, and everything else on the card is locked: who gets it was checked, and a new recipient would need a check of its own. The change is saved with the answer, in `Reviewed::edited`, and used up with it. So a restart in between sends the changed text, and one after that sends nothing, because the nano has to ask again. If the step is cut off while or after the mail goes out, the nano hears that it may have been sent, and with which text. That's written down with the step right before (`transcripts::edited`), because the results of a step are saved together, once all of its calls are done. Until then, the chat shows the changed text from there.
 - What was changed never goes into the call the nano made. Claude signs its thinking for exactly what follows it, and the nano would take the owner's words for its own. The framework runs the call with the new text (`Decision::edit`) and keeps that only with the result, where the chat reads it. The result also has the text for the model.
 - When a card has several calls, one yes still answers all of them, with whatever was changed in any. Telegram shows the nano's text and only takes a yes or a no to that. Someone who wants to change it opens the app.
 - `/approvals` gathers the cards of all chats for whoever they ask (`actions::approval_queue`), and answers them the way a chat does. Notices link there, because someone with many to answer shouldn't have to find each chat. There's no yes for all of them, since one only counts for what they saw. When a card goes or comes back, others slide under the pointer, so the page ignores a click right after that.
@@ -212,6 +229,18 @@ A nano hears of comments when it looks at the artifact, or when someone presses 
 
 Who wrote a comment is its `Author`: a `Byline` for someone inside or a nano, or a guest's number and name. What guests get is in `artifact_comments::for_guests`, for their page and for what the nano tells them alike. `pages.comments_since`, which an invite sets together with `guests_since`, says after which comment that starts, and an answer counts as what it's about. It leaves out the words a comment is about when guests can't have seen those: in a version from before, or in a list. It also leaves out what's around them in anything but a document or code, because whoever picked them doesn't see that it goes along. Guests don't hear whom a nano worked for when it answered, and those who can only look don't hear its name. Known limit: a comment from after the first invite keeps its words for all guests, also for one who joined later and can't open that version.
 
+### An artifact as an app
+
+`/pages/{page}/app` shows an artifact without its chat, in the same parts as beside it, so HTML stays in the same frame. A guest has the same at `/guest/{page}/app`. Each has a manifest next to it (`actions::page_apps`), whose `id`, `start_url` and `scope` lie under the artifact's own address. So on a phone it's another app than Nanocrew, whose scope is everything.
+
+- Icons come from `/app-icons/{colour}/{sign}/{size}`, which everyone may open, because phones and Google's servers fetch them without a login. The address has a colour and the first letter, and nothing about the artifact.
+- A title is what a nano or a stranger wrote, and a home screen shows it without anything of ours beside it. So `page_apps::name` takes out what can't be seen, and puts "Artifact:" before a name that reads like ours, also with letters that only look the same.
+- A pin is a row in `pins`, in one order with someone's nanos and groups. It stays when the nano is archived, because the artifact still opens.
+- A window that the manifest opened keeps in its session storage that it's the artifact's (`lib/own-app.ts`). Notifications, what a phone shares and the number on the icon are Nanocrew's, so they leave it alone. The window says so itself when the service worker asks, because its address can't: Nanocrew's own window shows the same page.
+- A guest's cookie has the path `/guest/{page}`, so the manifest is fetched with it (`use-credentials`), and a stranger gets a 404.
+- Known limit: Chrome and Edge count every address in the scope of an installed app as that app. With Nanocrew installed, they don't offer to install an artifact. The guide says what works then.
+- Known limit: Apple copies a site's cookies into an app on the home screen, but doesn't say which. A guest's app that wasn't given theirs asks for the link they were sent (`PasteLink`).
+
 ### Guests
 
 People without an account can join one artifact (`actions::guests`). A guest is a `PageGuest` and never a `Person`: no policy lets one in. What they may do is their `GuestRole`.
@@ -282,6 +311,10 @@ Many apps, and most behind Composio, answer with a link instead. Nothing in such
 
 Google's server for Gmail names attachments and has no tool that returns one, so `mcp::gmail` puts one of ours among its tools. It's saved, shown and decided about like the rest, and asks Gmail's API with the connection's sign-in.
 
+Microsoft's MCP servers only take accounts from work, and an admin has to turn on billing for them. So Outlook, its calendar and OneDrive go to Microsoft Graph, which also takes private accounts and is free, with descriptions of our own in `services/api/own`. Graph doesn't say where to sign in, so that's fixed in its `Registrar`. It also turns down the `resource` that MCP wants with a sign-in, and goes by the scopes alone. Graph hands out files in ways of its own, which `services::api::FileIn` names.
+
+Keys and sign-ins end, often while nobody looks. `actions::expiries` looks at all of them once an hour. It asks OpenRouter and GitHub at most once a day when a key ends, tries a key whose day is over, and renews sign-ins that nobody used for three days, because many services end those that go unused. A day by itself never ends a key: it may be mistyped, and a key can be given more time. Only being turned down does. Where a provider isn't clear about why, one failure may be about what was asked, so those are counted, and only a row of them over a day ends the key. A run that began with the old key can hear that after it was replaced, so it only counts for the `version` it was about.
+
 An address can point anywhere, also at your own network. That's why every address goes through `Address` or `services::public_web`, and why redirects are checked again.
 
 Some sites turn programs away and have an official way in for them, so a page isn't always read from its own address (`services::site_sources`, `llms.txt`, a Markdown version). Every one of those requests goes through the same rules as the page. When the address may let someone in, none is made, because it would go to more places than its owner meant.
@@ -318,6 +351,10 @@ Anyone can write a mail in someone else's name, so only its signature (DKIM) cou
 
 What strangers send to a nano's own address goes another way, through `mail::others`. It's kept as a `KeptMail` whether or not its sender is proven, because the nano is told which. Only a proven one can start a run (`Trigger::Inbox`), and that counts as unproven like a mail does, so whatever it leads to is checked in every approval mode. Files stay in the mailbox until the nano wants them, and count only if the mail there is still the same, byte for byte.
 
+What a nano writes to others is in `mail::writing`. The card is made from an `AskedMail`, worked out before anyone is asked: all recipients, the subject, and each file with its size and a hash. The tool gets that back from the `Gate`, reads the files again and refuses if one isn't what was shown. The limit for a day is checked before the card and once more in the transaction that saves the `SentMail`, because others may have written in between. `mail::outbox` then hands the letter over in two parts. Everything but its last line comes first, and up to there it can be tried again. Right before that line it's marked (`handed_over_at`), and a marked one is never sent again, whatever happens: if the server's answer doesn't come, its person gets a notice that it may have been sent, and the nano sees it when it looks. That's the other way round for mail to people's own linked addresses, where a second copy does less harm than none.
+
+An answer belongs to a `SentMail` if it names its Message-ID and its sender is proven. That only tells the nano which mail of its own it's about, and the answer still counts as a stranger's.
+
 ## Meetings
 
 A nano can't sit in a video call itself, so a service sends a bot there. `services::meetings` speaks to Vexa and Recall.ai, and both look the same from outside it: joining, waiting, listening, over.
@@ -334,7 +371,7 @@ What the model said counts once it was played. Until then someone may have spoke
 
 A `PhoneCall` is saved before the phone company is asked. `LiveCalls` knows which ones this server is on, to pass on what their owner writes. `phone_calls::follow` looks after the others every five seconds: those that nobody answered, and those that a restart cut off. Like a meeting, a call that's over becomes a run of its own (`Trigger::Call`) with a file, which is kept in the same way, and counts as from outside.
 
-`place_call` and `answer_mail` have `Reach::SpeaksFor`, so its owner answers for each call and each mail, in every approval mode.
+`place_call`, `answer_mail` and `write_mail` have `Reach::SpeaksFor`, so its owner answers for each call and each mail, in every approval mode.
 
 When someone calls the number, the phone company asks `/api/calls/incoming` what to do, and shows that it's really them. `actions::incoming_calls` asks for a code, and then has the same line opened, with a token that this server keeps in memory. `services::calls::incoming::patch` makes the phone look like a page to `services::voice::live`, so a call is an ordinary talk. What it leads to counts as from outside.
 

@@ -9,7 +9,7 @@ use serde_json::json;
 use super::guest_invites;
 use super::pages::{content, serve};
 use crate::actions::guests::{self, Joined, PATH, Visit};
-use crate::actions::{artifact_comments, artifact_data, guest_chats};
+use crate::actions::{artifact_comments, artifact_data, guest_chats, page_apps};
 
 /// Holds a guest's token. Each artifact has one of its own, and browsers only send it there.
 pub const COOKIE: &str = "guest";
@@ -29,6 +29,11 @@ pub fn signed_out(page_id: u64) -> Cookie {
 
 pub fn address(page_id: u64) -> String {
     format!("{PATH}/{page_id}")
+}
+
+/// Where they see it, which is also where it opens as an app. Under `address`, so the whole app is.
+pub fn home(page_id: u64) -> String {
+    format!("{}/app", address(page_id))
 }
 
 #[laravel::input]
@@ -54,7 +59,7 @@ pub async fn store(
         Joined::In(token) => {
             guest_invites::forget(&session);
 
-            Ok(Redirect::to(address(page_id))
+            Ok(Redirect::to(home(page_id))
                 .with_cookie(cookie(page_id, token))
                 .into_response())
         }
@@ -101,6 +106,7 @@ pub async fn show(Extension(visit): Extension<Visit>, Query(version): Query<Vers
                 "language": page.language,
                 "title": page.title,
             }),
+            app => page_apps::card(&page),
             shown => shown,
             versions => versions,
             guest => json!({ "name": guest.name, "role": guest.role }),

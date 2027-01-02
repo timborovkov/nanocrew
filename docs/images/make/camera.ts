@@ -28,6 +28,8 @@ export default class Camera {
             // and has no mouse here, which would show the buttons that appear under one...
             argv: [
                 '--hide-scrollbars',
+                // HTML runs in a process of its own otherwise, which doesn't hear of the size and the theme...
+                '--disable-features=IsolateSandboxedIframes',
                 '--blink-settings=primaryHoverType=2,availableHoverTypes=2,primaryPointerType=4,availablePointerTypes=4',
                 ...(process.getuid?.() === 0 ? ['--no-sandbox'] : []),
             ],

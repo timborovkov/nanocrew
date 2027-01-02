@@ -14,21 +14,22 @@ use crate::actions::goals;
 use crate::actions::history;
 use crate::actions::list_changes::Fields;
 use crate::actions::payments::{Agreed, SecurityCodes};
+use crate::actions::runs::on_heap;
 use crate::actions::skills::{self, Contents, read_name};
 use crate::actions::transcripts::{self, Transcript};
 use crate::actions::waiting::{self, Elsewhere, Moved};
 use crate::actions::{
-    coding_sessions, connections, delegation, edited_calls, guests, keychain, list_changes, managing, nano_choices,
-    own_commands, pages, payments, people, questions, spaces, tailnets, unread_tools, uploads, web_pages, web_search,
-    workplaces,
+    coding_sessions, connections, delegation, edited_calls, guests, keychain, list_changes, mail, managing,
+    nano_choices, own_commands, pages, payments, people, questions, spaces, tailnets, unread_tools, uploads, web_pages,
+    web_search, workplaces,
 };
 use crate::ai::memory::Shown;
 use crate::ai::reviewer::{self, Action, Checked, OwnerWords};
 use crate::ai::{ChosenModel, Remedy, RunFailure};
 use crate::models::{
-    ApprovalMode, ApprovalRule, AskedComputer, AskedWorkplace, ChatId, CheckResult, Effect, Entry, Finding, ListChange,
-    McpTool, Memory, Nano, NanoChange, Person, Review, Reviewed, RuleKind, Run, SavedLogin, SkillBefore, ToolRule,
-    Trigger, User, YesToList,
+    ApprovalMode, ApprovalRule, AskedComputer, AskedMail, AskedWorkplace, ChatId, CheckResult, Effect, Entry, Finding,
+    ListChange, McpTool, Memory, Nano, NanoChange, Person, Review, Reviewed, RuleKind, Run, SavedLogin, SkillBefore,
+    ToolRule, Trigger, User, YesToList,
 };
 use crate::services::approvals::{
     CHECKS_ALONE, Connected, Declared, Lasting, Reach, Rule, Site, Standing, UNDER, UsableLogin, Verdict, Versions,
@@ -62,6 +63,8 @@ pub struct Gate {
     computers: Arc<Mutex<HashMap<String, AskedComputer>>>,
     /// The payment its owner said yes to.
     agreed: Arc<Mutex<HashMap<String, Agreed>>>,
+    /// The mail its owner said yes to, as they saw it.
+    mails: Arc<Mutex<HashMap<String, AskedMail>>>,
     /// What servers want to know before they go on with a call, by its ID, until its owner is asked.
     inquiries: Arc<Mutex<HashMap<String, Inquiry>>>,
     /// What its owner answered to that, until the call uses it.
@@ -112,6 +115,7 @@ impl Gate {
             edited: Arc::default(),
             computers: Arc::default(),
             agreed: Arc::default(),
+            mails: Arc::default(),
             inquiries: Arc::default(),
             replies: Arc::default(),
             pauses: Arc::default(),
@@ -160,6 +164,7 @@ impl Gate {
         self.edited.lock().unwrap_or_else(PoisonError::into_inner).clear();
         self.computers.lock().unwrap_or_else(PoisonError::into_inner).clear();
         self.agreed.lock().unwrap_or_else(PoisonError::into_inner).clear();
+        self.mails.lock().unwrap_or_else(PoisonError::into_inner).clear();
         self.replies.lock().unwrap_or_else(PoisonError::into_inner).clear();
         self.refresh(nano).await?;
 
@@ -268,6 +273,13 @@ impl Gate {
         let mut agreed = self.agreed.lock().unwrap_or_else(PoisonError::into_inner);
 
         agreed.remove(call)
+    }
+
+    /// The mail that its owner saw on the card of a call. It can be had once.
+    pub fn mail_shown(&self, call: &str) -> Option<AskedMail> {
+        let mut mails = self.mails.lock().unwrap_or_else(PoisonError::into_inner);
+
+        mails.remove(call)
     }
 
     /// Keep what a server wants to know before it goes on with a call. Returns whether anyone can be asked.
@@ -933,6 +945,15 @@ pub async fn settle(run: &Run, nano: &Nano, gate: &Gate, shown: &Shown) -> larav
             }
             why_not => (None, why_not),
         };
+        let (mail, why_not) = match why_not {
+            None if verdict == Verdict::Ask && writes_mail(&call.tool) => {
+                match on_heap(|| mail_to_ask(nano, run, &call)).await? {
+                    Ok(mail) => (mail, None),
+                    Err(reason) => (None, Some(reason)),
+                }
+            }
+            why_not => (None, why_not),
+        };
         let is_elsewhere = on_own_computer(&call.tool) && matches!(verdict, Verdict::Ask | Verdict::Review);
         let computer = if is_elsewhere {
             own_commands::shown_on_card(nano, gate.person(), &call.arguments).await?
@@ -995,6 +1016,7 @@ pub async fn settle(run: &Run, nano: &Nano, gate: &Gate, shown: &Shown) -> larav
             computer,
             edited: BTreeMap::new(),
             payment,
+            mail,
             inquiry,
             answers: None,
         });
@@ -1117,6 +1139,21 @@ pub fn version_asked_about(run: &Run, call: &str) -> Option<String> {
 
 fn needs_owner(item: &Reviewed) -> bool {
     matches!(item.finding, Finding::Asked(_))
+}
+
+fn writes_mail(tool: &str) -> bool {
+    matches!(tool, "write_mail" | "answer_mail")
+}
+
+async fn mail_to_ask(
+    nano: &Nano,
+    run: &Run,
+    call: &PendingApproval,
+) -> laravel::Result<Result<Option<AskedMail>, String>> {
+    let inbox = mail::others::for_run(run).await?;
+    let sandbox = laravel::resolve::<Sandbox>().await?;
+
+    mail::writing::to_ask(nano, inbox.as_ref(), &sandbox, &call.tool, &call.arguments).await
 }
 
 async fn check(run: &Run, nano: &Nano, action: &Action<'_>, elsewhere: &[Elsewhere]) -> laravel::Result<Finding> {
@@ -1457,6 +1494,11 @@ pub async fn resolve(
 
                 let item = reviewed.and_then(|reviewed| reviewed.iter().find(|item| item.call == call.id));
 
+                if let Some(mail) = item.and_then(|item| item.mail.clone()) {
+                    let mut mails = gate.mails.lock().unwrap_or_else(PoisonError::into_inner);
+                    mails.insert(call.id.clone(), mail);
+                }
+
                 if let Some((inquiry, answers)) = item.and_then(|item| item.inquiry.as_ref().zip(item.answers.as_ref()))
                 {
                     let mut replies = gate.replies.lock().unwrap_or_else(PoisonError::into_inner);
@@ -1702,6 +1744,8 @@ pub struct Question {
     pub computer: Option<AskedComputer>,
     /// What it would pay.
     pub payment: Option<payments::Asked>,
+    /// The mail it would send, if the call doesn't say all about that.
+    pub mail: Option<AskedMail>,
     /// What its server wants to know before it goes on. The words are the server's.
     pub inquiry: Option<Vec<Form>>,
     /// Whether nothing lets this go without asking, for a reason that isn't about the tool.
@@ -1881,6 +1925,7 @@ pub async fn questions(nano: &Nano, run: &Run, pending: Vec<PendingApproval>) ->
                 login,
                 workplace,
                 computer: item.and_then(|item| item.computer.clone()),
+                mail: item.and_then(|item| item.mail.clone()),
                 payment,
                 inquiry: item
                     .and_then(|item| item.inquiry.as_ref())
@@ -2146,6 +2191,7 @@ mod tests {
             computer: None,
             edited: BTreeMap::new(),
             payment: None,
+            mail: None,
             inquiry: None,
             answers: None,
         }];

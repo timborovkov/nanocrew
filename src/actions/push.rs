@@ -150,6 +150,13 @@ pub async fn queue_for_page(person: impl Into<Person>, path: &str, notice: &Noti
     put(person, None, path, path, notice).await
 }
 
+/// The same about one mail of a nano, so that one about another mail doesn't take its place.
+pub async fn queue_for_mail(person: impl Into<Person>, nano: &Nano, mail: u64, notice: &Notice) -> laravel::Result<()> {
+    let path = ChatId::Nano(nano.id).path();
+
+    put(person, Some(nano.id), &format!("{path}#{mail}"), &path, notice).await
+}
+
 /// `about` is what a newer one has to share to take its place.
 async fn put(
     person: impl Into<Person>,

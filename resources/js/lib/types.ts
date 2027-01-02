@@ -1,3 +1,4 @@
+import type { Kind } from '@/lib/artifacts';
 import type { CodingAgent } from '@/lib/coding';
 import type { ScreenKind } from '@/lib/screen';
 import type { AskedPayment } from '@/lib/payments';
@@ -16,6 +17,8 @@ export interface SharedProps {
     spaces: Space[];
     crew: Member[];
     groups: ListedGroup[];
+    /** The artifacts they pinned in this space. */
+    pinnedPages: PinnedPage[];
     archived: Archived[];
     /** How many cards wait for them, in all their spaces. */
     toApprove: number;
@@ -29,6 +32,8 @@ export interface SharedProps {
     telemetryNotice?: { was_shown: boolean } | null;
     /** What keeps all their nanos from working. */
     onHold?: 'paused' | 'spent' | null;
+    /** The settings pages where a key or sign-in has to be replaced. */
+    toReplace?: string[];
     /** What's left to set up. Missing on a page that's the same for everyone. */
     setup?: Setup | null;
     /** Whether a nano ever answered them. */
@@ -289,6 +294,13 @@ export interface Question {
     login?: { site: string; username: string } | null;
     /** What it wants to pay. */
     payment?: AskedPayment | null;
+    /** The mail it would send from its own address, if the call doesn't say all about that. */
+    mail?: {
+        to: string[];
+        cc: string[];
+        subject: string;
+        files: { path: string; size: number }[];
+    } | null;
     /** What its server wants to know before it goes on. The words are the server's. */
     inquiry?: InquiryForm[] | null;
     /** Where it has a coding agent work. */
@@ -427,6 +439,19 @@ export interface ListedGroup {
     unread: boolean;
 }
 
+/** An artifact that someone keeps in the sidebar. */
+export interface PinnedPage {
+    id: number;
+    title: string;
+    kind: Kind;
+    /** What the nano is called that made it. */
+    nano: string;
+    /** Where its icon is, without the size at the end. */
+    icon: string;
+    /** Where it is among what they pinned. */
+    pinned: number;
+}
+
 /** One nano set aside. */
 export type Archived = Face;
 
@@ -540,6 +565,15 @@ export interface PictureModel {
     need: 'internet' | 'sign_in' | null;
 }
 
+/** When a key ends, if that's known. */
+export interface End {
+    /** A day, such as `2027-03-01`. */
+    on: string;
+    /** Whether they typed it, rather than the service saying so. */
+    typed: boolean;
+    soon: boolean;
+}
+
 /** A provider someone connected. Its key stays on the server. */
 export interface Connection {
     id: number;
@@ -551,6 +585,11 @@ export interface Connection {
     checked: boolean;
     /** The end of the key, or the email of a ChatGPT account. */
     key_hint: string | null;
+    /** Whether the provider stopped taking the key, so nothing uses it. */
+    ended: boolean;
+    /** Whether it failed a few times in a row. */
+    failing: boolean;
+    end: End | null;
 }
 
 /** The models one connection offers. */
@@ -851,8 +890,8 @@ export interface Work {
 }
 
 /** Part of a chat that `Chat` leaves out, around one message. */
-export interface Earlier {
-    entries: Entry[];
+export interface Earlier<One extends Entry = Entry> {
+    entries: One[];
     runs: Record<string, Work>;
     /** The key of the entry it comes before. */
     before: string | null;
@@ -860,6 +899,8 @@ export interface Earlier {
     gap_before: boolean;
     gap_after: boolean;
     pulls: PullRequest[];
+    /** What nanos asked each other in it. */
+    exchanges: Exchange[];
 }
 
 /** A message that gets a turn of its own once the work before it is done. */
@@ -1080,7 +1121,10 @@ export interface Server {
     sign_in: ServerSignIn | 'managed';
     header_name: string | null;
     needs_sign_in: boolean;
+    /** Whether its key failed a few times in a row. */
+    failing: boolean;
     problem: string | null;
+    end: End | null;
     all_nanos: boolean;
     nano_ids: number[];
     /** Whether its token also signs in git and gh on their computers. Null where it can't. */

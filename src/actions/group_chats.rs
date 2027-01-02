@@ -4,7 +4,7 @@ use laravel::ai::Role;
 use laravel::time::Timestamp;
 use serde::Serialize;
 
-use crate::actions::chats::{self, Card, Work};
+use crate::actions::chats::{self, Card, Earlier, Work};
 use crate::actions::delegation::Teamwork;
 use crate::actions::groups::{self, Face, PASS};
 use crate::actions::message_queue::{self, Queue};
@@ -18,6 +18,9 @@ use crate::services::runner::Runner;
 use crate::services::sandbox::Sandbox;
 
 const MAX_MESSAGES: u64 = 200;
+
+/// How many messages to show on each side of an earlier one.
+const AROUND: u64 = 20;
 
 /// Everything a group's page shows.
 #[derive(Serialize)]
@@ -41,7 +44,7 @@ pub struct GroupChat {
 
 /// One thing in the chat, and whose it is.
 #[derive(Serialize)]
-struct Line {
+pub struct Line {
     /// None for a person, and for a nano that was deleted.
     nano_id: Option<u64>,
     /// The nano's name when it said this. None for a person.
@@ -175,28 +178,8 @@ pub async fn load(group: &Group, viewer: impl Into<Person>) -> laravel::Result<G
         });
     }
 
-    let mut skills = by_message(skills).await?;
-    let writers = groups::writers(&messages).await?;
-    let mut files = shared_files::shown_with(group.id, messages.iter().map(|message| message.id).collect()).await?;
-    let keys: Vec<String> = messages
-        .iter()
-        .flat_map(|message| message.replies.iter())
-        .map(|reply| reply.key.clone())
-        .collect();
-    let quotes = replies::quotes(Within::Group(group.id), viewer, keys.iter().map(String::as_str)).await?;
-    timeline.extend(messages.into_iter().map(|message| {
-        let files = files.remove(&message.id).unwrap_or_default();
-        let skill = skills.remove(&message.id);
-        let is_others = message.author.is_none() && !message.is_theirs(viewer);
-        let writer = is_others.then(|| writers.name(&message).to_owned());
-
-        let replies = match &message.pull_comments {
-            Some(comments) => pull_comments::shown(comments),
-            None => replies::shown(&message.replies, &quotes),
-        };
-
-        said(message, writer, skill, files, replies)
-    }));
+    let skills = by_message(skills).await?;
+    timeline.extend(lines_of(group, messages, skills, viewer).await?);
     questions::fill(timeline.iter_mut().map(|(_, _, line)| &mut line.entry), viewer).await?;
     timeline.sort_by_key(|(at, order, _)| (*at, *order));
 
@@ -214,6 +197,92 @@ pub async fn load(group: &Group, viewer: impl Into<Person>) -> laravel::Result<G
         pass: PASS,
         queue,
     })
+}
+
+/// What was said around a message that `load` leaves out. Nothing if it's gone, or `load` has it. What nanos did on
+/// the way to their answers isn't here.
+pub async fn around(group: &Group, viewer: impl Into<Person>, key: &str) -> laravel::Result<Option<Earlier<Line>>> {
+    let Some(id) = replies::group_message_of(key) else {
+        return Ok(None);
+    };
+    let messages = || GroupMessage::query().filter(GroupMessage::group_id.eq(group.id));
+    let latest = messages()
+        .order_by(GroupMessage::id.desc())
+        .limit(MAX_MESSAGES)
+        .get()
+        .await?;
+    let Some(next) = latest.last().map(|message| message.id).filter(|next| id < *next) else {
+        return Ok(None);
+    };
+
+    let mut part = messages()
+        .filter(GroupMessage::id.le(id))
+        .order_by(GroupMessage::id.desc())
+        .limit(AROUND)
+        .get()
+        .await?;
+
+    if part.first().is_none_or(|message| message.id != id) {
+        return Ok(None);
+    }
+
+    part.reverse();
+
+    let mut after = messages()
+        .filter(GroupMessage::id.gt(id))
+        .filter(GroupMessage::id.lt(next))
+        .order_by(GroupMessage::id.asc())
+        .limit(AROUND + 1)
+        .get()
+        .await?;
+    let gap_after = after.len() as u64 > AROUND;
+    after.truncate(AROUND as usize);
+    part.extend(after);
+
+    let lines = lines_of(group, part, HashMap::new(), viewer.into()).await?;
+
+    Ok(Some(Earlier {
+        entries: lines.into_iter().map(|(_, _, line)| line).collect(),
+        runs: HashMap::new(),
+        pulls: Vec::new(),
+        exchanges: Vec::new(),
+        before: Some(replies::key_of_group_message(next)),
+        gap_before: false,
+        gap_after,
+    }))
+}
+
+/// These messages, as this person sees them. `skills` has the ones that went along, by message.
+async fn lines_of(
+    group: &Group,
+    messages: Vec<GroupMessage>,
+    mut skills: HashMap<u64, String>,
+    viewer: Person,
+) -> laravel::Result<Vec<(Timestamp, u8, Line)>> {
+    let writers = groups::writers(&messages).await?;
+    let mut files = shared_files::shown_with(group.id, messages.iter().map(|message| message.id).collect()).await?;
+    let keys: Vec<String> = messages
+        .iter()
+        .flat_map(|message| message.replies.iter())
+        .map(|reply| reply.key.clone())
+        .collect();
+    let quotes = replies::quotes(Within::Group(group.id), viewer, keys.iter().map(String::as_str)).await?;
+
+    Ok(messages
+        .into_iter()
+        .map(|message| {
+            let files = files.remove(&message.id).unwrap_or_default();
+            let skill = skills.remove(&message.id);
+            let is_others = message.author.is_none() && !message.is_theirs(viewer);
+            let writer = is_others.then(|| writers.name(&message).to_owned());
+            let replies = match &message.pull_comments {
+                Some(comments) => pull_comments::shown(comments),
+                None => replies::shown(&message.replies, &quotes),
+            };
+
+            said(message, writer, skill, files, replies)
+        })
+        .collect())
 }
 
 /// A message in the group. On the same instant, a person's comes before what it set off, and a

@@ -384,8 +384,8 @@ describe('sharing', () => {
         expect(found.filter(({ isLeftOut }) => isLeftOut)).toHaveLength(1);
     });
 
-    test('never goes to a page for people without an account', async () => {
-        const link = page('/p/abc', () => ({ person: '1', shares: [] }));
+    test.each(['/p/abc', '/guest/5/app'])('never goes to %s', async (path) => {
+        const link = page(path, () => ({ person: '1', shares: [] }));
 
         expect((await start([link]).share(shared))?.status).toBe(303);
         expect(link.asked).toEqual([]);
@@ -418,6 +418,23 @@ describe('choosing a notification', () => {
         const asleep = start([page('/nanos/1')]);
         await asleep.choose('/nanos/2');
         expect(asleep.opened).toEqual([`${ORIGIN}/nanos/2`]);
+    });
+
+    test('takes one that shows an artifact, but never the artifact’s own', async () => {
+        const inOurs = at('/pages/5/app');
+        await start([inOurs]).choose('/nanos/2');
+        expect(inOurs.focused).toBe(1);
+
+        // Also once they went on to its chat there...
+        const itsOwn = page('/nanos/2', () => ({
+            href: `${ORIGIN}/nanos/2`,
+            isFree: true,
+            isArtifact: true,
+        }));
+        const { choose, opened } = start([itsOwn]);
+        await choose('/nanos/2');
+        expect(itsOwn.focused).toBe(0);
+        expect(opened).toEqual([`${ORIGIN}/nanos/2`]);
     });
 
     test('never leaves the app', async () => {

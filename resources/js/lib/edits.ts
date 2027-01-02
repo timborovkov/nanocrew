@@ -42,7 +42,14 @@ function textOf({ arguments: given }: Question, field: string): string {
 }
 
 function labelOf(question: Question): string {
-    return question.tool === 'answer_mail' ? `Answer to ${reveal(textOf(question, 'to'))}` : 'Text';
+    switch (question.tool) {
+        case 'answer_mail':
+            return `Answer to ${reveal(textOf(question, 'to'))}`;
+        case 'write_mail':
+            return `Mail to ${reveal(question.mail?.to.join(', ') ?? 'others')}`;
+        default:
+            return 'Text';
+    }
 }
 
 /** What the server gets. Something pasted can hide characters too, and nobody saw those. */

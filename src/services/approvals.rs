@@ -78,7 +78,7 @@ pub enum Lasting {
 }
 
 /// Every tool a nano may have, for the list someone picks a rule from.
-const TOOLS: [&str; 113] = [
+const TOOLS: [&str; 114] = [
     "run_command",
     "check_command",
     "stop_command",
@@ -181,6 +181,7 @@ const TOOLS: [&str; 113] = [
     "place_call",
     "read_mail",
     "answer_mail",
+    "write_mail",
     "start_coding",
     "continue_coding",
     "stop_coding",
@@ -298,7 +299,7 @@ impl Declared {
             "join_meeting" => Self::new(Reach::Acts, false),
             "leave_meeting" => Self::LOOKS,
             "read_mail" | "read_transcript" => Self::READS,
-            "place_call" | "answer_mail" => Self::new(Reach::SpeaksFor, false),
+            "place_call" | "answer_mail" | "write_mail" => Self::new(Reach::SpeaksFor, false),
             // What a coding agent says comes later, with a run of its own...
             "start_coding" | "continue_coding" => Self::new(Reach::Codes("workplace"), false),
             "stop_coding" | "list_code_workplaces" => Self::LOOKS,
@@ -393,7 +394,7 @@ impl Declared {
     /// where it goes. The tool has to tell the nano what they changed (`Gate::was_edited`).
     pub fn editable(tool: &str) -> &'static [&'static str] {
         match tool {
-            "answer_mail" => &["text"],
+            "answer_mail" | "write_mail" => &["text"],
             _ => &[],
         }
     }
@@ -789,6 +790,9 @@ impl Standing {
         let also = match tool {
             "run_command" if arguments["on_desktop"] == true => Some("use_desktop"),
             "make_artifact" | "change_artifact" if arguments["file"].is_string() => Some("read_file"),
+            "answer_mail" | "write_mail" if arguments["files"].as_array().is_some_and(|files| !files.is_empty()) => {
+                Some("read_file")
+            }
             _ => None,
         };
         let has =
@@ -1290,6 +1294,24 @@ mod tests {
             assert!(matches!(decide(Effect::Block, file.clone()), Verdict::Refuse(_)));
             assert_eq!(decide(Effect::Ask, file), Verdict::Ask);
             assert_eq!(decide(Effect::Block, json!({ "source": "Tea" })), Verdict::Allow);
+        }
+    }
+
+    #[test]
+    fn a_mail_always_asks_and_takes_no_file_that_may_not_be_read() {
+        for tool in ["write_mail", "answer_mail"] {
+            let files = json!({ "files": ["a.pdf"] });
+
+            for mode in MODES {
+                let rules = vec![rule(RuleKind::Tool, tool, Effect::Allow)];
+                assert_eq!(standing(mode, false, rules).decide(tool, &files), Verdict::Ask);
+            }
+
+            let blocks = vec![rule(RuleKind::Tool, "read_file", Effect::Block)];
+            let standing = standing(ApprovalMode::Never, false, blocks);
+
+            assert!(matches!(standing.decide(tool, &files), Verdict::Refuse(_)));
+            assert_eq!(standing.decide(tool, &json!({ "files": [] })), Verdict::Ask);
         }
     }
 

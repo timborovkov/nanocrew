@@ -16,6 +16,7 @@ paths:
 - An archive is a stranger's file until it's checked. A restored database only lists computers that belong to this install (`computers`), and whatever it leaves out is named to the owner.
 - `backup` and `restore` never open `Sandbox`, because it reads the live database.
 - A killed restore leaves the old data or the new, never a mix. Everything is staged first, in volumes with new names, and moving the database into place is the one step that switches over. Nothing opens the live database for writing before it's known to be whole.
+- Whatever the old install may have done since the backup must not happen twice by itself. So what was waiting to go out is dropped or paused, and a yes that wasn't used yet doesn't count: its card comes back (`backups::adjust`).
 - `docker/start.sh` finishes moving the key, and the next restore clears the leftovers. A starting server only deletes the copies in `.unfinished-…`, never a list of volumes or `.restoring`.
 - A `.restoring` that has a key but no database means the backup is in place and its key isn't, so nothing deletes it. Only moving the database may leave it like that: the folder comes and goes with both in one rename.
 - A computer that's replaced is only deleted once the switch has happened, and never when another database in that folder names it or can't be read. A key that gets replaced is kept beside the new one.

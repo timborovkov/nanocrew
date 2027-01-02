@@ -2,13 +2,14 @@ import { Link } from '@inertiajs/react';
 import { ChevronRightIcon } from 'lucide-react';
 
 import AppLogo from '@/components/connections/AppLogo';
+import EndNote from '@/components/connections/EndNote';
 import { toolCount } from '@/lib/connections';
 import type { App } from '@/lib/connections';
 import type { Server } from '@/lib/types';
 
 /** Something that's connected, in a list. It leads to its own page. */
 export default function ServerRow({ server, app }: { server: Server; app?: App }) {
-    const { id, name, host, tools, problem, sign_in, to_review } = server;
+    const { id, name, host, tools, problem, failing, end, sign_in, to_review } = server;
 
     return (
         <li>
@@ -24,6 +25,16 @@ export default function ServerRow({ server, app }: { server: Server; app?: App }
                     </span>
                     {problem && (
                         <span className="block text-body-sm text-destructive">{problem}</span>
+                    )}
+                    {!problem && failing && (
+                        <span className="block text-body-sm text-warning">
+                            Its key keeps failing
+                        </span>
+                    )}
+                    {!problem && end?.soon && (
+                        <span className="block text-body-sm">
+                            <EndNote end={end} />
+                        </span>
                     )}
                     {to_review > 0 && (
                         <span className="block text-body-sm">
