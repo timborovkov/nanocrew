@@ -73,6 +73,11 @@ export function fullScreen(id: number, revision?: number): string {
     return `/pages/${id}${revision ? `?revision=${revision}` : ''}`;
 }
 
+/** Without the chat, as the app that someone can put on their home screen. */
+export function onItsOwn(id: number): string {
+    return `/pages/${id}/app`;
+}
+
 /**
  * A drawing as the address of an image. Browsers run no code in one and load nothing for it, which is
  * why nothing may ever put a drawing on the page itself.

@@ -3,6 +3,7 @@ import { useSyncExternalStore } from 'react';
 
 import { currentWork, isIdle, mayLeave } from '@/lib/busy';
 import { isInstalled } from '@/lib/install';
+import { isArtifactWindow } from '@/lib/own-app';
 import { handOver, receive, taker } from '@/lib/share';
 import type { Share } from '@/lib/share';
 
@@ -50,7 +51,11 @@ export function startWorker(): void {
 
 function answer(question: Question): unknown {
     if (question === 'where') {
-        return { href: window.location.href, isFree: mayLeave(currentWork()) };
+        return {
+            href: window.location.href,
+            isFree: mayLeave(currentWork()),
+            isArtifact: isArtifactWindow(),
+        };
     }
 
     if (question === 'takes') {
@@ -78,7 +83,7 @@ function answer(question: Question): unknown {
 
 /** Only Android shares into the window that's open. Elsewhere it's a new one, that needs a page. */
 function takesShares(): boolean {
-    return isInstalled() && navigator.userAgent.includes('Android');
+    return isInstalled() && !isArtifactWindow() && navigator.userAgent.includes('Android');
 }
 
 function openHere(url: string): void {

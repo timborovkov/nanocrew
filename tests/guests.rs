@@ -214,7 +214,7 @@ async fn someone_joins_with_a_link_and_only_a_name(app: Application) -> laravel:
     assert!(
         again
             .header("location")
-            .is_some_and(|to| to.ends_with(&format!("/guest/{id}")))
+            .is_some_and(|to| to.ends_with(&format!("/guest/{id}/app")))
     );
     assert!(guests::offer(id, &invites::hash(token)).await?.is_none());
     assert_eq!(PageGuest::query().count().await?, 1);
@@ -257,6 +257,8 @@ async fn a_guest_gets_nothing_but_the_artifact(app: Application) -> laravel::Res
     for name in &names {
         assert!(
             [
+                // What it’s called on a home screen...
+                "app",
                 "appName",
                 "artifactComments",
                 "artifactData",

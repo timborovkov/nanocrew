@@ -2,7 +2,7 @@ use axum::Extension;
 use laravel::prelude::*;
 
 use super::artifact_comments::refusal;
-use super::guest_pages::address;
+use super::guest_pages::home;
 use crate::actions::artifact_comments;
 use crate::actions::guests::Visit;
 
@@ -10,5 +10,5 @@ use crate::actions::guests::Visit;
 pub async fn store(Extension(visit): Extension<Visit>) -> laravel::Result<Redirect> {
     artifact_comments::hand_over_for_guest(&visit).await?.map_err(refusal)?;
 
-    Ok(Redirect::to(address(visit.page.id)))
+    Ok(Redirect::to(home(visit.page.id)))
 }

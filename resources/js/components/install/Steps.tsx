@@ -29,6 +29,8 @@ const EDIT_ACTIONS =
 const TAKE_SAFARI =
     'Is Add to Home Screen missing? Open this address in Safari, and look here again.';
 
+const THERE_ALREADY = 'If Nanocrew is installed already, the address bar offers to open it.';
+
 /** The words are those on the screen, as each maker's own help has them. */
 const GUIDES: Partial<Record<Way, { steps: Step[]; more?: string }>> = {
     iphone: {
@@ -123,7 +125,7 @@ const GUIDES: Partial<Record<Way, { steps: Step[]; more?: string }>> = {
             },
             { text: 'Click Install.', drawing: <Drawn label="Install" /> },
         ],
-        more: 'If Nanocrew is installed already, the address bar offers to open it.',
+        more: THERE_ALREADY,
     },
     edge: {
         steps: [
@@ -132,15 +134,17 @@ const GUIDES: Partial<Record<Way, { steps: Step[]; more?: string }>> = {
             },
             { text: 'Click Install.', drawing: <Drawn label="Install" /> },
         ],
-        more: 'If Nanocrew is installed already, the address bar offers to open it.',
+        more: THERE_ALREADY,
     },
     firefox: {
         steps: [{ text: 'Click the web apps icon in the address bar, then Add to taskbar.' }],
     },
 };
 
-export default function Steps({ way }: { way: Way }) {
+/** `app` is what an artifact is called, if it isn't about Nanocrew. */
+export default function Steps({ way, app }: { way: Way; app?: string }) {
     const guide = GUIDES[way];
+    const more = app && guide?.more === THERE_ALREADY ? undefined : guide?.more;
 
     return (
         guide && (
@@ -148,7 +152,9 @@ export default function Steps({ way }: { way: Way }) {
                 <ol className="list-decimal space-y-3 pl-5 text-body marker:text-muted-foreground">
                     {guide.steps.map(({ text, drawing }) => (
                         <li key={text}>
-                            {text}
+                            {app && text === OPEN.text
+                                ? `Open ${app} from your Home Screen.`
+                                : text}
                             {drawing && (
                                 <span aria-hidden="true" className="mt-2 flex flex-wrap gap-2">
                                     {drawing}
@@ -157,7 +163,7 @@ export default function Steps({ way }: { way: Way }) {
                         </li>
                     ))}
                 </ol>
-                {guide.more && <p className="text-body-sm text-muted-foreground">{guide.more}</p>}
+                {more && <p className="text-body-sm text-muted-foreground">{more}</p>}
             </>
         )
     );

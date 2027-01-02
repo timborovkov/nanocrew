@@ -2,7 +2,7 @@ use axum::Extension;
 use laravel::prelude::*;
 
 use super::artifact_data::{EditEntry, Scope, changes, refusal};
-use super::guest_pages::address;
+use super::guest_pages::home;
 use crate::actions::artifact_data::Part;
 use crate::actions::guests::Visit;
 
@@ -26,5 +26,5 @@ pub async fn update(
 
     visit.save(part, changes(input.changes)).await?.map_err(refusal)?;
 
-    Ok(Redirect::to(address(visit.page.id)))
+    Ok(Redirect::to(home(visit.page.id)))
 }

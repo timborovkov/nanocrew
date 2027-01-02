@@ -7,7 +7,7 @@ use tokio::sync::OnceCell;
 
 use crate::actions::models::MainModel;
 use crate::actions::spaces::{self, SpaceCard};
-use crate::actions::{approval_queue, crew, expiries, groups, models, push, spending, telemetry, voice, welcome};
+use crate::actions::{approval_queue, crew, expiries, groups, models, pins, push, spending, telemetry, voice, welcome};
 use crate::models::{Group, Nano, User};
 use crate::services::own_sites;
 
@@ -17,8 +17,8 @@ pub struct HandleInertiaRequests;
 
 impl inertia::Middleware for HandleInertiaRequests {
     async fn share(&self, request: &Request) -> laravel::Result<Props> {
-        // The same for everyone, so a page with a link can't show who's signed in...
-        if is_for_outsiders(request.path()) {
+        // The same for everyone, so a page with a link can't show who's signed in. An icon of an app has no session...
+        if is_for_outsiders(request.path()) || request.session().is_err() {
             return Ok(props! { appName => laravel::config().app.name.clone() });
         }
 
@@ -59,6 +59,7 @@ impl inertia::Middleware for HandleInertiaRequests {
             spaces => prop(&shell, async move |shell: Arc<Shell>| shell.spaces().await.cloned()),
             crew => prop(&shell, async move |shell: Arc<Shell>| crew::load(shell.space().await?.id, &shell.user).await),
             groups => prop(&shell, async move |shell: Arc<Shell>| groups::list(shell.space().await?.id, &shell.user).await),
+            pinnedPages => prop(&shell, async move |shell: Arc<Shell>| pins::pages(shell.space().await?.id, &shell.user).await),
             archived => prop(&shell, async move |shell: Arc<Shell>| crew::archived(shell.space().await?.id).await),
             toApprove => prop(&shell, async move |shell: Arc<Shell>| approval_queue::count(&shell.user).await),
             mainModel => prop(&shell, async move |shell: Arc<Shell>| shell.main_model().await.cloned().map(Some)),

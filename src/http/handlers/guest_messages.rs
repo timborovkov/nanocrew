@@ -2,7 +2,7 @@ use axum::Extension;
 use laravel::prelude::*;
 use laravel::validation::invalid;
 
-use super::guest_pages::address;
+use super::guest_pages::home;
 use crate::actions::guest_chats::{self, WhyNot};
 use crate::actions::guests::Visit;
 use crate::models::PageKind;
@@ -31,7 +31,7 @@ pub async fn store(
         invalid!("text" => why.reason());
     }
 
-    Ok(Redirect::to(address(visit.page.id)))
+    Ok(Redirect::to(home(visit.page.id)))
 }
 
 /// Stop what the nano is doing for them.
@@ -39,5 +39,5 @@ pub async fn destroy(Extension(visit): Extension<Visit>) -> laravel::Result<Redi
     laravel::abort_unless(visit.guest.role.may_write(), 403)?;
     guest_chats::stop(&visit.guest).await?;
 
-    Ok(Redirect::to(address(visit.page.id)))
+    Ok(Redirect::to(home(visit.page.id)))
 }
