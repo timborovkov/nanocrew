@@ -1,6 +1,7 @@
 use laravel::db;
 use laravel::model::{create, update};
 use serde::Serialize;
+use uuid::Uuid;
 
 use crate::actions::devices::Login;
 use crate::actions::{connections, sign_ins};
@@ -124,6 +125,19 @@ pub async fn cards(user: &User) -> laravel::Result<Vec<AppCard>> {
     Ok(cards)
 }
 
+/// Where to sign in to a service: where its company says, if we know, or else where it says itself.
+pub async fn find_sign_in(address: &Address) -> laravel::Result<Result<Found, Problem>> {
+    Ok(
+        match registrar_at(&address.url)
+            .await?
+            .and_then(|registrar| registrar.sign_in)
+        {
+            Some(found) => Ok(found),
+            None => oauth::discover(address).await,
+        },
+    )
+}
+
 /// The app this person signs in with at a service, if there's one. It's only for the company it's
 /// registered with, wherever a server sends people.
 pub async fn client_for(
@@ -216,6 +230,19 @@ pub async fn check(user: &User, registrar: &Registrar, copied: &Copied) -> larav
         ))));
     }
 
+    if registrar.has_uuids && Uuid::parse_str(&copied.id).is_err() {
+        return Ok(Err(BadApp::Id(format!(
+            "A client ID from {} looks like 00000000-0000-0000-0000-000000000000. Copy it again.",
+            registrar.name
+        ))));
+    }
+
+    if registrar.has_uuids && Uuid::parse_str(&copied.secret).is_ok() {
+        return Ok(Err(BadApp::Secret(
+            "That’s the ID of the secret. Copy what’s under “Value” instead.".to_owned(),
+        )));
+    }
+
     let unreachable = |reason: &str| Ok(Err(BadApp::Id(reason.to_owned())));
     let address = match registrar.addresses.first() {
         Some(address) => connections::read_address(user.id, address).await?,
@@ -226,8 +253,9 @@ pub async fn check(user: &User, registrar: &Registrar, copied: &Copied) -> larav
         Err(reason) => return unreachable(reason),
     };
     let redirect = sign_ins::redirect_address();
+    let found = find_sign_in(&address).await?;
     let refused = async {
-        let found = oauth::discover(&address).await?;
+        let found = found?;
 
         if found.issuer != registrar.issuer {
             return Err(Problem::Other(format!(

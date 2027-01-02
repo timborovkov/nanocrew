@@ -179,7 +179,7 @@ When nanos work on code, they open a pull request, and it shows as a card in the
 
 Connect services such as Google Calendar, Slack, GitHub and Notion in Settings, under Apps. Pick one from a list, search the public list of MCP servers, or enter an address. An API with an OpenAPI description works too. Choose which nanos may use them, and when they ask you first.
 
-Most only take a click and a sign-in. Slack, HubSpot and Asana ask for [a key](connections.md#with-an-api-key), and Google needs [a one-time set-up](connections.md#a-one-time-set-up) first.
+Most only take a click and a sign-in. Slack, HubSpot and Asana ask for [a key](connections.md#with-an-api-key), and Google and Microsoft need [a one-time set-up](connections.md#a-one-time-set-up) first.
 
 For a website without any of that, just ask. When a nano needs [a login](keychain.md), it shows you a form for it in the chat, signs in with its browser and never sees the password. With [a payment card you saved](keychain.md#let-a-nano-pay), it can also pay at some shops, after your yes to each payment.
 

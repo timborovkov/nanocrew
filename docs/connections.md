@@ -10,7 +10,7 @@ The Timeline isn't among them, because your nanos also report there. It has a pa
 
 ## Composio, for most apps
 
-This is optional, and off until whoever runs the server turns it on. [Composio](https://composio.dev) is a company that has sign-ins for hundreds of apps, so nobody has to register one. It's the quickest way to connect most of them, so it's on top of the page. With it, Google, Slack, HubSpot and Asana also only take a click and a sign-in.
+This is optional, and off until whoever runs the server turns it on. [Composio](https://composio.dev) is a company that has sign-ins for hundreds of apps, so nobody has to register one. It's the quickest way to connect most of them, so it's on top of the page. With it, Google, Microsoft, Slack, HubSpot and Asana also only take a click and a sign-in.
 
 1. In Settings, under Apps, press **Browse apps**.
 2. Pick an app. You can search, or look through one category. All of Composio's list comes at once, so what you search for stays on your server.
@@ -46,6 +46,8 @@ In a shared space, everyone who can use the nano can also open what's on its com
 
 Gmail through [Composio](#composio-for-most-apps) doesn't get that tool.
 
+**From Outlook and OneDrive,** a nano can get attachments and files of up to 25 MB each, and it can put files of that size from its computer into OneDrive. This doesn't work through Composio in the same way: there, what the table below says counts.
+
 **To sort mail in Gmail,** such as adding labels or moving it to the trash, a nano needs a permission that older sign-ins don't have. If you connected Gmail before, sign in to it again.
 
 What works for which kind of connection:
@@ -76,13 +78,13 @@ Airtable, Atlassian, Cloudflare, Context7, DigitalOcean, Firecrawl, GitLab, Hugg
 - **What a key may do is up to you.** Most services let you choose that when you make it. Give it only what your nanos need.
 - **HubSpot and Asana** don't take a key at the server their sign-in uses. With one, your nanos use their usual API instead, with fewer tools: contacts, companies, deals, tickets, notes and tasks at HubSpot, and tasks, projects and comments at Asana. HubSpot may not let a key write notes and tasks. If you need more, [register an app](#a-one-time-set-up) and sign in.
 - **Slack** still needs an app of your own, but one click fills everything in, and you copy one token instead of a client ID and secret.
-- **Google Calendar, Gmail and Google Drive** have no keys for this. They need [the set-up below](#google) or [Composio](#composio-for-most-apps).
+- **Google Calendar, Gmail, Google Drive, Outlook, Outlook Calendar and OneDrive** have no keys for this. They need the set-up below, at [Google](#google) or [Microsoft](#microsoft), or [Composio](#composio-for-most-apps).
 
 Nanocrew tries a key before it saves it, except at Context7. When a key ends, enter a new one with **Replace token** or **Replace value** on the app's page.
 
 ## A one-time set-up
 
-Google Calendar, Gmail, Google Drive, Slack, HubSpot and Asana only let people sign in through apps that someone registered with them. All but Google's also work [with a key](#with-an-api-key). To sign in, Nanocrew needs an app of your own there. You register it once, and then it's a click and a sign-in like everywhere else. One app at Google works for Calendar, Gmail and Drive.
+Google Calendar, Gmail, Google Drive, Outlook, Outlook Calendar, OneDrive, Slack, HubSpot and Asana only let people sign in through apps that someone registered with them. All but Google's and Microsoft's also work [with a key](#with-an-api-key). To sign in, Nanocrew needs an app of your own there. You register it once, and then it's a click and a sign-in like everywhere else. One app at Google works for Calendar, Gmail and Drive, and one at Microsoft for Outlook, its calendar and OneDrive.
 
 Pick the app under Apps. The page shows each step, with links to the right places and the address to copy.
 
@@ -102,6 +104,27 @@ For more accounts, you need a normal app, which takes about ten minutes:
 - Google warns that it hasn't verified the app. That's expected, and people can go on. Up to 100 people can sign in to an app that isn't verified.
 
 Google only sends people back to a domain with https, or to `localhost`.
+
+### Microsoft
+
+This is for Outlook, Outlook Calendar and OneDrive, with private accounts such as those at Outlook.com and Hotmail, and with accounts from work or school. It costs nothing.
+
+- **Who can register it:** someone with an account from work usually can, unless their company turned that off. With only a private account, you first need to [sign up for Azure](https://azure.microsoft.com/free), and Microsoft asks for a payment card there.
+- **Pick the account type “Any Entra ID Tenant + Personal Microsoft accounts”,** also if everyone is in one company. Apps for a single company don't work here.
+- **At work, an admin may have to approve it.** Many companies don't let people give an app their mail themselves. An admin does it once for everyone, on the app's page at Microsoft under “API permissions”, with “Grant admin consent”. Without it, Microsoft says “Need admin approval” when someone signs in.
+- **The secret ends,** after two years at the latest. You pick when as you make it. Then make a new one and enter it at the bottom of the page under Apps, and everything goes on.
+
+Microsoft only sends people back to an address with https, or to `localhost`.
+
+What nanos can do:
+
+- **Outlook:** search, read, sort and flag mail, move it to other folders, save attachments, and write drafts. They can also send, reply and forward. They can't attach files to a mail yet.
+- **Outlook Calendar:** look up, add, change and delete events, and answer invitations. If an event has attendees, Microsoft writes to them each time. Nanos can't see when other people are free.
+- **OneDrive:** find files and folders, save them on their computer, add, move, rename and delete them, and share them. What's in SharePoint or Teams, or what others shared with you, isn't there.
+
+**Sending, replying, forwarding and sharing ask you every time,** in every mode, until you set that tool to “Always allow”. For the calendar, your usual rules count, also for invitations. If you want to see those first, set its tools to “Ask” on its page.
+
+To take the access back at Microsoft too, remove the app there: [with a private account](https://account.live.com/consent/Manage), or [with one from work](https://myapps.microsoft.com). Microsoft has no way for Nanocrew to do that when you remove a connection.
 
 ### Slack
 

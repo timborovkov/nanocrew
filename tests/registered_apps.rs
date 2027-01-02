@@ -47,6 +47,8 @@ impl Company {
             issuer: notes.origin.clone(),
             addresses: vec![notes.address(), mail.address()],
             id_ends_with: Some(".id.test"),
+            has_uuids: false,
+            sign_in: None,
         }]));
 
         Self { notes, mail }

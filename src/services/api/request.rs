@@ -1,3 +1,4 @@
+use axum::body::Bytes;
 use laravel::http::client::reqwest::header::{HeaderMap, HeaderName, HeaderValue};
 use laravel::http::client::reqwest::{Method, Url};
 use serde::{Deserialize, Serialize};
@@ -13,6 +14,21 @@ pub struct Operation {
     pub path: String,
     pub inputs: Vec<Input>,
     pub body: Option<Body>,
+    /// Where there's a file in it. Only for APIs that come with Nanocrew, so no description can ask for it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub file: Option<FileIn>,
+}
+
+/// Where a call has a file that the usual way of answering would miss.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum FileIn {
+    /// In the answer, as Microsoft writes an attachment: in JSON, with a name and the rest in Base64.
+    Answer,
+    /// At another address that the answer leads to, which lets in whoever has it.
+    Link,
+    /// In the request. The nano gives the path of one on its computer, and the file is all that's sent.
+    Request,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -63,7 +79,7 @@ pub struct Prepared {
     pub method: Method,
     pub url: Url,
     pub headers: HeaderMap,
-    pub body: Option<(&'static str, String)>,
+    pub body: Option<(&'static str, Bytes)>,
 }
 
 impl Operation {
@@ -118,8 +134,8 @@ impl Operation {
             .body
             .zip(values.get(BODY).filter(|value| !value.is_null()))
             .map(|(body, value)| match body {
-                Body::Json => ("application/json", value.to_string()),
-                Body::Form => ("application/x-www-form-urlencoded", form(value)),
+                Body::Json => ("application/json", value.to_string().into()),
+                Body::Form => ("application/x-www-form-urlencoded", form(value).into()),
             });
 
         Ok(Prepared {
@@ -146,6 +162,9 @@ fn join(base: &str, path: &str, query: &[(String, String)]) -> Result<Url, Strin
 
     if !query.is_empty() {
         url.query_pairs_mut().extend_pairs(query);
+        // Not everyone reads a `+` as a space, and one that was meant is `%2B` by now...
+        let spaced = url.query().map(|query| query.replace('+', "%20"));
+        url.set_query(spaced.as_deref());
     }
 
     Ok(url)
@@ -269,6 +288,7 @@ mod tests {
             path: path.to_owned(),
             inputs,
             body: None,
+            file: None,
         }
     }
 
@@ -333,7 +353,7 @@ mod tests {
 
         assert_eq!(shown(json!({ "id": 7 })), "DELETE /pets/7");
         assert_eq!(shown(json!({ "id": "7/../8" })), "DELETE /pets/7%2F..%2F8");
-        assert_eq!(shown(json!({ "id": 7, "why": "a b" })), "DELETE /pets/7?why=a+b");
+        assert_eq!(shown(json!({ "id": 7, "why": "a b" })), "DELETE /pets/7?why=a%20b");
         assert_eq!(shown(json!({ "id": 7, "why": "x".repeat(500) })), "DELETE /pets/7?…");
         assert_eq!(shown(json!({})), "DELETE /pets/{id}");
     }

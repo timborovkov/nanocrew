@@ -12,7 +12,7 @@ use crate::http::handlers::connections::{self as pages, no_way_in, refused};
 use crate::http::handlers::{managed_apps, work_histories};
 use crate::models::{McpServer, McpServerPolicy, ServerKind, SignIn, User};
 use crate::services::addresses::Address;
-use crate::services::apps;
+use crate::services::apps::{self, App};
 use crate::services::mcp::Credential;
 use crate::services::mcp::oauth::{self, Callback, Problem};
 
@@ -114,13 +114,24 @@ pub async fn show(
         Purpose::Add { name, nano_ids, origin } => {
             // Kept even if this fails, so nobody has to sign in twice...
             let secret = sign_ins::write_grant(&grant)?;
-            let opened =
-                connections::connect(user.id, &address, &Credential::Bearer(grant.access_token.clone())).await?;
+            let app = apps::at(&address.url).filter(|app| app.is_api());
+            let opened = match app.and_then(|app| app.key_api.as_ref()) {
+                Some(api) => apis::open_with_key(user.id, api, &grant.access_token)
+                    .await?
+                    .map(|(_, session)| session),
+                None => {
+                    connections::connect(user.id, &address, &Credential::Bearer(grant.access_token.clone())).await?
+                }
+            };
             let new = NewServer {
                 name,
-                kind: ServerKind::Mcp,
+                kind: if app.is_some() {
+                    ServerKind::Api
+                } else {
+                    ServerKind::Mcp
+                },
                 address: address.clone(),
-                description_address: None,
+                description_address: app.map(App::own_description),
                 sign_in: SignIn::Oauth,
                 header_name: None,
                 secret: Some(secret),

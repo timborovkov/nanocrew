@@ -566,8 +566,9 @@ fn by_key(server: &FakeServer) -> KeyApi {
     KeyApi {
         address: format!("{}/v1", server.origin).leak(),
         description: description.to_string().leak(),
-        check: "whoami",
+        check: Some("whoami"),
         reads: &["addPet"],
+        files: &[],
     }
 }
 

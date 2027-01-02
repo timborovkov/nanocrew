@@ -25,12 +25,15 @@ const EARLY: i64 = 60;
 
 const GOOGLE: &str = "https://accounts.google.com";
 
+/// Stands for every kind of Microsoft account. What signs someone in calls itself by their organization.
+pub const MICROSOFT: &str = "https://login.microsoftonline.com/common/v2.0";
+
 /// Where to sign in to a server, and for what.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Found {
     pub issuer: String,
-    /// The server's own name for itself, sent along so a token only works there.
-    pub resource: String,
+    /// The server's own name for itself, sent along so a token only works there. None where that isn't taken.
+    pub resource: Option<String>,
     pub scope: Option<String>,
     authorize: String,
     token: String,
@@ -157,12 +160,31 @@ pub async fn discover(server: &Address) -> Result<Found, Problem> {
         names_itself: metadata.get("authorization_response_iss_parameter_supported") == Some(&json!(true)),
         reads_documents: metadata.get("client_id_metadata_document_supported") == Some(&json!(true)),
         issuer,
-        resource,
+        resource: Some(resource),
         scope,
     })
 }
 
 impl Found {
+    /// Microsoft's, which its APIs don't say anything about. It turns down the `resource` that others want, and
+    /// goes by the scopes instead.
+    pub fn microsoft() -> Self {
+        let at = |part: &str| format!("https://login.microsoftonline.com/common/oauth2/v2.0/{part}");
+
+        Self {
+            issuer: MICROSOFT.to_owned(),
+            resource: None,
+            scope: None,
+            authorize: at("authorize"),
+            token: at("token"),
+            register: None,
+            revoke: None,
+            methods: vec!["client_secret_post".to_owned()],
+            names_itself: false,
+            reads_documents: false,
+        }
+    }
+
     /// Get a client for this issuer. `document` is the public address of [`about_us`], if we have one.
     /// `stuck` is a client that didn't get its owner through the issuer's page the last time.
     ///
@@ -293,8 +315,11 @@ impl Found {
             .append_pair("redirect_uri", callback)
             .append_pair("state", state)
             .append_pair("code_challenge", &challenge)
-            .append_pair("code_challenge_method", "S256")
-            .append_pair("resource", &self.resource);
+            .append_pair("code_challenge_method", "S256");
+
+        if let Some(resource) = &self.resource {
+            address.query_pairs_mut().append_pair("resource", resource);
+        }
 
         if let Some(scope) = &self.scope {
             address.query_pairs_mut().append_pair("scope", scope);
@@ -306,6 +331,11 @@ impl Found {
                 .query_pairs_mut()
                 .append_pair("access_type", "offline")
                 .append_pair("prompt", "consent");
+        }
+
+        // Otherwise it takes whoever is signed in there, and nobody could connect a second account...
+        if self.issuer == MICROSOFT {
+            address.query_pairs_mut().append_pair("prompt", "select_account");
         }
 
         Ok(address.into())
@@ -371,7 +401,7 @@ impl Found {
         client: &Client,
         mut form: Vec<(&'static str, String)>,
     ) -> Result<Answer, Problem> {
-        form.push(("resource", self.resource.clone()));
+        form.extend(self.resource.clone().map(|resource| ("resource", resource)));
 
         self.post(server, &self.token, client, form).await
     }
@@ -902,7 +932,7 @@ mod tests {
         let asks = |issuer: &str| {
             let found = Found {
                 issuer: issuer.to_owned(),
-                resource: "https://a.test/mcp".to_owned(),
+                resource: Some("https://a.test/mcp".to_owned()),
                 scope: Some("events".to_owned()),
                 authorize: "https://accounts.a.test/auth".to_owned(),
                 token: "https://accounts.a.test/token".to_owned(),

@@ -282,6 +282,8 @@ Many apps, and most behind Composio, answer with a link instead. Nothing in such
 
 Google's server for Gmail names attachments and has no tool that returns one, so `mcp::gmail` puts one of ours among its tools. It's saved, shown and decided about like the rest, and asks Gmail's API with the connection's sign-in.
 
+Microsoft's MCP servers only take accounts from work, and an admin has to turn on billing for them. So Outlook, its calendar and OneDrive go to Microsoft Graph, which also takes private accounts and is free, with descriptions of our own in `services/api/own`. Graph doesn't say where to sign in, so that's fixed in its `Registrar`. It also turns down the `resource` that MCP wants with a sign-in, and goes by the scopes alone. Graph hands out files in ways of its own, which `services::api::FileIn` names.
+
 An address can point anywhere, also at your own network. That's why every address goes through `Address` or `services::public_web`, and why redirects are checked again.
 
 Some sites turn programs away and have an official way in for them, so a page isn't always read from its own address (`services::site_sources`, `llms.txt`, a Markdown version). Every one of those requests goes through the same rules as the page. When the address may let someone in, none is made, because it would go to more places than its owner meant.

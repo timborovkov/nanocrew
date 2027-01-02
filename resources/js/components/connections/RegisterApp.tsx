@@ -7,7 +7,7 @@ import RegisterGuide from '@/components/connections/RegisterGuide';
 import Field from '@/components/Field';
 import Problem from '@/components/Problem';
 import { Button } from '@/components/ui/button';
-import { redirectProblem } from '@/lib/registrars';
+import { isForSeveral, redirectProblem } from '@/lib/registrars';
 import type { Registrar } from '@/lib/registrars';
 import type { SharedProps } from '@/lib/types';
 
@@ -65,7 +65,7 @@ export default function RegisterApp({ registrar, redirectAddress, isAlone, onCan
         <form onSubmit={submit} className="w-full space-y-4">
             <p className="text-body-sm text-muted-foreground">
                 {name} only lets in apps that someone registered there. You do this once, and from
-                then on it’s only a sign-in{id === 'google' && ', also for its other apps'}.
+                then on it’s only a sign-in{isForSeveral(registrar) && ', also for its other apps'}.
                 {!runsInstall && ' Whoever runs this server can also do it once for everyone.'}
             </p>
             {mayShare && (

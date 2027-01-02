@@ -387,10 +387,13 @@ pub async fn connected_tools(nano: &Nano, person: impl Into<Person>) -> laravel:
     Ok(connected)
 }
 
-/// What someone chose for a tool. One that costs money asks in every mode, until they always allow it.
+/// What someone chose for a tool. One that costs money, or that writes to others in their name, asks in every mode,
+/// until they always allow it.
 fn rule_of(server: &McpServer, name: &str, rule: ToolRule) -> ToolRule {
     match rule {
-        ToolRule::Default if apps::is_costly(&server.address, name) => ToolRule::Ask,
+        ToolRule::Default if apps::is_costly(&server.address, name) || apps::asks_first(&server.address, name) => {
+            ToolRule::Ask
+        }
         rule => rule,
     }
 }
@@ -634,7 +637,7 @@ pub async fn check(server: &McpServer) -> laravel::Result<Result<Session, Failur
 pub async fn check_without(server: &McpServer, rejected: Option<&str>) -> laravel::Result<Result<Session, Failure>> {
     // There's nowhere to read this one again...
     if server.is_pasted() {
-        return apis::as_saved(server).await;
+        return apis::as_saved(server, rejected).await;
     }
 
     if let Some(place) = &server.description_address {
