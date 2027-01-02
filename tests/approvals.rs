@@ -937,10 +937,14 @@ async fn the_backup_checks_only_when_the_checking_model_is_silent(app: Applicati
             .for_(ModelConnection::user, &user)
             .create()
             .await?;
+        let backup = ModelConnection::factory()
+            .for_(ModelConnection::user, &user)
+            .create()
+            .await?;
         update!(user {
             approval_connection_id: Some(connection.id),
             approval_model_name: Some("checker".to_owned()),
-            backup_connection_id: has_backup.then_some(connection.id),
+            backup_connection_id: has_backup.then_some(backup.id),
             backup_model_name: has_backup.then(|| "backup".to_owned()),
         })
         .await?;

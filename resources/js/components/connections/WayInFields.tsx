@@ -1,3 +1,4 @@
+import EndField from '@/components/connections/EndField';
 import { SecretField } from '@/components/connections/SecretFields';
 import Field from '@/components/Field';
 import { Input } from '@/components/ui/input';
@@ -6,6 +7,7 @@ import type { ServerSignIn } from '@/lib/types';
 interface Values {
     header_name: string;
     secret: string;
+    expires_on: string;
 }
 
 interface Props extends Values {
@@ -26,6 +28,7 @@ export default function WayInFields(props: Props) {
         onComputers,
         header_name,
         secret,
+        expires_on,
         errors,
         onChange,
     } = props;
@@ -62,6 +65,11 @@ export default function WayInFields(props: Props) {
                 value={secret}
                 error={errors.secret}
                 onChange={(value) => onChange('secret', value)}
+            />
+            <EndField
+                value={expires_on}
+                error={errors.expires_on}
+                onChange={(value) => onChange('expires_on', value)}
             />
         </>
     );

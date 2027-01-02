@@ -46,7 +46,7 @@ async fn find_token(nano: &Nano, person: Person, run_id: Option<u64>) -> laravel
     Ok(None)
 }
 
-async fn read_token(server: &McpServer, person: Person) -> laravel::Result<Option<String>> {
+pub(super) async fn read_token(server: &McpServer, person: Person) -> laravel::Result<Option<String>> {
     let Ok(address) = connections::read_address(person.id(), &server.address).await? else {
         return Ok(None);
     };

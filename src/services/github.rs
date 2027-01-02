@@ -4,8 +4,9 @@ use std::time::Duration;
 
 use futures_util::StreamExt;
 use futures_util::future::try_join_all;
-use laravel::http::client;
 use laravel::http::client::reqwest::Url;
+use laravel::http::client::{self, StreamedResponse};
+use laravel::time::{SignedDuration, Timestamp};
 use serde::{Deserialize, Serialize};
 
 use crate::config::services::GitHub as Settings;
@@ -281,6 +282,34 @@ async fn page_of_repositories(token: &str, page: usize) -> Result<Vec<Repository
     serde_json::from_slice(&body).map_err(|_| Trouble::Unreachable)
 }
 
+/// When a token ends, if GitHub says so. It only does for one that ends at all.
+pub async fn ends(token: &str) -> Result<Option<Timestamp>, Trouble> {
+    let asking = open(
+        Some(token),
+        join(&settings().api, "user")?,
+        "application/vnd.github+json",
+    );
+    let response = tokio::time::timeout(TIMEOUT, asking)
+        .await
+        .map_err(|_| Trouble::Unreachable)??;
+
+    Ok(response
+        .header("github-authentication-token-expiration")
+        .and_then(read_end)
+        // It was sometimes only the time of the answer, and a token that's taken can't be over...
+        .filter(|at| *at > laravel::now().timestamp() + SignedDuration::from_mins(10)))
+}
+
+/// Such as `2027-03-01 10:00:00 UTC`, or with `+0200` at the end.
+fn read_end(text: &str) -> Option<Timestamp> {
+    let text = text.trim().replace(" UTC", " +0000");
+
+    ["%Y-%m-%d %H:%M:%S %z", "%Y-%m-%d %H:%M:%S %:z"]
+        .iter()
+        .find_map(|format| Timestamp::strptime(format, &text).ok())
+        .or_else(|| text.parse().ok())
+}
+
 pub(super) fn settings() -> Settings {
     laravel::config().section::<Settings>().clone()
 }
@@ -306,42 +335,8 @@ async fn get(url: Url, accept: &str, limit: usize) -> Result<Vec<u8>, Trouble> {
 }
 
 pub(super) async fn get_as(token: Option<&str>, url: Url, accept: &str, limit: usize) -> Result<Vec<u8>, Trouble> {
-    // Another address comes from whoever runs this install, who may use their own network...
-    let is_usual = matches!(url.host_str(), Some("api.github.com" | "raw.githubusercontent.com"));
-    let address = Address::parse_endpoint(url.as_str(), !is_usual).map_err(|_| Trouble::Unreachable)?;
-    let (name, value) = address.guard();
-
     let sent = async {
-        let mut request = client::get(&address.url)
-            .header(name, value)
-            .header("accept", accept)
-            .header("user-agent", "nanocrew");
-
-        if let Some(token) = token {
-            request = request.header("authorization", format!("Bearer {token}"));
-        }
-
-        let response = request.stream().await.map_err(|_| Trouble::Unreachable)?;
-
-        match response.status().as_u16() {
-            200 => {}
-            401 => return Err(Trouble::Refused),
-            // Whoever has the old name next could put something else there, so its owner looks again...
-            300..=399 => return Err(Trouble::Moved),
-            // GitHub says the same when it wants us to slow down, but then also until when...
-            403 if token.is_some()
-                && response.header("retry-after").is_none()
-                && response.header("x-ratelimit-remaining") != Some("0") =>
-            {
-                return Err(Trouble::NotAllowed);
-            }
-            403 | 429 => return Err(Trouble::Busy),
-            // GitHub says 422 for a branch that isn't there...
-            400..=499 => return Err(Trouble::NotFound),
-            _ => return Err(Trouble::Unreachable),
-        }
-
-        let mut chunks = response.chunks();
+        let mut chunks = open(token, url, accept).await?.chunks();
         let mut body = Vec::new();
 
         while let Some(chunk) = chunks.next().await {
@@ -358,6 +353,44 @@ pub(super) async fn get_as(token: Option<&str>, url: Url, accept: &str, limit: u
     tokio::time::timeout(TIMEOUT, sent)
         .await
         .unwrap_or(Err(Trouble::Unreachable))
+}
+
+async fn open(token: Option<&str>, url: Url, accept: &str) -> Result<StreamedResponse, Trouble> {
+    // Another address comes from whoever runs this install, who may use their own network...
+    let is_usual = matches!(url.host_str(), Some("api.github.com" | "raw.githubusercontent.com"));
+    let address = Address::parse_endpoint(url.as_str(), !is_usual).map_err(|_| Trouble::Unreachable)?;
+    let (name, value) = address.guard();
+
+    let mut request = client::get(&address.url)
+        .header(name, value)
+        .header("accept", accept)
+        .header("user-agent", "nanocrew");
+
+    if let Some(token) = token {
+        request = request.header("authorization", format!("Bearer {token}"));
+    }
+
+    let response = request.stream().await.map_err(|_| Trouble::Unreachable)?;
+
+    match response.status().as_u16() {
+        200 => {}
+        401 => return Err(Trouble::Refused),
+        // Whoever has the old name next could put something else there, so its owner looks again...
+        300..=399 => return Err(Trouble::Moved),
+        // GitHub says the same when it wants us to slow down, but then also until when...
+        403 if token.is_some()
+            && response.header("retry-after").is_none()
+            && response.header("x-ratelimit-remaining") != Some("0") =>
+        {
+            return Err(Trouble::NotAllowed);
+        }
+        403 | 429 => return Err(Trouble::Busy),
+        // GitHub says 422 for a branch that isn't there...
+        400..=499 => return Err(Trouble::NotFound),
+        _ => return Err(Trouble::Unreachable),
+    }
+
+    Ok(response)
 }
 
 #[cfg(test)]

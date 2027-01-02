@@ -267,10 +267,14 @@ async fn checking_a_call_takes_little_effort(app: Application) -> laravel::Resul
 
 #[laravel::test(app = with_list)]
 async fn the_backup_thinks_as_much_as_its_model_takes(_app: Application) -> laravel::Result<()> {
-    let (mut user, nano, connection) = nano(Provider::Anthropic, "claude-old").await?;
+    let (mut user, nano, _) = nano(Provider::Anthropic, "claude-old").await?;
     nano_choices::set_effort(&nano, &user, Some(Effort::Medium)).await?;
+    let backup = ModelConnection::factory()
+        .for_(ModelConnection::user, &user)
+        .create()
+        .await?;
     update!(user {
-        backup_connection_id: Some(connection.id),
+        backup_connection_id: Some(backup.id),
         backup_model_name: Some("claude-b".to_owned()),
     })
     .await?;

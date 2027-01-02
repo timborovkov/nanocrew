@@ -29,6 +29,8 @@ export interface SharedProps {
     telemetryNotice?: { was_shown: boolean } | null;
     /** What keeps all their nanos from working. */
     onHold?: 'paused' | 'spent' | null;
+    /** The settings pages where a key or sign-in has to be replaced. */
+    toReplace?: string[];
     /** What's left to set up. Missing on a page that's the same for everyone. */
     setup?: Setup | null;
     /** Whether a nano ever answered them. */
@@ -547,6 +549,15 @@ export interface PictureModel {
     need: 'internet' | 'sign_in' | null;
 }
 
+/** When a key ends, if that's known. */
+export interface End {
+    /** A day, such as `2027-03-01`. */
+    on: string;
+    /** Whether they typed it, rather than the service saying so. */
+    typed: boolean;
+    soon: boolean;
+}
+
 /** A provider someone connected. Its key stays on the server. */
 export interface Connection {
     id: number;
@@ -558,6 +569,11 @@ export interface Connection {
     checked: boolean;
     /** The end of the key, or the email of a ChatGPT account. */
     key_hint: string | null;
+    /** Whether the provider stopped taking the key, so nothing uses it. */
+    ended: boolean;
+    /** Whether it failed a few times in a row. */
+    failing: boolean;
+    end: End | null;
 }
 
 /** The models one connection offers. */
@@ -1069,7 +1085,10 @@ export interface Server {
     sign_in: ServerSignIn | 'managed';
     header_name: string | null;
     needs_sign_in: boolean;
+    /** Whether its key failed a few times in a row. */
+    failing: boolean;
     problem: string | null;
+    end: End | null;
     all_nanos: boolean;
     nano_ids: number[];
     /** Whether its token also signs in git and gh on their computers. Null where it can't. */
