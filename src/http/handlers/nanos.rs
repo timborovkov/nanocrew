@@ -309,7 +309,7 @@ pub(super) async fn chat_page(
             }).optional(),
             nanosTidy => nanos_tidy,
             pages => lazy(shown, async move |shown| {
-                actions::pages::list(&shown.nano, &shown.chat().await?.pages()).await
+                actions::pages::list(&shown.nano, &shown.user, &shown.chat().await?.pages()).await
             }),
             artifact => lazy(shown, async move |shown| {
                 Ok(match beside(&shown.user, &shown.nano, &open).await? {

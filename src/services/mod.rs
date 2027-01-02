@@ -1,6 +1,7 @@
 pub mod addresses;
 pub mod ai_traces;
 pub mod api;
+pub mod app_icons;
 pub mod approvals;
 pub mod apps;
 pub mod archive;

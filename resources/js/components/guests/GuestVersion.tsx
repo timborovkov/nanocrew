@@ -5,15 +5,17 @@ import { buttonVariants } from '@/components/ui/button-variants';
 import { orSay } from '@/lib/saves';
 
 interface Props {
-    /** Where the artifact is. */
+    /** What everything about the artifact is under. */
     address: string;
+    /** Where they see the newest one. */
+    home: string;
     shown?: number;
     newest: number;
     onError: (problem: string) => void;
 }
 
 /** Says that a version isn't the newest one, and lets an editor bring it back. */
-export default function GuestVersion({ address, shown, newest, onError }: Props) {
+export default function GuestVersion({ address, home, shown, newest, onError }: Props) {
     if (shown === undefined || shown === newest) {
         return null;
     }
@@ -37,7 +39,7 @@ export default function GuestVersion({ address, shown, newest, onError }: Props)
                 Restore it
             </Button>
             <Link
-                href={address}
+                href={home}
                 preserveState
                 className={buttonVariants({ variant: 'ghost', size: 'sm' })}
             >

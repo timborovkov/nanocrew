@@ -5,9 +5,11 @@
 const LOGOS = new Set([
     'google-calendar',
     'gmail',
+    'outlook',
     'cal-com',
     'calendly',
     'google-drive',
+    'onedrive',
     'notion',
     'airtable',
     'miro',
@@ -89,8 +91,6 @@ const AT_COMPOSIO = new Set([
     'mailchimp',
     'microsoft_teams',
     'monday',
-    'one_drive',
-    'outlook',
     'pagerduty',
     'pipedrive',
     'quickbooks',
@@ -113,11 +113,13 @@ const AT_COMPOSIO = new Set([
     'zoom',
 ]);
 
-/** What Composio calls the ones from our list, where that's something else. */
+/** What Composio calls the ones from our list, where that's something else, and who shares a logo. */
 const SAME: Record<string, string> = {
     googlecalendar: 'google-calendar',
     googledrive: 'google-drive',
     google_maps: 'google-maps',
+    one_drive: 'onedrive',
+    'outlook-calendar': 'outlook',
     cal: 'cal-com',
     hugging_face: 'hugging-face',
 };

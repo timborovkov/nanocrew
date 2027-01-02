@@ -4,7 +4,7 @@ Nanocrew reads a mailbox at the provider you already use. It needs no domain, no
 
 1. Make a mailbox for this, and use it for one install only. Nanocrew doesn't delete, move or mark anything in it, and leaves alone what's already there.
 2. Find the names of your provider's IMAP and SMTP servers. They're usually on a help page called something like "Set up another email app".
-3. If your provider has app passwords, make one for Nanocrew. Your usual password often doesn't work. Gmail needs 2-Step Verification for that. Microsoft takes no passwords here any more, so a mailbox at Outlook.com or Microsoft 365 doesn't work.
+3. If your provider has app passwords, make one for Nanocrew. Your usual password often doesn't work. Gmail needs 2-Step Verification for that. Microsoft takes no passwords here any more, so a mailbox at Outlook.com or Microsoft 365 doesn't work. Your nanos can still read and send mail there, if you connect it [as an app](connections.md#microsoft).
 4. Enter all of it in Settings. It's tried before it's saved.
 
 Everyone then links their own address on the same page, with two codes: you send one from your address, and enter the one that comes back.

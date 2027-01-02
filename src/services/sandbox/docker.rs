@@ -65,6 +65,9 @@ const COMMAND: &str = "NANOCREW_COMMAND";
 /// starting that were still on their way. It goes on until nothing is left twice in a row, because a
 /// program can start others while it's being ended. It fails if it can't be sure.
 ///
+/// All of it is stopped before any of it is killed. Otherwise the shell that writes down how a command ends could
+/// still do that, as if the command had ended by itself.
+///
 /// A program chooses its own name, and only `status` keeps that on one line.
 ///
 /// A connection that `ssh` keeps open for a run (`shared-ssh.conf`) writes over its environment, and says which run
@@ -86,7 +89,7 @@ while [ "$clear" -lt 2 ]; do
         continue
     fi
     clear=0
-    kill -KILL $(cat /proc/[0-9]*/status 2>/dev/null | awk -v marked="$marked" '
+    ends=$(cat /proc/[0-9]*/status 2>/dev/null | awk -v marked="$marked" '
         BEGIN { count = split(marked, pids, " "); for (i = 1; i <= count; i++) ends[pids[i]] = 1 }
         $1 == "Pid:" { pid = $2 }
         $1 == "PPid:" { parent[pid] = $2 }
@@ -101,7 +104,9 @@ while [ "$clear" -lt 2 ]; do
                 }
             } while (more)
             for (pid in ends) print pid
-        }') 2>/dev/null
+        }')
+    kill -STOP $ends 2>/dev/null
+    kill -KILL $ends 2>/dev/null
     sleep 0.1
 done
 exit "$failed""#;

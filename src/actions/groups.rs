@@ -219,6 +219,17 @@ pub async fn members(group: &Group) -> laravel::Result<Vec<(Seat, Nano)>> {
     seated(vec![group.id]).await
 }
 
+/// What the nanos in each of these groups look like.
+pub async fn faces(group_ids: Vec<u64>) -> laravel::Result<HashMap<u64, Vec<Face>>> {
+    let mut faces: HashMap<u64, Vec<Face>> = HashMap::new();
+
+    for (seat, nano) in seated(group_ids).await? {
+        faces.entry(seat.group_id).or_default().push(Face::from(nano));
+    }
+
+    Ok(faces)
+}
+
 /// The same for several groups at once.
 async fn seated(group_ids: Vec<u64>) -> laravel::Result<Vec<(Seat, Nano)>> {
     let seats = Seat::query()

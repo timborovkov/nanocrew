@@ -6,7 +6,8 @@ use app::actions::approvals::Gate;
 use app::actions::groups::present;
 use app::actions::nanos::open_conversation;
 use app::actions::{
-    awaited_commands, chats, crew, delegation, members, nanos, own_commands, pages, runs, side_chats, subagents,
+    awaited_commands, chats, crew, delegation, members, nanos, own_commands, pages, replies, runs, search, side_chats,
+    subagents,
 };
 use app::ai::NanoAgent;
 use app::ai::team::Team;
@@ -250,6 +251,14 @@ async fn nothing_is_there_until_it_is_switched_on(app: Application) -> laravel::
     assert_eq!(page.prop("crew.0.chats"), Some(&json!([])));
     assert_eq!(said(&nano, &user).await?, ["Hi", "Hello."]);
     assert_eq!(work().await?, [(Room::MAIN, RunStatus::Completed)]);
+
+    // Nor does the search know of one that's there from when it was on...
+    let letters = chat(&nano, &user, "Letters").await?;
+    db::table("agent_conversation_messages")
+        .update(db::values! { conversation_id: letters.conversation_id.as_str() })
+        .await?;
+    let results = serde_json::to_value(search::search(&user, "hello", 0).await?)?;
+    assert_eq!(results["found"], json!([]));
 
     Ok(())
 }
@@ -1161,6 +1170,61 @@ async fn chats_from_before_the_update_stay_as_they_are(app: Application) -> lara
         said(&there(&pip, &other).await?, &ann).await?,
         ["Hi there", "A new one."]
     );
+
+    Ok(())
+}
+
+#[laravel::test(app = with_more_chats)]
+async fn a_search_finds_what_was_said_in_each_chat_and_leads_there(app: Application) -> laravel::Result<()> {
+    let (user, nano) = nano().await?;
+    let (stranger, colleague) = (User::factory().create().await?, User::factory().create().await?);
+    join(&colleague, nano.space_id).await?;
+    let letters = chat(&nano, &user, "Letters").await?;
+    let _fake = NanoAgent::fake()
+        .reply("A plum here.")
+        .reply("A plum there.")
+        .prevent_stray_prompts();
+    write(&app, &user, &home(&nano), "Name a fruit").await;
+    settle_all().await?;
+    write(&app, &user, &path(&letters), "And another").await;
+    settle_all().await?;
+
+    for person in [&user, &colleague] {
+        let results = serde_json::to_value(search::search(person, "plum", 0).await?)?;
+        let chats: Vec<_> = results["found"]
+            .as_array()
+            .expect("found")
+            .iter()
+            .map(|found| found["chat"].clone())
+            .collect();
+        assert_eq!(chats, [json!(path(&letters)), json!(home(&nano))]);
+        let places = results["chats"].as_array().expect("chats");
+        let named = |address: String| {
+            let place = places.iter().find(|place| place["path"] == address).expect("its chat");
+
+            (place["name"].clone(), place["with"].clone())
+        };
+        assert_eq!(named(path(&letters)), (json!("Letters"), json!("Pip")));
+        assert_eq!(named(home(&nano)), (json!("Pip"), Value::Null));
+
+        // Its address has the message, and no other chat does...
+        let key = results["found"][0]["key"].as_str().expect("a key");
+        let here = there(&nano, &letters).await?;
+        assert!(replies::row_of(&here, key).await?.is_some());
+        assert!(replies::row_of(&nano, key).await?.is_none());
+        app.get(format!("{}?around={key}", path(&letters)))
+            .acting_as(person)
+            .await
+            .assert_ok();
+    }
+
+    let nothing = serde_json::to_value(search::search(&stranger, "plum", 0).await?)?;
+    assert_eq!(nothing["found"], json!([]));
+
+    // And nothing once the chat is gone...
+    app.delete(path(&letters)).acting_as(&user).await.assert_redirect();
+    let left = serde_json::to_value(search::search(&user, "plum", 0).await?)?;
+    assert_eq!(left["found"].as_array().map(Vec::len), Some(1));
 
     Ok(())
 }

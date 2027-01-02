@@ -14,6 +14,7 @@ use std::error::Error;
 use std::sync::Arc;
 use std::time::Duration;
 
+use axum::body::Bytes;
 use laravel::http::client::reqwest;
 use laravel::http::client::reqwest::header::{AUTHORIZATION, HeaderName, HeaderValue};
 use rmcp::model::{
@@ -242,8 +243,8 @@ impl Session {
     /// An API, with the tools its description makes. Nothing is sent before one is used.
     pub fn of_api(api: Api, tools: Vec<Offered>) -> Self {
         Self {
+            token: api.token().map(str::to_owned),
             way: Way::Api(api),
-            token: None,
             key_check: None,
             tools,
             attachments: None,
@@ -289,11 +290,7 @@ impl Session {
         let (running, meter) = match &self.way {
             Way::Mcp(running, meter) => (running, meter),
             Way::Api(api) => {
-                let offered = self.tools.iter().find(|offered| offered.name == tool);
-                let operation = offered.and_then(|offered| offered.operation.as_ref());
-                let returned = api.call(operation.ok_or(Failure::NotMcp)?, &arguments).await?;
-
-                return Ok(Outcome::Returned(returned));
+                return self.call_api(api, tool, &arguments, None).await;
             }
         };
         let mut request = CallToolRequestParams::new(tool.to_owned()).with_arguments(arguments);
@@ -349,6 +346,28 @@ impl Session {
         }
 
         Ok(Outcome::Unasked(Unasked::Unknown))
+    }
+
+    /// Use a tool of an API that sends a file.
+    pub async fn send_file(&self, tool: &str, arguments: &JsonObject, file: Bytes) -> Result<Outcome, Failure> {
+        match &self.way {
+            Way::Api(api) => self.call_api(api, tool, arguments, Some(file)).await,
+            Way::Mcp(..) => Err(Failure::NotMcp),
+        }
+    }
+
+    async fn call_api(
+        &self,
+        api: &Api,
+        tool: &str,
+        arguments: &JsonObject,
+        file: Option<Bytes>,
+    ) -> Result<Outcome, Failure> {
+        let offered = self.tools.iter().find(|offered| offered.name == tool);
+        let operation = offered.and_then(|offered| offered.operation.as_ref());
+        let returned = api.call(operation.ok_or(Failure::NotMcp)?, arguments, file).await?;
+
+        Ok(Outcome::Returned(returned))
     }
 
     /// Some turn a key down like any input that doesn't fit, so only their words tell.

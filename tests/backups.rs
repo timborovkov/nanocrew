@@ -9,7 +9,7 @@ use std::time::Duration;
 use app::actions::lists::{self, Author, Entry, NewField, Seen};
 use app::actions::nanos::open_conversation;
 use app::actions::tasks::{self, Change, Doer};
-use app::actions::{chats, group_chats, groups, invites, message_queue, page_links, pages, side_chats};
+use app::actions::{chats, group_chats, groups, invites, message_queue, page_links, pages, search, side_chats};
 use app::ai::NanoAgent;
 use app::models::{
     ArtifactEntry, Block, Byline, ChatId, Exchange, ExchangeStatus, FieldKind, Group, IncomingMail, MailAccount,
@@ -255,6 +255,100 @@ async fn a_backup_comes_back_on_an_empty_machine() -> laravel::Result<()> {
 
     // Nothing private is left lying around...
     assert!(is_tidy(&new));
+
+    Ok(())
+}
+
+#[tokio::test]
+async fn what_was_said_is_found_again_after_a_restore() -> laravel::Result<()> {
+    let old = Install::new().await?;
+    let nano = fill(&old).await?;
+    let say = async |install: &Install, words: &str| {
+        install
+            .app
+            .scope(async || {
+                db::table("agent_conversation_messages")
+                    .insert(db::values! {
+                        conversation_id: nano.conversation_id.as_str(),
+                        agent: "nano",
+                        role: "assistant",
+                        status: "completed",
+                        content: words,
+                        payload: serde_json::to_string(&Message::assistant(words))?,
+                        created_at: laravel::time::Timestamp::now(),
+                    })
+                    .await?;
+
+                Ok::<_, laravel::Error>(())
+            })
+            .await
+    };
+    let finds = async |install: &Install, words: &str| {
+        install
+            .app
+            .scope(async || {
+                let user = User::query().first_or_fail().await?;
+                let results = serde_json::to_value(search::search(&user, words, 0).await?)?;
+
+                Ok::<_, laravel::Error>(results["found"].as_array().map_or(0, Vec::len))
+            })
+            .await
+    };
+
+    old.app.scope(async || open_conversation(&nano).await).await?;
+
+    // One that's gone leaves a hole in the numbers, and the index goes by those...
+    say(&old, "A peach.").await?;
+    say(&old, "A plum.").await?;
+    old.app
+        .scope(async || {
+            db::table("agent_conversation_messages")
+                .filter(db::col("content").eq("A peach."))
+                .delete()
+                .await
+        })
+        .await?;
+    old.app.command("backup --without-workspaces").await.assert_successful();
+
+    let mut new = Install::new().await?;
+    new.app
+        .command_args(["restore", &old.only_backup().to_string_lossy()])
+        .await
+        .assert_successful();
+    new.restart();
+    new.migrate().await;
+    say(&new, "Another plum.").await?;
+    assert_eq!((finds(&new, "plum").await?, finds(&new, "peach").await?), (2, 0));
+
+    // A backup from before the search has no index, and gets one with its first start...
+    let parts = [
+        "DROP TRIGGER add_chat_words",
+        "DROP TRIGGER change_chat_words",
+        "DROP TRIGGER remove_chat_words",
+        "DROP TRIGGER add_group_words",
+        "DROP TRIGGER change_group_words",
+        "DROP TRIGGER remove_group_words",
+        "DROP TABLE chat_words",
+        "DROP TABLE group_words",
+        "DROP VIEW chat_texts",
+        "DROP VIEW group_texts",
+        "DELETE FROM migrations WHERE migration LIKE '%search_all_chats'",
+    ];
+    new.app
+        .scope(async || {
+            db::transaction(async |tx| {
+                for statement in parts {
+                    tx.query(statement).statement().await?;
+                }
+
+                Ok(())
+            })
+            .await
+        })
+        .await?;
+
+    new.migrate().await;
+    assert_eq!(finds(&new, "plum").await?, 2);
 
     Ok(())
 }

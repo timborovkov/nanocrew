@@ -81,12 +81,12 @@ function Shelf({
 }) {
     const { archived } = usePage<SharedProps>().props;
     // It stays as it opened, or the search would go away while someone restores what it found...
-    const [isLong] = useState(() => hasMany({ crew: [], groups: [], archived }));
+    const [isLong] = useState(() => hasMany({ crew: [], groups: [], pages: [], archived }));
     const [query, setQuery] = useState('');
     /** The ones on their way back, before the server says so. */
     const [leaving, setLeaving] = useState<ReadonlySet<number>>(new Set());
     const left = archived.filter(({ id }) => !leaving.has(id));
-    const found = listCrew({ crew: [], groups: [], archived: left }, query).archived;
+    const found = listCrew({ crew: [], groups: [], pages: [], archived: left }, query).archived;
 
     function bringBack({ id }: Archived) {
         onProblem(undefined);

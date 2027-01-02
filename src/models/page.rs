@@ -42,8 +42,6 @@ pub struct Page {
     /// words.
     #[default]
     pub titled_after_outside: bool,
-    #[default]
-    pub pinned: bool,
     /// The number of the newest revision.
     pub revision: u32,
     /// The secret part of the page's public address. Whoever has it can read the page, so only its

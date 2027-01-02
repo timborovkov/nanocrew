@@ -1,29 +1,33 @@
 import { usePage } from '@inertiajs/react';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useEffectEvent, useRef, useState } from 'react';
 
 import { useLiveProp } from '@/lib/feed';
 import { jumpTo, messageId } from '@/lib/jump';
-import type { Chat, Earlier, Entry } from '@/lib/types';
+import type { Chat, Earlier, Entry, Exchange } from '@/lib/types';
 
 /** Where to load an earlier part of the chat, as the server wants it. */
 type Around = Record<'around', string>;
 
-interface Reach {
+/** The latest part of a chat, with a nano or in a group. */
+type Latest = Pick<Chat, 'runs' | 'pulls' | 'teamwork'>;
+
+interface Reach<One extends Entry> {
     /** What's on the page: the latest part, with an earlier one in its place if there is one. */
-    entries: Entry[];
+    entries: One[];
     runs: Chat['runs'];
     pulls: Chat['pulls'];
+    exchanges: Exchange[];
     /** The entries that some are missing before. */
     gapsBefore: ReadonlySet<string>;
     around?: Around;
     loading: boolean;
     /** Go to a message, wherever it is. */
-    jump: (key: string) => void;
+    jump: (key: string, smoothly?: boolean) => void;
 }
 
 /** Everything in a chat that's on the page, with a way to messages that aren't yet. */
-export function useReach(chat: Chat, latest: Entry[]): Reach {
-    const { props } = usePage<{ earlier?: Earlier | null }>();
+export function useReach<One extends Entry>(chat: Latest, latest: One[]): Reach<One> {
+    const { props } = usePage<{ earlier?: Earlier<One> | null }>();
     const [around, setAround] = useState<Around>();
     const [earlier, setEarlier] = useState(props.earlier);
     const wanted = useRef<string>(undefined);
@@ -57,23 +61,43 @@ export function useReach(chat: Chat, latest: Entry[]): Reach {
         entries,
         runs: { ...shown?.runs, ...chat.runs },
         // One run can have parts in both...
-        pulls: [
-            ...chat.pulls,
-            ...(shown?.pulls ?? []).filter(({ id }) => chat.pulls.every((pull) => pull.id !== id)),
-        ],
+        pulls: both(chat.pulls, shown?.pulls),
+        exchanges: both(chat.teamwork.exchanges, shown?.exchanges),
         gapsBefore: new Set(gaps.filter((key) => key !== undefined)),
         around,
         loading:
             around !== undefined &&
             shown !== null &&
             !entries.some(({ key }) => key === around.around),
-        jump: (key) => {
-            if (!jumpTo(messageId(key))) {
+        jump: (key, smoothly) => {
+            if (!jumpTo(messageId(key), smoothly)) {
                 wanted.current = key;
                 setAround({ around: key });
             }
         },
     };
+}
+
+/** Goes to the message that the address names, for someone who comes from a search. */
+export function useArrival(jump: (key: string, smoothly: boolean) => void): void {
+    const key = new URLSearchParams(usePage().url.split('?')[1]).get('around');
+    const arrive = useEffectEvent(() => {
+        if (key) {
+            jump(key, false);
+        }
+    });
+
+    // Once the chat has gone to its end, or that would come last...
+    useEffect(() => {
+        const frame = requestAnimationFrame(() => arrive());
+
+        return () => cancelAnimationFrame(frame);
+    }, []);
+}
+
+/** What the page has, and of an earlier part only what it doesn't. */
+function both<One extends { id: number }>(latest: One[], earlier: One[] = []): One[] {
+    return [...latest, ...earlier.filter(({ id }) => latest.every((one) => one.id !== id))];
 }
 
 /** Loads an earlier part of the chat, and keeps it up to date while it's mounted. */

@@ -1,5 +1,12 @@
-import { router, usePage } from '@inertiajs/react';
-import { EllipsisIcon, PencilIcon, PinIcon, PinOffIcon, Trash2Icon } from 'lucide-react';
+import { Link, router, usePage } from '@inertiajs/react';
+import {
+    AppWindowIcon,
+    EllipsisIcon,
+    PencilIcon,
+    PinIcon,
+    PinOffIcon,
+    Trash2Icon,
+} from 'lucide-react';
 import { useState } from 'react';
 import type { FormEvent, ReactNode } from 'react';
 
@@ -30,8 +37,10 @@ import {
     DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
 import { Input } from '@/components/ui/input';
+import { onItsOwn } from '@/lib/artifacts';
+import { togglePagePin } from '@/lib/page-pins';
 import { reveal } from '@/lib/reveal';
-import { inBackground, orSay } from '@/lib/saves';
+import { orSay } from '@/lib/saves';
 import type { OpenedSideChat } from '@/lib/types';
 
 interface Props {
@@ -43,20 +52,12 @@ interface Props {
     children?: ReactNode;
 }
 
-/** Rename, pin or delete what a nano made. */
+/** Open what a nano made as an app, pin it, rename it or delete it. */
 export default function PageMenu({ page, mayManage, onError, children }: Props) {
     const [open, setOpen] = useState<'rename' | 'delete' | null>(null);
     const { sideChat } = usePage<{ sideChat?: OpenedSideChat | null }>().props;
     // Back to the chat it's listed beside...
     const from = sideChat ? `?side_chat=${sideChat.id}` : '';
-
-    function pin() {
-        router.patch(
-            `/pages/${page.id}`,
-            { pinned: !page.pinned },
-            { ...inBackground, ...orSay(onError), onStart: () => onError(undefined) },
-        );
-    }
 
     return (
         <>
@@ -73,19 +74,22 @@ export default function PageMenu({ page, mayManage, onError, children }: Props) 
                 >
                     <EllipsisIcon />
                 </DropdownMenuTrigger>
-                <DropdownMenuContent align="end" className="w-40">
+                <DropdownMenuContent align="end" className="w-44">
                     {children && (
                         <>
                             {children}
                             <DropdownMenuSeparator />
                         </>
                     )}
+                    <DropdownMenuItem render={<Link href={onItsOwn(page.id)} />}>
+                        <AppWindowIcon /> Open as an app
+                    </DropdownMenuItem>
                     {mayManage && (
                         <DropdownMenuItem onClick={() => setOpen('rename')}>
                             <PencilIcon /> Rename
                         </DropdownMenuItem>
                     )}
-                    <DropdownMenuItem onClick={pin}>
+                    <DropdownMenuItem onClick={() => togglePagePin(page, onError)}>
                         {page.pinned ? <PinOffIcon /> : <PinIcon />}
                         {page.pinned ? 'Unpin' : 'Pin'}
                     </DropdownMenuItem>

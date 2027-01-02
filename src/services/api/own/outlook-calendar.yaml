@@ -1,0 +1,228 @@
+# What nanos can do with calendars at Microsoft, which has no MCP server that private accounts can use. Paths and
+# inputs are from its own reference, at https://learn.microsoft.com/graph/api/resources/calendar-overview.
+openapi: 3.0.3
+info: { title: Outlook Calendar, version: v1.0 }
+servers: [{ url: https://graph.microsoft.com/v1.0 }]
+security: [{ key: [] }]
+paths:
+    /me/calendars:
+        get:
+            operationId: list_calendars
+            summary: See the calendars, with their IDs and which one is the usual.
+            parameters:
+                [{ $ref: '#/components/parameters/top' }, { $ref: '#/components/parameters/skip' }]
+    /me/calendarView:
+        get:
+            operationId: list_events
+            summary: List what's in the usual calendar between two times, with each time of what repeats.
+            parameters: &between
+                - { $ref: '#/components/parameters/start' }
+                - { $ref: '#/components/parameters/end' }
+                - { $ref: '#/components/parameters/zone' }
+                - { $ref: '#/components/parameters/eventFields' }
+                - {
+                      name: $orderby,
+                      in: query,
+                      required: true,
+                      schema: { type: string, enum: [start/dateTime] },
+                  }
+                - { $ref: '#/components/parameters/top' }
+                - { $ref: '#/components/parameters/skip' }
+    /me/calendars/{calendarId}/calendarView:
+        parameters: [{ $ref: '#/components/parameters/calendarId' }]
+        get:
+            operationId: list_events_in_calendar
+            summary: The same as `list_events`, for another calendar.
+            parameters: *between
+    /me/events:
+        post:
+            operationId: create_event
+            summary: Put an event in the usual calendar. If it has attendees, they're invited by mail right away.
+            requestBody: &new
+                required: true
+                content:
+                    application/json: { schema: { $ref: '#/components/schemas/NewEvent' } }
+    /me/calendars/{calendarId}/events:
+        post:
+            operationId: create_event_in_calendar
+            summary: The same as `create_event`, for another calendar.
+            parameters: [{ $ref: '#/components/parameters/calendarId' }]
+            requestBody: *new
+    /me/events/{eventId}:
+        parameters: [{ $ref: '#/components/parameters/eventId' }]
+        get:
+            operationId: read_event
+            summary: Look up one event, with its text, who was invited and what they answered.
+            parameters:
+                - name: Prefer
+                  in: header
+                  required: true
+                  description: >-
+                      The time zone for the answer, and that it comes as text, as in `outlook.timezone="Europe/Berlin",
+                      outlook.body-content-type="text"`.
+                  schema: { type: string }
+                - name: $select
+                  in: query
+                  required: true
+                  schema:
+                      type: string
+                      enum:
+                          [
+                              'subject,body,start,end,isAllDay,location,organizer,attendees,recurrence,responseStatus,onlineMeeting,showAs,isCancelled,type,seriesMasterId,webLink',
+                          ]
+        patch:
+            operationId: update_event
+            summary: Change an event. What you leave out stays as it is. Attendees hear of it by mail.
+            requestBody:
+                required: true
+                content:
+                    application/json: { schema: { $ref: '#/components/schemas/Event' } }
+        delete:
+            operationId: delete_event
+            summary: Delete an event. If it's its owner's own, all attendees hear by mail that it's off.
+    /me/events/{eventId}/accept:
+        post:
+            operationId: accept_invitation
+            summary: Say yes to an invitation.
+            parameters: [{ $ref: '#/components/parameters/eventId' }]
+            requestBody: &answer
+                required: true
+                content:
+                    application/json: { schema: { $ref: '#/components/schemas/Answer' } }
+    /me/events/{eventId}/tentativelyAccept:
+        post:
+            operationId: maybe_accept_invitation
+            summary: Say maybe to an invitation.
+            parameters: [{ $ref: '#/components/parameters/eventId' }]
+            requestBody: *answer
+    /me/events/{eventId}/decline:
+        post:
+            operationId: decline_invitation
+            summary: Say no to an invitation. The event leaves the calendar.
+            parameters: [{ $ref: '#/components/parameters/eventId' }]
+            requestBody: *answer
+components:
+    securitySchemes:
+        key: { type: http, scheme: bearer }
+    parameters:
+        calendarId: { name: calendarId, in: path, required: true, schema: { type: string } }
+        eventId: { name: eventId, in: path, required: true, schema: { type: string } }
+        start:
+            name: startDateTime
+            in: query
+            required: true
+            description: With its distance to UTC, as in `2026-12-28T00:00:00+01:00`.
+            schema: { type: string }
+        end:
+            name: endDateTime
+            in: query
+            required: true
+            description: Written the same way.
+            schema: { type: string }
+        zone:
+            name: Prefer
+            in: header
+            required: true
+            description: The time zone for the answer, as in `outlook.timezone="Europe/Berlin"`.
+            schema: { type: string }
+        eventFields:
+            name: $select
+            in: query
+            required: true
+            description: Without the whole text, which would be too much. Use `read_event` for that.
+            schema:
+                type: string
+                enum:
+                    [
+                        'id,subject,start,end,isAllDay,location,organizer,attendees,responseStatus,showAs,isCancelled,onlineMeeting,type,seriesMasterId',
+                    ]
+        top:
+            name: $top
+            in: query
+            description: How many to return. Otherwise only 10 come back.
+            schema: { type: integer, minimum: 1, maximum: 100 }
+        skip:
+            name: $skip
+            in: query
+            description: How many to leave out at the start, for the next page.
+            schema: { type: integer, minimum: 0 }
+    schemas:
+        Time:
+            type: object
+            required: [dateTime, timeZone]
+            properties:
+                dateTime: { type: string, description: Such as `2026-12-28T09:00:00`. }
+                timeZone: { type: string, description: Such as `Europe/Berlin`. }
+        Event:
+            type: object
+            properties: &event
+                subject: { type: string }
+                start: { $ref: '#/components/schemas/Time' }
+                end: { $ref: '#/components/schemas/Time' }
+                isAllDay:
+                    type: boolean
+                    description: Then both times are at midnight, and the end is the day after the last.
+                body:
+                    type: object
+                    required: [contentType, content]
+                    properties:
+                        contentType: { type: string, enum: [text, html] }
+                        content: { type: string }
+                location: { type: object, properties: { displayName: { type: string } } }
+                attendees:
+                    type: array
+                    description: All of them, because they replace the ones it has.
+                    items:
+                        type: object
+                        required: [emailAddress, type]
+                        properties:
+                            emailAddress:
+                                type: object
+                                required: [address]
+                                properties: { address: { type: string }, name: { type: string } }
+                            type: { type: string, enum: [required, optional] }
+                isOnlineMeeting:
+                    { type: boolean, description: Adds a link for Teams where the account has it. }
+                reminderMinutesBeforeStart: { type: integer }
+                showAs: { type: string, enum: [free, tentative, busy, oof, workingElsewhere] }
+                recurrence:
+                    type: object
+                    description: How it repeats.
+                    required: [pattern, range]
+                    properties:
+                        pattern:
+                            type: object
+                            required: [type, interval]
+                            properties:
+                                type:
+                                    type: string
+                                    enum:
+                                        [
+                                            daily,
+                                            weekly,
+                                            absoluteMonthly,
+                                            relativeMonthly,
+                                            absoluteYearly,
+                                            relativeYearly,
+                                        ]
+                                interval: { type: integer, description: 2 for every other one. }
+                                daysOfWeek: { type: array, items: { type: string } }
+                                dayOfMonth: { type: integer }
+                                month: { type: integer }
+                                index: { type: string, enum: [first, second, third, fourth, last] }
+                        range:
+                            type: object
+                            required: [type, startDate]
+                            properties:
+                                type: { type: string, enum: [endDate, noEnd, numbered] }
+                                startDate: { type: string, description: Such as `2026-12-28`. }
+                                endDate: { type: string }
+                                numberOfOccurrences: { type: integer }
+        NewEvent: { type: object, required: [subject, start, end], properties: *event }
+        Answer:
+            type: object
+            required: [sendResponse]
+            properties:
+                sendResponse:
+                    { type: boolean, description: Whether whoever invited hears of it by mail. }
+                comment: { type: string, description: What to write in that mail. }

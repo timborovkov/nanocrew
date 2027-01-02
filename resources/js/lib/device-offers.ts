@@ -23,9 +23,9 @@ const OFFERED: Way[] = [
     'firefox',
 ];
 
-/** Both are said there anyway, or would only be in the way. */
+/** Both are said there anyway, or would only be in the way. An artifact is an app of its own. */
 function isQuiet(path: string): boolean {
-    return /^\/welcome(\/|$)/.test(path) || path === '/settings/general';
+    return /^\/welcome(\/|$)|^\/pages\/\d+\/app$/.test(path) || path === '/settings/general';
 }
 
 interface InstallFacts {

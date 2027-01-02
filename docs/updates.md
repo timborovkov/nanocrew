@@ -53,6 +53,10 @@ To move from your own build to releases, take `COMPOSE_FILE` and `COMPOSE_PATH_S
 
 ## From 0.3.3 to the next version
 
+### The first start takes longer
+
+Nanocrew makes an index of all messages, for the new [search in all chats](using.md#find-what-was-said). That takes about ten seconds for 50,000 messages, and the page is away until it's done. The database grows by a bit more than half of what the text of the messages takes.
+
 ### Sort mail in Gmail
 
 Nanos can now [sort mail in Gmail](connections.md#files-from-your-apps), which needs a permission that earlier sign-ins don't have. It lets the connection change mail and move it to the trash. Until you do this, the rest of Gmail works as before:
@@ -72,6 +76,10 @@ If nothing comes of pressing a button, or Slack shows a warning beside it, check
 ### More events from GitHub
 
 Routines can also start [when a workflow is finished, and for reviews and comments](routines.md#github) on GitHub. If you added a webhook on GitHub before, it doesn't send those yet. Open it in the repository's settings there, under Webhooks. Choose "Let me select individual events" and tick the ones you want: **Workflow runs**, **Pull request reviews**, **Pull request review comments** and **Issue comments**. Then tick the same in the routine, under GitHub. Until you do both, everything works as before.
+
+### Pinned artifacts
+
+A pin on an artifact used to be for everyone in the space, and put it first in the Artifacts panel. Now each person has [their own](using.md#use-an-artifact-like-an-app), and it's in the list of chats. What was pinned before stays pinned for whoever hired the nano that made it. Everyone else pins it again if they want it.
 
 ## From 0.3.1 to 0.3.2
 

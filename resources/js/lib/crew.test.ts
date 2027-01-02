@@ -1,8 +1,8 @@
 import { expect, test } from 'bun:test';
 
-import { hasMany, listCrew, nameOf, placeBehind, withPin, withPlace } from '@/lib/crew';
+import { addressOf, hasMany, listCrew, nameOf, placeBehind, withPin, withPlace } from '@/lib/crew';
 import type { Crew } from '@/lib/crew';
-import type { Archived, ListedGroup, Member } from '@/lib/types';
+import type { Archived, ListedGroup, Member, PinnedPage } from '@/lib/types';
 
 const look = { color: '#336699', glyph: 1, picture: null };
 const nano = (id: number, name: string, role = '', pinned: number | null = null): Member => ({
@@ -44,7 +44,16 @@ const home: Crew = {
     crew: [scout, zoe, ledger],
     // The same number as a nano, because they're counted apart...
     groups: [group(1, 'Gift box', [scout, ledger], 5), group(2, 'Taxes', [zoe])],
+    pages: [],
     archived: [old],
+};
+const trip: PinnedPage = {
+    id: 1,
+    title: 'Trip\u202E plan',
+    kind: 'html',
+    nano: 'Scout',
+    icon: '/app-icons/1/t',
+    pinned: 6,
 };
 const names = (query: string, crew: Crew = home) => listCrew(crew, query).chats.map(nameOf);
 
@@ -62,6 +71,7 @@ test('the one used last is on top of those that aren’t pinned, nanos and group
         // A pinned one stays in its place, however long ago it was used...
         crew: [used(scout, '11:47'), used(zoe, '04:12'), used(ledger, '13:59')],
         groups: [used(group(2, 'Taxes', [zoe]), '13:16')],
+        pages: [],
         archived: [],
     };
 
@@ -115,7 +125,32 @@ test('a pin moves behind another one or first, and nothing else does', () => {
 test('the server hears what a pin goes behind', () => {
     expect(placeBehind('/nanos/3')).toEqual({ after_nano: 3 });
     expect(placeBehind('/groups/3')).toEqual({ after_group: 3 });
+    expect(placeBehind('/pages/3')).toEqual({ after_page: 3 });
     expect(placeBehind(null)).toEqual({});
+});
+
+test('a pinned artifact is among the pinned chats, and is found by its title or its nano', () => {
+    const crew = { ...home, pages: [trip] };
+    const [, row] = listCrew(crew, '').chats;
+
+    if (!row) {
+        throw new Error('There’s no artifact.');
+    }
+
+    // What can't be seen in its title is spelled out...
+    expect(names('', crew).slice(0, 3)).toEqual(['Gift box', 'Trip⟨U+202E⟩ plan', 'Zoë']);
+    expect(names('trip', crew)).toEqual(['Trip⟨U+202E⟩ plan']);
+    expect(names('scout', crew)).toContain('Trip⟨U+202E⟩ plan');
+    expect([row.path, addressOf(row)]).toEqual(['/pages/1', '/pages/1/app']);
+
+    const last = withPlace(crew, '/pages/1', '/nanos/2');
+    expect(names('', { ...crew, ...last }).slice(0, 3)).toEqual([
+        'Gift box',
+        'Zoë',
+        'Trip⟨U+202E⟩ plan',
+    ]);
+    // It's only there while it's pinned...
+    expect(withPin(crew, row, false).pages).toEqual([]);
 });
 
 test('a few chats need no search, and archived ones count', () => {

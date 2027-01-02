@@ -310,6 +310,19 @@ struct Row {
     used_at: Option<Timestamp>,
 }
 
+/// The side chats with these nanos that someone wrote in. An empty one is only for whoever opened it.
+pub async fn used_with(nano_ids: Vec<u64>) -> laravel::Result<Vec<SideChat>> {
+    if !is_on() {
+        return Ok(Vec::new());
+    }
+
+    SideChat::query()
+        .filter(SideChat::nano_id.is_in(nano_ids))
+        .filter(SideChat::used_at.is_not_null())
+        .get()
+        .await
+}
+
 /// The side chats of all nanos in a space by their nano: those of whoever is looking first, and the latest first.
 pub async fn listed(space_id: u64, unfinished: &[Run], viewer: Person) -> laravel::Result<HashMap<u64, Vec<Entry>>> {
     if !is_on() {

@@ -6,7 +6,7 @@ use laravel::validation::{Sometimes, invalid};
 use tokio::sync::OnceCell;
 
 use super::lazy;
-use crate::actions::group_chats::GroupChat;
+use crate::actions::group_chats::{self, GroupChat};
 use crate::actions::opened_files::{self, Which};
 use crate::actions::{self, pull_requests, spaces};
 use crate::models::{Group, GroupPolicy, Nano, Person, Room, User};
@@ -68,6 +68,8 @@ pub async fn store(
 /// Where the page is looking.
 #[laravel::query]
 pub struct Place {
+    /// The key of an earlier message to show the chat around.
+    pub around: Option<String>,
     /// The subagent that's open beside the chat.
     pub subagent: Option<u64>,
     /// The file that's open there: one that came with a message, or that the group has.
@@ -117,6 +119,9 @@ pub async fn show(
         props! {
             group => card,
             groupChat => lazy(shown, async move |shown| Ok(serde_json::to_value(shown.chat().await?)?)),
+            earlier => lazy(shown, async move |shown| {
+                group_chats::around(&shown.group, &shown.user, &place.around.unwrap_or_default()).await
+            }).optional(),
             subagent => subagent,
             openedFile => lazy(shown, async move |shown| opened_files::open(&shown.user, file).await),
             pull => lazy(shown, async move |shown| {
@@ -143,7 +148,7 @@ pub async fn show(
                 actions::skills::choices(&present, &shown.user).await
             }),
             pages => lazy(shown, async move |shown| {
-                actions::pages::list_carded(shown.group.space_id, &shown.nano_ids(), &shown.chat().await?.pages()).await
+                actions::pages::list_carded(shown.group.space_id, &shown.nano_ids(), &shown.user, &shown.chat().await?.pages()).await
             }),
             mayDelete => lazy(shown, async move |shown| shown.user.can(GroupPolicy::delete, &shown.group).await),
             isShared => lazy(shown, async move |shown| spaces::is_shared(shown.group.space_id).await),

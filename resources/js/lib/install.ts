@@ -34,6 +34,14 @@ export type Way =
     | 'none'
     | 'insecure';
 
+/** An artifact that's an app of its own. */
+export interface OwnApp {
+    name: string;
+    /** Where it is, without the site. */
+    path: string;
+    isGuest: boolean;
+}
+
 /** What it's good for. */
 export const INSTALLED = 'It gets an icon and opens in a window of its own.';
 
@@ -52,6 +60,12 @@ export function watchInstall(): void {
         wasAdded = true;
         change(undefined);
     });
+}
+
+/** What a browser offered was for the app that the page said it was until now. It makes another for the new one. */
+export function forgetOffer(): void {
+    wasAdded = false;
+    change(undefined);
 }
 
 function change(next: Offer | undefined): void {
@@ -84,6 +98,13 @@ export function isInstalled(): boolean {
 
 export function isPhone(agent: string, touches: number): boolean {
     return agent.includes('Android') || isIPhone(agent, touches);
+}
+
+/** What the button says that puts an artifact among someone's apps. */
+export function addLabel(): string {
+    return isPhone(navigator.userAgent, navigator.maxTouchPoints)
+        ? 'Add to Home Screen'
+        : 'Install as an app';
 }
 
 /** Apps that show pages by themselves, and say so. */

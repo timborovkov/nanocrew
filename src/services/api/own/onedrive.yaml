@@ -1,0 +1,202 @@
+# What nanos can do with files at Microsoft, which has no MCP server that private accounts can use. Paths and
+# inputs are from its own reference, at https://learn.microsoft.com/graph/api/resources/onedrive.
+openapi: 3.0.3
+info: { title: OneDrive, version: v1.0 }
+servers: [{ url: https://graph.microsoft.com/v1.0/me/drive }]
+security: [{ key: [] }]
+paths:
+    /root/search(q='{words}'):
+        get:
+            operationId: search_files
+            summary: Find files and folders by name or by what's in them.
+            parameters:
+                - name: words
+                  in: path
+                  required: true
+                  description: Words to look for. Write a `'` twice.
+                  schema: { type: string }
+                - { $ref: '#/components/parameters/fields' }
+                - { $ref: '#/components/parameters/top' }
+                - { $ref: '#/components/parameters/next' }
+    /root:
+        get:
+            operationId: get_top_folder
+            summary: Get the ID of the folder that everything is in.
+            parameters: [{ $ref: '#/components/parameters/fields' }]
+    /root/children:
+        get:
+            operationId: list_top_folder
+            summary: See what's in the folder that everything is in.
+            parameters:
+                - { $ref: '#/components/parameters/fields' }
+                - { $ref: '#/components/parameters/top' }
+                - { $ref: '#/components/parameters/next' }
+    /items/{folderId}/children:
+        parameters: [{ $ref: '#/components/parameters/folderId' }]
+        get:
+            operationId: list_folder
+            summary: See what's in a folder.
+            parameters:
+                - { $ref: '#/components/parameters/fields' }
+                - { $ref: '#/components/parameters/top' }
+                - { $ref: '#/components/parameters/next' }
+        post:
+            operationId: create_folder
+            summary: Make a folder in another one.
+            requestBody:
+                required: true
+                content:
+                    application/json:
+                        schema:
+                            type: object
+                            required: [name, folder, '@microsoft.graph.conflictBehavior']
+                            properties:
+                                name: { type: string }
+                                folder:
+                                    {
+                                        type: object,
+                                        description: Always empty. It says that this is a folder.,
+                                    }
+                                '@microsoft.graph.conflictBehavior':
+                                    type: string
+                                    description: What to do if there's one with that name.
+                                    enum: [fail, rename]
+    /items/{itemId}:
+        parameters: [{ $ref: '#/components/parameters/itemId' }]
+        get:
+            operationId: get_file
+            summary: Look up one file or folder.
+            parameters: [{ $ref: '#/components/parameters/fields' }]
+        patch:
+            operationId: move_or_rename
+            summary: Give a file or folder another name, or move it to another folder.
+            requestBody:
+                required: true
+                content:
+                    application/json:
+                        schema:
+                            type: object
+                            properties:
+                                name: { type: string }
+                                parentReference:
+                                    type: object
+                                    description: Where it goes.
+                                    required: [id]
+                                    properties:
+                                        id: { type: string, description: The ID of the folder. }
+        delete:
+            operationId: delete_file
+            summary: Move a file or folder, with all that's in it, to the recycle bin.
+    /items/{itemId}/content:
+        get:
+            operationId: save_file
+            summary: Save a file on your computer, to read it or work with it.
+            description: The answer says where it is. It can have up to 25 MB.
+            parameters: [{ $ref: '#/components/parameters/itemId' }]
+    /items/{folderId}:/{name}:/content:
+        put:
+            operationId: upload_file
+            summary: Put a file from your computer in a folder.
+            parameters:
+                - { $ref: '#/components/parameters/folderId' }
+                - {
+                      name: name,
+                      in: path,
+                      required: true,
+                      description: 'What to call it there, with its ending.',
+                      schema: { type: string },
+                  }
+                - name: '@microsoft.graph.conflictBehavior'
+                  in: query
+                  required: true
+                  description: What to do if there's one with that name.
+                  schema: { type: string, enum: [fail, rename, replace] }
+            requestBody:
+                required: true
+                content:
+                    application/json:
+                        schema:
+                            type: object
+                            required: [file]
+                            properties:
+                                file:
+                                    type: string
+                                    description: The path of a file in /workspace. It can have up to 25 MB.
+    /items/{itemId}/createLink:
+        post:
+            operationId: share_with_link
+            summary: Make a link that opens a file or folder.
+            parameters: [{ $ref: '#/components/parameters/itemId' }]
+            requestBody:
+                required: true
+                content:
+                    application/json:
+                        schema:
+                            type: object
+                            required: [type, scope]
+                            properties:
+                                type: { type: string, enum: [view, edit] }
+                                scope:
+                                    type: string
+                                    description: >-
+                                        `anonymous` is for anyone who has the link, and `organization` for everyone in
+                                        its owner's company.
+                                    enum: [anonymous, organization]
+                                expirationDateTime:
+                                    { type: string, description: Such as `2026-12-28T00:00:00Z`. }
+    /items/{itemId}/invite:
+        post:
+            operationId: share_with_people
+            summary: Let certain people open a file or folder.
+            parameters: [{ $ref: '#/components/parameters/itemId' }]
+            requestBody:
+                required: true
+                content:
+                    application/json:
+                        schema:
+                            type: object
+                            required: [recipients, roles, requireSignIn, sendInvitation]
+                            properties:
+                                recipients:
+                                    type: array
+                                    items:
+                                        {
+                                            type: object,
+                                            required: [email],
+                                            properties: { email: { type: string } },
+                                        }
+                                roles:
+                                    type: array
+                                    items: { type: string, enum: [read, write] }
+                                requireSignIn: { type: boolean }
+                                sendInvitation:
+                                    { type: boolean, description: Whether they hear of it by mail. }
+                                message: { type: string, description: What to write in that mail. }
+components:
+    securitySchemes:
+        key: { type: http, scheme: bearer }
+    parameters:
+        itemId: { name: itemId, in: path, required: true, schema: { type: string } }
+        folderId:
+            name: folderId
+            in: path
+            required: true
+            description: From `get_top_folder` for the one that everything is in.
+            schema: { type: string }
+        fields:
+            name: $select
+            in: query
+            required: true
+            schema:
+                type: string
+                enum: ['id,name,size,webUrl,lastModifiedDateTime,file,folder,parentReference']
+        top:
+            name: $top
+            in: query
+            description: How many to return, 200 at most.
+            schema: { type: integer, minimum: 1, maximum: 200 }
+        next:
+            name: $skiptoken
+            in: query
+            description: Where the next page starts, from the address in `@odata.nextLink`.
+            schema: { type: string }

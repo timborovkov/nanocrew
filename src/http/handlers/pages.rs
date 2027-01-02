@@ -1,6 +1,5 @@
 use laravel::inertia::{self, Page as View, props};
 use laravel::prelude::*;
-use laravel::validation::Sometimes;
 use serde::Serialize;
 use serde_json::{Value, json};
 
@@ -8,16 +7,15 @@ use super::images::inline;
 use crate::actions::drawings;
 use crate::actions::{
     self, artifact_comments, artifact_data, artifact_problems, guests, libraries, page_links, page_lists, page_nanos,
-    pages, side_chats, spaces,
+    pages, pins, side_chats, spaces,
 };
 use crate::models::{Nano, Page, PageKind, PagePicture, PagePolicy, PageRevision, User};
 
 #[laravel::input]
-#[validate(authorize(PagePolicy::view, route))]
+#[validate(authorize(PagePolicy::manage, route))]
 pub struct EditPage {
     #[validate(required, max_length(120))]
-    pub title: Sometimes<String>,
-    pub pinned: Sometimes<bool>,
+    pub title: String,
 }
 
 #[laravel::query]
@@ -37,10 +35,10 @@ pub struct Version {
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Opened {
-    page: Value,
-    shown: Value,
-    versions: Vec<pages::Version>,
-    may_manage: bool,
+    pub page: Value,
+    pub shown: Value,
+    pub versions: Vec<pages::Version>,
+    pub may_manage: bool,
 }
 
 /// Get one ready to show, for someone who was let in already.
@@ -69,7 +67,7 @@ pub async fn open(user: &User, page: &Page, shown: &PageRevision) -> laravel::Re
             "kind": page.kind,
             "language": page.language,
             "title": page.title,
-            "pinned": page.pinned,
+            "pinned": pins::of(user).await?.page(page.id).is_some(),
             "revision": page.revision,
             "link": link,
             "has_guests": guests::has_any(page.id).await?,
@@ -163,25 +161,14 @@ pub async fn show(
             mayManage => may_manage,
             isShared => spaces::is_shared(nano.space_id).await?,
             skills => actions::skills::choices(std::slice::from_ref(&nano), &user).await?,
-            pages => pages::list(&nano, &carded).await?,
+            pages => pages::list(&nano, &user, &carded).await?,
         },
     ))
 }
 
-pub async fn update(
-    Authenticated(user): Authenticated<User>,
-    page: Page,
-    Valid(input): Valid<EditPage>,
-) -> laravel::Result<Redirect> {
-    if let Some(title) = input.title.present() {
-        // The public reads it too, and it clears the mark of a title that was a stranger's words...
-        user.authorize(PagePolicy::manage, &page).await?;
-        pages::rename(&page, title).await?;
-    }
-
-    if let Some(pinned) = input.pinned.present() {
-        pages::pin(&page, *pinned).await?;
-    }
+/// The public reads the title too, and this clears the mark of one that was a stranger's words.
+pub async fn update(page: Page, Valid(input): Valid<EditPage>) -> laravel::Result<Redirect> {
+    pages::rename(&page, &input.title).await?;
 
     Ok(Redirect::back())
 }

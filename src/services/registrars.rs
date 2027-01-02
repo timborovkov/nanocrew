@@ -5,6 +5,7 @@ use laravel::container::singleton;
 use serde::Serialize;
 
 use super::apps::APPS;
+use super::mcp::oauth::{Found, MICROSOFT};
 
 /// A company whose services want a registered app.
 #[derive(Clone, Debug, Serialize)]
@@ -22,6 +23,12 @@ pub struct Registrar {
     /// How each client ID there ends, to notice when someone copied something else.
     #[serde(skip)]
     pub id_ends_with: Option<&'static str>,
+    /// Whether its client IDs are UUIDs. Then a secret that is one is the secret's ID, copied by mistake.
+    #[serde(skip)]
+    pub has_uuids: bool,
+    /// How people sign in, where its services don't say so themselves.
+    #[serde(skip)]
+    pub sign_in: Option<Found>,
 }
 
 /// All of them.
@@ -31,18 +38,26 @@ impl Registrar {
     /// Each issuer is what the company's services answered with when it was added here.
     fn known(id: &str, name: &str, issuer: &str) -> Self {
         let apps = || APPS.iter().filter(move |app| app.registrar == Some(id));
-        let scopes = apps().filter_map(|app| app.scope).flat_map(|scope| scope.split(' '));
+        let mut scopes: Vec<String> = Vec::new();
+
+        for scope in apps().filter_map(|app| app.scope).flat_map(|scope| scope.split(' ')) {
+            if !scopes.iter().any(|known| known == scope) {
+                scopes.push(scope.to_owned());
+            }
+        }
 
         Self {
             id: id.to_owned(),
             name: name.to_owned(),
-            scopes: scopes.map(str::to_owned).collect(),
+            scopes,
             issuer: issuer.to_owned(),
             addresses: apps()
                 .flat_map(|app| std::iter::once(app.address).chain(app.read_only))
                 .map(str::to_owned)
                 .collect(),
             id_ends_with: None,
+            has_uuids: false,
+            sign_in: None,
         }
     }
 }
@@ -53,6 +68,11 @@ impl Registrars {
             Registrar {
                 id_ends_with: Some(".apps.googleusercontent.com"),
                 ..Registrar::known("google", "Google", "https://accounts.google.com")
+            },
+            Registrar {
+                has_uuids: true,
+                sign_in: Some(Found::microsoft()),
+                ..Registrar::known("microsoft", "Microsoft", MICROSOFT)
             },
             Registrar::known("slack", "Slack", "https://mcp.slack.com"),
             Registrar::known("hubspot", "HubSpot", "https://mcp.hubspot.com"),

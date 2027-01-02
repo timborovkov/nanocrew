@@ -1017,8 +1017,9 @@ pub struct Teamwork {
     stuck: Option<Stuck>,
 }
 
+/// An exchange that a chat mentions.
 #[derive(Serialize)]
-struct Mentioned {
+pub struct Mentioned {
     #[serde(flatten)]
     exchange: Exchange,
     /// Why it failed, only for the person it was for. Never tell a nano: it's about their account or
@@ -1066,19 +1067,26 @@ impl Teamwork {
             }
         }
 
-        let exchanges = Exchange::query()
-            .filter(Exchange::asker_id.is_in(nano_ids.to_vec()) | Exchange::asked_id.is_in(nano_ids.to_vec()))
-            .filter(Exchange::id.is_in(mentioned))
-            .order_by(Exchange::id.asc())
-            .get()
-            .await?;
-
         Ok(Self {
-            exchanges: with_problems_and_files(exchanges, viewer).await?,
+            exchanges: Mentioned::load(nano_ids, mentioned, viewer).await?,
             waiting_for: names,
             is_own,
             stuck,
         })
+    }
+}
+
+impl Mentioned {
+    /// Those of these exchanges that the nanos are part of.
+    pub async fn load(nano_ids: &[u64], ids: Vec<u64>, viewer: Person) -> laravel::Result<Vec<Self>> {
+        let exchanges = Exchange::query()
+            .filter(Exchange::asker_id.is_in(nano_ids.to_vec()) | Exchange::asked_id.is_in(nano_ids.to_vec()))
+            .filter(Exchange::id.is_in(ids))
+            .order_by(Exchange::id.asc())
+            .get()
+            .await?;
+
+        with_problems_and_files(exchanges, viewer).await
     }
 }
 

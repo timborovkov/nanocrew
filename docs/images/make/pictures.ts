@@ -222,6 +222,26 @@ async function tell(camera: Camera) {
     const board = await planWork(mara);
     await camera.open(board, { width: 1400, height: 480 });
     await camera.take('tasks');
+
+    await openAnApp(camera, mara, nanos.Scout);
+}
+
+/** An artifact that opens like any other app, and where it's pinned. Last, because it's in the list after this. */
+async function openAnApp(camera: Camera, mara: Person, nano: number) {
+    await say(mara, nano, ASKED.tasting);
+
+    const { pages } = await mara.props<{ pages: { id: number }[] }>(`/nanos/${nano}`);
+    const phone = { width: 390, height: 780, phone: true };
+    await mara.post(`/pages/${pages[0]?.id}/pin`);
+    await camera.open('/', phone);
+    await camera.see(
+        `document.querySelector('a[href="/pages/${pages[0]?.id}/app"] img')?.complete`,
+    );
+    await camera.take('phone-list');
+    await camera.open(`/pages/${pages[0]?.id}/app`, phone);
+    await camera.see('document.querySelector("iframe")');
+    await Bun.sleep(1500);
+    await camera.take('phone-app');
 }
 
 /** The window down to the end of this. */
