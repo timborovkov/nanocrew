@@ -22,7 +22,8 @@ use browser::Browser;
 
 /// Made up for tests. No bank has it.
 const NUMBER: &str = "4242424242424242";
-const CODE: &str = "737";
+/// Starts with a zero, as no number does, so how long something took is never taken for it.
+const CODE: &str = "037";
 const SHOP: &str = "https://shop.example";
 
 async fn nano(mode: ApprovalMode) -> laravel::Result<(User, Nano)> {
