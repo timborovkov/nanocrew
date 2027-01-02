@@ -811,6 +811,22 @@ async fn a_pin_is_only_for_whoever_set_it(app: Application) -> laravel::Result<(
         .assert_redirect();
     assert_eq!(Pin::query().count().await?, 3);
 
+    // An artifact still opens when its nano is archived, so its row stays...
+    let group_page = format!("/groups/{}", group.id);
+    app.post(format!("/nanos/{}/archive", nano.id))
+        .acting_as(&ann)
+        .await
+        .assert_redirect();
+    app.get(&group_page)
+        .acting_as(&ben)
+        .await
+        .assert_inertia()
+        .equals("pinnedPages.0.id", page.id);
+    app.delete(format!("/nanos/{}/archive", nano.id))
+        .acting_as(&ann)
+        .await
+        .assert_redirect();
+
     // Only those of the space that's open...
     let elsewhere = spaces::create("Elsewhere", &ben).await?;
     app.get(format!("/spaces/{}/tasks", elsewhere.id))

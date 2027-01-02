@@ -52,16 +52,23 @@ fn passes_for_us(title: &str, install: &str) -> bool {
 
 /// The letters and digits someone reads, with those of other scripts that look the same as ours.
 fn plain(name: &str) -> String {
-    name.nfkd()
+    name.chars()
+        // It looks like a c, but is a sigma for what comes next...
+        .map(|letter| if matches!(letter, 'ϲ' | 'Ϲ') { 'c' } else { letter })
+        .nfkd()
         .flat_map(char::to_lowercase)
+        .collect::<String>()
+        // One of these looks like an N when it's large, and two small ones like a w...
+        .replace("νν", "w")
+        .chars()
         .map(|letter| match letter {
-            'а' | 'α' | 'ɑ' | 'ᴀ' | '4' | '@' => 'a',
-            'с' | 'ϲ' | 'ᴄ' | 'ⅽ' => 'c',
-            'е' | 'є' | 'ε' | 'ҽ' | 'ᴇ' | '3' => 'e',
-            'п' | 'ո' | 'η' | 'ɴ' | 'ŋ' => 'n',
-            'о' | 'ο' | 'օ' | 'ө' | 'σ' | 'ᴏ' | 'ø' | '0' => 'o',
-            'г' | 'ɾ' | 'ʀ' | 'ᴦ' => 'r',
-            'ѡ' | 'ԝ' | 'ω' | 'ա' | 'ᴡ' | 'ш' => 'w',
+            'а' | 'α' | 'ɑ' | 'ᴀ' | 'ꓮ' | 'ꭺ' | 'ⲁ' | '4' | '@' => 'a',
+            'с' | 'ᴄ' | 'ꓚ' | 'ꮯ' | 'ⲥ' => 'c',
+            'е' | 'є' | 'ε' | 'ҽ' | 'ᴇ' | 'ꓰ' | 'ꭼ' | 'ⲉ' | '3' => 'e',
+            'п' | 'ո' | 'η' | 'ν' | 'ɴ' | 'ŋ' | 'ɲ' | 'ɳ' | 'ƞ' | 'ꓠ' | 'ⲛ' => 'n',
+            'о' | 'ο' | 'օ' | 'ө' | 'σ' | 'ᴏ' | 'ø' | 'ꓳ' | 'ⲟ' | '0' => 'o',
+            'г' | 'ɾ' | 'ʀ' | 'ᴦ' | 'ꓣ' | 'ꭱ' | 'ꮢ' => 'r',
+            'ѡ' | 'ԝ' | 'ω' | 'ա' | 'ᴡ' | 'ш' | 'ꓪ' | 'ꮃ' | 'ꮤ' | 'ⲱ' | 'ꞷ' => 'w',
             letter => letter,
         })
         .filter(|letter| letter.is_alphanumeric())
@@ -130,6 +137,13 @@ mod tests {
             "Nanocrevv",
             "Ｎａｎｏｃｒｅｗ",
             "Nánöcrew",
+            "Νanocrew",
+            "ΝANOCREW",
+            "Nanoϲrew",
+            "NANOϹREW",
+            "Nanocreνν",
+            "ꓠꓮꓠꓳꓚꓣꓰꓪ",
+            "NᎪNOᏟᎡᎬᎳ",
             "Nanocrew Login",
             "Acme AI",
             "acme ai",

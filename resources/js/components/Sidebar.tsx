@@ -121,7 +121,7 @@ export default function Sidebar({ path, className }: Props) {
     );
 }
 
-/** The nanos and groups of a space, with the artifacts someone pinned, with a field to find one once there are many. */
+/** The nanos and groups of a space and the artifacts someone pinned, and a field to find one once there are many. */
 function Chats({ path }: { path: string }) {
     const { crew, groups, archived, pinnedPages: pages } = usePage<SharedProps>().props;
     const [query, setQuery] = useState('');
@@ -168,7 +168,7 @@ function Chats({ path }: { path: string }) {
                     />
                     <Input
                         type="search"
-                        aria-label="Search nanos and groups"
+                        aria-label="Search nanos, groups and pinned artifacts"
                         placeholder="Search"
                         autoComplete="off"
                         className="border-transparent bg-sidebar-accent/60 pl-9 max-md:h-11 max-md:rounded-xl max-md:pl-10.5 max-md:text-body-lg dark:bg-sidebar-accent/60"
@@ -264,7 +264,8 @@ function Chats({ path }: { path: string }) {
                 {isSearching && found.chats.length + found.archived.length === 0 && (
                     <li className="px-3 py-2 text-body text-muted-foreground">
                         <span role="status">
-                            Nothing matches. This looks at names and roles, not at what was said.
+                            Nothing matches. This looks at names and roles, and at artifacts you
+                            pinned, but not at what was said.
                         </span>
                     </li>
                 )}

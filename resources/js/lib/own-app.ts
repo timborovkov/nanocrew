@@ -56,7 +56,7 @@ function make(tag: 'link' | 'meta', attributes: Record<string, string>): () => H
 }
 
 /** Say which app the page is. Without tags, it's none. */
-function wear(tags?: Tags): void {
+export function wear(tags?: Tags): void {
     const isOther = put(
         'link[rel=manifest]',
         make('link', { rel: 'manifest', crossorigin: 'use-credentials' }),
@@ -102,17 +102,25 @@ const OPENED = 'own-app';
  * the address, which is gone once something was saved.
  */
 export function useOwnWindow(base: string): boolean {
-    const [isOwn] = useState(() => {
-        if (!isInstalled()) {
-            return false;
-        }
-
-        if (new URLSearchParams(window.location.search).has('own')) {
-            keep('sessionStorage', OPENED, base);
-        }
-
-        return kept('sessionStorage', OPENED) === base;
-    });
+    const [isOwn] = useState(() => openedAs(base));
 
     return isOwn;
+}
+
+/** The same, and keep what the address says for the rest of the visit. */
+export function openedAs(base: string): boolean {
+    if (!isInstalled()) {
+        return false;
+    }
+
+    if (new URLSearchParams(window.location.search).has('own')) {
+        keep('sessionStorage', OPENED, base);
+    }
+
+    return kept('sessionStorage', OPENED) === base;
+}
+
+/** Whether this window is an artifact's own, wherever in it someone went. Then nothing for Nanocrew belongs in it. */
+export function isArtifactWindow(): boolean {
+    return isInstalled() && !!kept('sessionStorage', OPENED);
 }

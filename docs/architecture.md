@@ -218,7 +218,8 @@ Who wrote a comment is its `Author`: a `Byline` for someone inside or a nano, or
 
 - Icons come from `/app-icons/{colour}/{sign}/{size}`, which everyone may open, because phones and Google's servers fetch them without a login. The address has a colour and the first letter, and nothing about the artifact.
 - A title is what a nano or a stranger wrote, and a home screen shows it without anything of ours beside it. So `page_apps::name` takes out what can't be seen, and puts "Artifact:" before a name that reads like ours, also with letters that only look the same.
-- A pin is a row in `pins`, in one order with someone's nanos and groups.
+- A pin is a row in `pins`, in one order with someone's nanos and groups. It stays when the nano is archived, because the artifact still opens.
+- A window that the manifest opened keeps in its session storage that it's the artifact's (`lib/own-app.ts`). Notifications, what a phone shares and the number on the icon are Nanocrew's, so they leave it alone. The window says so itself when the service worker asks, because its address can't: Nanocrew's own window shows the same page.
 - A guest's cookie has the path `/guest/{page}`, so the manifest is fetched with it (`use-credentials`), and a stranger gets a 404.
 - Known limit: Chrome and Edge count every address in the scope of an installed app as that app. With Nanocrew installed, they don't offer to install an artifact. The guide says what works then.
 - Known limit: Apple copies a site's cookies into an app on the home screen, but doesn't say which. A guest's app that wasn't given theirs asks for the link they were sent (`PasteLink`).

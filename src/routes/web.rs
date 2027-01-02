@@ -574,7 +574,9 @@ pub fn routes(route: &mut Router) {
             route
                 .get("/p/{key}/pictures/{picture}", page_links::picture)
                 .middleware(limit_pictures);
-            route.get("/app-icons/{colour}/{sign}/{size}", app_icons::show);
+            route
+                .get("/app-icons/{colour}/{sign}/{size}", app_icons::show)
+                .middleware(limit_pictures);
         });
 
     // For someone who joined by a link, without an account. They have a session, but it says nothing about them:

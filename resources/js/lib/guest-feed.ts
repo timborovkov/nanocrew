@@ -39,6 +39,7 @@ export function useGuestFeed(address: string): void {
         const all = createReloader(() => ({
             only: [
                 'page',
+                'app',
                 'shown',
                 'versions',
                 'guest',

@@ -1,6 +1,7 @@
 import { usePage } from '@inertiajs/react';
 import { useEffect } from 'react';
 
+import { isArtifactWindow } from '@/lib/own-app';
 import type { SharedProps } from '@/lib/types';
 
 /** Not every browser has these, and an iPhone only once someone allowed notifications. */
@@ -25,7 +26,7 @@ export function useBadge(): void {
     const { component, props } = usePage<Partial<SharedProps>>();
     const { toApprove = 0 } = props;
     // An artifact that's an app has an icon of its own, and nothing waits there...
-    const isOurs = component !== 'Pages/App';
+    const isOurs = component !== 'Pages/App' && !isArtifactWindow();
 
     useEffect(() => {
         if (isOurs) {

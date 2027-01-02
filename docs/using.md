@@ -31,7 +31,7 @@
 - **What you haven't read** stands out in the list, with a dot, once a nano is done or couldn't finish. It goes away on all your devices when you open the chat. Others in the space have their own.
 - **Pin** a nano or a group to keep it above the others. Point at it and press the pin. On a phone, pull its row to the left, or rest a finger on it for a menu. To put several in another order, drag them, with a finger after a long press, or press the pin for a menu. [Artifacts](#use-an-artifact-like-an-app) can be there too. Others in the space don't see your pins.
 - **Hide the list** with the button at its top right, for more room. The same button at the top left of the page brings it back. On a phone the list is a page of its own.
-- **Search the list** once you have six or more nanos and groups. It looks at names, roles and who is in a group, and finds archived nanos too. Enter opens the first one.
+- **Search the list** once it has six or more rows. It looks at names, roles and who is in a group, and finds archived nanos and the artifacts you pinned too. Enter opens the first one.
 
 ## How a nano looks
 

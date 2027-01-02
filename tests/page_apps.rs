@@ -2,7 +2,7 @@
 
 use app::actions::guests::{self, Joined, Terms};
 use app::actions::nanos::open_conversation;
-use app::actions::{invites, pages};
+use app::actions::{invites, page_apps, pages};
 use app::models::{GuestRole, Nano, Page, PageKind, User};
 use app::services::sandbox::Sandbox;
 use app::testing::{join, login};
@@ -160,6 +160,22 @@ async fn its_name_cant_pass_for_ours(app: Application) -> laravel::Result<()> {
             .assert_inertia()
             .equals("app.name", name);
     }
+
+    // Its icon has the first letter, or none that could be taken for another...
+    for (title, sign) in [("Élan", "e"), ("🎉 7 days", "7"), ("東京", "other"), ("🎉", "other")] {
+        let page = make(&nano, title).await?;
+
+        assert!(
+            page_apps::icon(&page).ends_with(&format!("/{sign}")),
+            "{title}: {}",
+            page_apps::icon(&page)
+        );
+    }
+
+    // One of nothing that can be seen still has a name...
+    let mut blank = make(&nano, "Trip").await?;
+    blank.title = "\u{200b}".to_owned();
+    assert_eq!(page_apps::name(&blank), format!("Artifact {}", blank.id));
 
     Ok(())
 }

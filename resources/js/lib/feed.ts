@@ -452,6 +452,7 @@ const LIVE_PROPS = [
     'pull',
     'pages',
     'page',
+    'app',
     'shown',
     'versions',
     'lists',
