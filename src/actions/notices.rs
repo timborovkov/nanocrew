@@ -331,7 +331,7 @@ async fn nano_done(
                 let is_new = |question: &&Question| made.questions.iter().all(|asked| asked.id != question.id);
                 let from_before = question.iter().find(is_new).cloned();
                 made.questions.extend(from_before);
-                replies::send_cards(account, nano, &made).await?;
+                replies::send_cards(account, nano, run.chat(), &made).await?;
 
                 true
             }

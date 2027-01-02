@@ -86,9 +86,10 @@ async fn look_back_if_due(nano: &Nano) -> laravel::Result<()> {
 async fn chats_of(nano: &Nano) -> laravel::Result<Vec<ChatId>> {
     let (nano_id, since) = (nano.id, laravel::now().timestamp() - RECENT);
     let others: Vec<(u64,)> = db::query!(
-        "SELECT DISTINCT side_chat_id FROM runs
-        WHERE nano_id = {nano_id} AND side_chat_id IS NOT NULL AND updated_at >= {since}
-        ORDER BY side_chat_id"
+        "SELECT id FROM side_chats
+        WHERE nano_id = {nano_id}
+            AND EXISTS (SELECT 1 FROM runs WHERE runs.side_chat_id = side_chats.id AND runs.updated_at >= {since})
+        ORDER BY id"
     )
     .select_as()
     .await?;

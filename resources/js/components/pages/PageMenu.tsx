@@ -1,4 +1,4 @@
-import { router } from '@inertiajs/react';
+import { router, usePage } from '@inertiajs/react';
 import { EllipsisIcon, PencilIcon, PinIcon, PinOffIcon, Trash2Icon } from 'lucide-react';
 import { useState } from 'react';
 import type { FormEvent, ReactNode } from 'react';
@@ -32,6 +32,7 @@ import {
 import { Input } from '@/components/ui/input';
 import { reveal } from '@/lib/reveal';
 import { inBackground, orSay } from '@/lib/saves';
+import type { OpenedSideChat } from '@/lib/types';
 
 interface Props {
     page: { id: number; title: string; pinned: boolean };
@@ -45,6 +46,9 @@ interface Props {
 /** Rename, pin or delete what a nano made. */
 export default function PageMenu({ page, mayManage, onError, children }: Props) {
     const [open, setOpen] = useState<'rename' | 'delete' | null>(null);
+    const { sideChat } = usePage<{ sideChat?: OpenedSideChat | null }>().props;
+    // Back to the chat it's listed beside...
+    const from = sideChat ? `?side_chat=${sideChat.id}` : '';
 
     function pin() {
         router.patch(
@@ -112,7 +116,7 @@ export default function PageMenu({ page, mayManage, onError, children }: Props) 
                             variant="destructive"
                             onClick={() => {
                                 setOpen(null);
-                                router.delete(`/pages/${page.id}`, {
+                                router.delete(`/pages/${page.id}${from}`, {
                                     preserveScroll: true,
                                     ...orSay(onError),
                                 });

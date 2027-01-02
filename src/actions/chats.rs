@@ -143,8 +143,8 @@ pub fn saved_pages<'a>(
     pages
 }
 
-/// The chat that this nano is loaded for, as this person may see it. What a nano asks someone else, and why something of theirs
-/// failed, is only for them.
+/// The chat that this nano is loaded for, as this person may see it. What a nano asks someone else,
+/// and why something of theirs failed, is only for them.
 pub async fn load(nano: &Nano, viewer: impl Into<Person>) -> laravel::Result<Chat> {
     let viewer = viewer.into();
     let runner = laravel::resolve::<Runner>().await?;

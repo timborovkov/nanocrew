@@ -1,9 +1,10 @@
-import { Link, router } from '@inertiajs/react';
+import { Link, router, usePage } from '@inertiajs/react';
 
 import { Button } from '@/components/ui/button';
 import { buttonVariants } from '@/components/ui/button-variants';
 import type { Opened } from '@/lib/artifacts';
 import { orSay } from '@/lib/saves';
+import type { OpenedSideChat } from '@/lib/types';
 
 interface Props {
     artifact: Opened;
@@ -17,6 +18,7 @@ interface Props {
 /** Says that a version isn't the newest one, and offers to bring it back. */
 export default function OldVersion({ artifact, beside, newest, onError }: Props) {
     const { page, shown, mayManage } = artifact;
+    const { sideChat } = usePage<{ sideChat?: OpenedSideChat | null }>().props;
 
     if (shown.number === page.revision) {
         return null;
@@ -34,7 +36,7 @@ export default function OldVersion({ artifact, beside, newest, onError }: Props)
                     onClick={() =>
                         router.post(
                             `/pages/${page.id}/versions`,
-                            { revision: shown.number, beside },
+                            { revision: shown.number, beside, side_chat: sideChat?.id },
                             { ...orSay(onError), preserveState: true },
                         )
                     }

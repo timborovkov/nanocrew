@@ -109,6 +109,16 @@ pub async fn rename(chat: &mut SideChat, title: &str) -> laravel::Result<()> {
     tell(chat.nano_id).await
 }
 
+/// Where a nano's chat is: one of its others, or the main one if that isn't there or is another nano's.
+pub async fn address(nano_id: u64, side_chat: Option<u64>) -> laravel::Result<String> {
+    let chat = match side_chat {
+        Some(id) => SideChat::find(id).await?.filter(|chat| chat.nano_id == nano_id),
+        None => None,
+    };
+
+    Ok(chat.map_or(ChatId::Nano(nano_id), |chat| ChatId::Side(chat.id)).path())
+}
+
 /// Someone wrote in a chat. If it has no name yet, it gets one from that. Call it in the transaction that saves the
 /// message.
 pub async fn written(chat: ChatId, text: &str, files: &[Kept]) -> laravel::Result<()> {

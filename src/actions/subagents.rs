@@ -1136,8 +1136,8 @@ pub async fn only_works_for(nano: &Nano, person: impl Into<Person>) -> laravel::
 }
 
 /// End what a nano's subagents do for others, in one chat or everywhere, and what it does for guests, so that this
-/// person can take the nano, the group or the chat away. They can't stop those in the chat. Nothing ends while anything else keeps the nano there.
-/// Returns whether any did.
+/// person can take the nano, the group or the chat away. They can't stop those in the chat. Nothing ends while
+/// anything else keeps the nano there. Returns whether any did.
 pub async fn make_way(nano: &Nano, room: Option<Room>, person: impl Into<Person>) -> laravel::Result<bool> {
     let person = person.into();
     let mut runs = runs::unfinished(vec![nano.id]).await?;

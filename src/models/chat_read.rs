@@ -1,8 +1,8 @@
 use laravel::model::model;
 use laravel::time::Timestamp;
 
-/// Until when one person has read a nano's main chat, another one with it, or a group. Without one, they've read nothing since they
-/// joined the space.
+/// Until when one person has read a nano's main chat, another one with it, or a group. Without one, they've read nothing
+/// since they joined the space.
 #[model]
 pub struct ChatRead {
     pub id: u64,

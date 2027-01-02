@@ -8,7 +8,7 @@ use super::images::inline;
 use crate::actions::drawings;
 use crate::actions::{
     self, artifact_comments, artifact_data, artifact_problems, guests, libraries, page_links, page_lists, page_nanos,
-    pages, spaces,
+    pages, side_chats, spaces,
 };
 use crate::models::{Nano, Page, PageKind, PagePicture, PagePolicy, PageRevision, User};
 
@@ -186,13 +186,24 @@ pub async fn update(
     Ok(Redirect::back())
 }
 
-pub async fn destroy(Authenticated(user): Authenticated<User>, page: Page) -> laravel::Result<Redirect> {
+/// Where it's deleted from.
+#[laravel::query]
+pub struct DeletedFrom {
+    /// The chat beside which it's listed, if that isn't its nano's main one.
+    pub side_chat: Option<u64>,
+}
+
+pub async fn destroy(
+    Authenticated(user): Authenticated<User>,
+    page: Page,
+    Query(from): Query<DeletedFrom>,
+) -> laravel::Result<Redirect> {
     user.authorize(PagePolicy::manage, &page).await?;
 
     let nano_id = page.nano_id;
     pages::delete(page).await?;
 
-    Ok(Redirect::to(format!("/nanos/{nano_id}")))
+    Ok(Redirect::to(side_chats::address(nano_id, from.side_chat).await?))
 }
 
 /// A picture on any version that's kept.

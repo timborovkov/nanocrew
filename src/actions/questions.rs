@@ -19,7 +19,7 @@ use crate::actions::marks::{self, Mark};
 use crate::actions::messaging::answers;
 use crate::actions::runs::{self, Place};
 use crate::actions::transcripts::Entry;
-use crate::actions::{approvals, delegation};
+use crate::actions::{approvals, delegation, side_chats};
 use crate::models::{
     ApprovalMode, ChatId, Choice, Group, GroupMessage, Nano, OnBehalf, Person, Question, QuestionStatus, Room, Run,
     Trigger,
@@ -254,7 +254,11 @@ pub async fn record_answer(question: &Question, nano: &Nano, option: u32) -> lar
     let person = Person::from(question);
     let (trigger, place) = match question.room.in_group() {
         Some(id) => (Trigger::Group, in_group(question, nano, id, &label).await?),
-        None => (Trigger::Message, Place::in_room(question.room)),
+        None => {
+            side_chats::written(question.chat(), &label, &[]).await?;
+
+            (Trigger::Message, Place::in_room(question.room))
+        }
     };
     let mut run = runs::add(nano, person, trigger, "", place).await?;
     let on_behalf = held_to(question, nano).await?;

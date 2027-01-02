@@ -430,8 +430,8 @@ async fn pulls_of(sessions: &[CodingSession], viewer: Person) -> laravel::Result
         .collect())
 }
 
-/// The sessions that calls in one of a nano's own chats are about, and all that are at work there, oldest first. Only this
-/// person's.
+/// The sessions that calls in one of a nano's own chats are about, and all that are at work there, oldest first.
+/// Only this person's.
 pub async fn shown(nano: &Nano, room: Room, viewer: Person, named: Vec<u64>) -> laravel::Result<Vec<Shown>> {
     let sessions = coding_sessions::of(nano, room, viewer)
         .filter(CodingSession::command.is_not_null() | CodingSession::id.is_in(named))

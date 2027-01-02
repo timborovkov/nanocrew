@@ -6,7 +6,7 @@ use app::actions::approvals::Gate;
 use app::actions::groups::present;
 use app::actions::nanos::open_conversation;
 use app::actions::{
-    awaited_commands, chats, crew, delegation, members, nanos, own_commands, runs, side_chats, subagents,
+    awaited_commands, chats, crew, delegation, members, nanos, own_commands, pages, runs, side_chats, subagents,
 };
 use app::ai::NanoAgent;
 use app::ai::team::Team;
@@ -23,7 +23,7 @@ use laravel::db;
 use laravel::model::{create, update};
 use laravel::testing::TestResponse;
 use laravel::testing::prelude::*;
-use laravel::time::Timestamp;
+use laravel::time::{SignedDuration, Timestamp};
 use serde_json::Value;
 
 fn with_more_chats() -> Application {
@@ -476,6 +476,12 @@ async fn a_question_is_passed_over_only_in_its_own_chat(app: Application) -> lar
     settle_all().await?;
     assert_eq!(Question::find_or_fail(question.id).await?.status, QuestionStatus::Open);
 
+    // A click is a message too, so the chat comes up again and doesn't fold away...
+    let long_ago = laravel::now().timestamp() - SignedDuration::from_hours(24 * 30);
+    update!(SideChat::query().filter(SideChat::id.eq(letters.id)) {
+        used_at: Some(long_ago),
+    })
+    .await?;
     app.post(format!("/questions/{}/answer", question.id))
         .acting_as(&user)
         .header("X-Inertia", "true")
@@ -486,6 +492,63 @@ async fn a_question_is_passed_over_only_in_its_own_chat(app: Application) -> lar
     let here = there(&nano, &letters).await?;
     assert_eq!(said(&here, &user).await?.last().map(String::as_str), Some("Red it is."));
     assert_eq!(said(&nano, &user).await?, ["Hi", "Hello."]);
+    let clicked_in = SideChat::find_or_fail(letters.id).await?;
+    assert_eq!(clicked_in.title, "Letters");
+    assert!(clicked_in.used_at.expect("when it was used") > long_ago);
+
+    Ok(())
+}
+
+#[laravel::test(app = with_more_chats)]
+async fn what_is_done_beside_a_chat_leads_back_to_it(app: Application) -> laravel::Result<()> {
+    let (user, nano) = nano().await?;
+    let letters = chat(&nano, &user, "Letters").await?;
+    let others = chat(&named(&user, "Scout").await?, &user, "Plans").await?;
+    let words = json!([{ "kind": "text", "text": "Hello" }]);
+    let blocks = serde_json::from_value(words).expect("blocks");
+    let page = pages::make(&nano, &Sandbox::fake(), "Report", blocks, false).await?;
+    let restore = async |body: Value| {
+        app.post(format!("/pages/{}/versions", page.id))
+            .acting_as(&user)
+            .json(body)
+            .await
+    };
+
+    restore(json!({ "revision": 1, "beside": true, "side_chat": letters.id }))
+        .await
+        .assert_redirect_to(format!("{}?artifact={}", path(&letters), page.id));
+    // Another nano's chat is none of this one's...
+    restore(json!({ "revision": 1, "beside": true, "side_chat": others.id }))
+        .await
+        .assert_redirect_to(format!("{}?artifact={}", home(&nano), page.id));
+
+    app.put(format!("{}/model", home(&nano)))
+        .acting_as(&user)
+        .header("referer", path(&letters))
+        .json(json!({ "connection_id": null, "model": null }))
+        .await
+        .assert_redirect_to(path(&letters));
+
+    app.delete(format!("/pages/{}?side_chat={}", page.id, letters.id))
+        .acting_as(&user)
+        .await
+        .assert_redirect_to(path(&letters));
+
+    Ok(())
+}
+
+/// Nearly every run is in no side chat. An index that has those too is taken for what groups ask, and reads them all.
+#[laravel::test]
+async fn no_index_has_what_is_in_no_side_chat(_app: Application) -> laravel::Result<()> {
+    let indexes: Vec<(String, String)> =
+        db::query!("SELECT name, sql FROM sqlite_master WHERE type = 'index' AND sql LIKE '%(side_chat_id)%'")
+            .select_as()
+            .await?;
+    assert_eq!(indexes.len(), 9);
+
+    for (name, sql) in indexes {
+        assert!(sql.ends_with("WHERE side_chat_id IS NOT NULL"), "{name}: {sql}");
+    }
 
     Ok(())
 }

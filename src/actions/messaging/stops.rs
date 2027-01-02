@@ -3,8 +3,8 @@ use crate::actions::{awaited_commands, coding_sessions, delegation, goals, messa
 use crate::models::{ChatId, Nano, Person, Room, RunStatus, Trigger};
 use crate::services::hidden::reveal;
 
-/// Stop what a nano does in its main chat for someone who said so outside the app, where that's the chat they see, and say in words what came of it. `is_dropped`
-/// is whether something they sent just before won't be passed on.
+/// Stop what a nano does in its main chat for someone who said so outside the app, where that's the chat they see,
+/// and say in words what came of it. `is_dropped` is whether something they sent just before won't be passed on.
 ///
 /// Do it in a transaction, and then hand what it left to `finish`.
 pub async fn stop(nano: &Nano, person: Person, is_dropped: bool) -> laravel::Result<(String, Aftermath)> {

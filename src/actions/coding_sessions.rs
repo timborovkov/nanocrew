@@ -611,8 +611,8 @@ async fn has_room(person: Person, is_new: bool) -> laravel::Result<bool> {
     Ok(taken < at_once)
 }
 
-/// The owner's message that limits count from, in whichever of the nano's chats they wrote it, or 0. Every turn of a goal is a request of its own, so only a new
-/// message lets a nano go on.
+/// The owner's message that limits count from, in whichever of the nano's chats they wrote it, or 0. Every turn
+/// of a goal is a request of its own, so only a new message lets a nano go on.
 async fn asked_in(run: &Run) -> laravel::Result<u64> {
     let asked = Run::query()
         .filter(Run::nano_id.eq(run.nano_id))
@@ -939,7 +939,8 @@ pub async fn stopped(nano: &Nano, room: Room, person: Person, spared: Option<&st
     ))
 }
 
-/// All that agents do in a chat that goes away has to end, whoever it's for. Call it in the transaction that deletes it.
+/// All that agents do in a chat that goes away has to end, whoever it's for. Call it in the transaction that
+/// deletes it.
 pub async fn leave(nano: &Nano, room: Room) -> laravel::Result<Aftermath> {
     let sessions = working()
         .filter(CodingSession::nano_id.eq(nano.id))
