@@ -271,6 +271,7 @@ pub struct Quote {
     /// Nothing once it's gone.
     original: Option<Excerpt>,
     /// The lines of a pull request it's about, and then it's no message.
+    #[serde(skip_serializing_if = "Option::is_none")]
     lines: Option<Lines>,
 }
 
