@@ -6,6 +6,7 @@ Each release has a heading with its version, and what's below it goes into the r
 
 New:
 
+- **Know when a key ends.** Settings shows when your keys for OpenRouter and GitHub end, and you can enter the day for others. You're reminded a week before. When a provider stops taking a key, your nanos no longer try it, you're told once, also when a key only keeps failing, and your backup model takes over if you picked one. Sign-ins that nobody uses for a while are renewed by themselves. [How it works](https://github.com/timborovkov/nanocrew/blob/main/docs/models.md#when-a-key-ends)
 - **Routines check first.** Give a routine a command that looks whether there's anything to do, or ask your nano to write one. If it finds nothing, the run is skipped and your model isn't asked, so looking every ten minutes costs nothing. The run history shows what was skipped, and you hear about it if the command breaks. [How to check first](https://github.com/timborovkov/nanocrew/blob/main/docs/routines.md#check-first)
 - **Be told once.** Ask a nano “tell me when the deploy is done, at the latest by six”. It looks until then, tells you once it has happened, and tells you if it hasn't. [How waiting works](https://github.com/timborovkov/nanocrew/blob/main/docs/routines.md#wait-for-something-once)
 - **More from GitHub starts a routine.** Finished workflows, reviews and comments, besides pushes, issues and pull requests. If you added a webhook on GitHub before, [tick the new events there too](https://github.com/timborovkov/nanocrew/blob/main/docs/updates.md#from-033-to-the-next-one).

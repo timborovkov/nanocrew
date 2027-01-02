@@ -4,7 +4,7 @@ use futures_util::StreamExt;
 use laravel::ai::ProviderTarget;
 use laravel::config::ai::{Anthropic, Gemini, OpenAi, OpenAiCompatible, Xai};
 use laravel::http::client::{self, Client, ConnectionError, PendingRequest};
-use laravel::time::ToSpan;
+use laravel::time::{SignedDuration, Timestamp, ToSpan};
 use serde::Serialize;
 use serde_json::Value;
 
@@ -78,6 +78,31 @@ pub struct Limit {
 pub struct Refusal {
     pub field: &'static str,
     pub message: String,
+    /// Whether the provider doesn't take the key any more, and not only right now or for this.
+    pub refuses_key: bool,
+}
+
+/// When a key ends, as far as anyone knows.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Ends {
+    pub at: Option<Timestamp>,
+    /// Whether someone typed it, rather than the provider saying so.
+    pub typed: bool,
+}
+
+impl Ends {
+    /// What the provider says counts for more than what someone typed.
+    pub fn or(self, typed: Self) -> Self {
+        if self.at.is_some() { self } else { typed }
+    }
+
+    /// Whether that's what was known before. Saving a time can cut off its smallest parts.
+    pub fn is_at(self, known: Option<Timestamp>) -> bool {
+        match (self.at, known) {
+            (Some(at), Some(known)) => at.duration_since(known).abs() < SignedDuration::from_mins(1),
+            (at, known) => at == known,
+        }
+    }
 }
 
 /// A provider that answered.
@@ -85,6 +110,17 @@ pub struct Connected {
     pub access: Access,
     /// Empty if the server doesn't list its models, which also means the key wasn't checked.
     pub models: Option<Vec<ListedModel>>,
+    pub ends: Ends,
+}
+
+impl Connected {
+    /// When it ends, by what someone typed, unless its provider said so.
+    pub fn or_ends(self, typed: Ends) -> Self {
+        Self {
+            ends: self.ends.or(typed),
+            ..self
+        }
+    }
 }
 
 impl Refusal {
@@ -92,6 +128,14 @@ impl Refusal {
         Self {
             field: "key",
             message: message.into(),
+            refuses_key: false,
+        }
+    }
+
+    fn of_the_key(message: impl Into<String>) -> Self {
+        Self {
+            refuses_key: true,
+            ..Self::key(message)
         }
     }
 
@@ -99,6 +143,7 @@ impl Refusal {
         Self {
             field: "address",
             message: message.into(),
+            refuses_key: false,
         }
     }
 }
@@ -146,9 +191,11 @@ impl Access {
     /// Ask the provider for its models, which also shows whether the key works.
     pub async fn connect(self) -> Result<Connected, Refusal> {
         // Its model list is public, so ask about the key first...
-        if self.provider == Provider::OpenRouter {
-            self.fetch(&format!("{OPENROUTER}/key")).await?.check(&self)?;
-        }
+        let ends = if self.provider == Provider::OpenRouter {
+            self.fetch(&format!("{OPENROUTER}/key")).await?.check(&self)?.ends()
+        } else {
+            Ends::default()
+        };
 
         let answer = self.fetch(&self.list_url()).await?;
 
@@ -162,6 +209,7 @@ impl Access {
             Some(models) => Ok(Connected {
                 access: self,
                 models: Some(models),
+                ends,
             }),
             None if self.provider == Provider::Compatible => Err(Refusal::address(
                 "That address doesn't answer like an OpenAI-compatible server. It usually ends in /v1.",
@@ -179,6 +227,7 @@ impl Access {
             return Ok(Connected {
                 access: self,
                 models: None,
+                ends: Ends::default(),
             });
         };
 
@@ -192,9 +241,21 @@ impl Access {
             Some(models) => Ok(Connected {
                 access: versioned,
                 models: Some(models),
+                ends: Ends::default(),
             }),
             None => Err(Refusal::address("Nothing at that address answers like a model server.")),
         }
+    }
+
+    /// Find out whether a key still works, and when it ends. Only OpenRouter tells, so nothing for the others.
+    pub async fn ends(self) -> Result<Option<Ends>, Refusal> {
+        if self.provider == Provider::OpenRouter {
+            let answer = self.fetch(&format!("{OPENROUTER}/key")).await?.check(&self)?;
+
+            return Ok(Some(answer.ends()));
+        }
+
+        self.connect().await.map(|_| None)
     }
 
     /// Ask what's left on the key. Only OpenRouter tells a normal key.
@@ -361,6 +422,9 @@ impl Answer {
                 "OpenAI doesn't let this ChatGPT plan be used in other apps.",
             )),
             401 if access.key.is_none() => Err(Refusal::key("This server needs a key.")),
+            status if refuses_key(access.provider, status, &String::from_utf8_lossy(&self.body)) => {
+                Err(Refusal::of_the_key("That key didn't work. Check it and try again."))
+            }
             401 => Err(Refusal::key("That key didn't work. Check it and try again.")),
             400 if self.blames_the_key() => Err(Refusal::key("That key didn't work. Check it and try again.")),
             403 => Err(Refusal::key(
@@ -377,6 +441,16 @@ impl Answer {
 
     fn blames_the_key(&self) -> bool {
         blames_the_key(&String::from_utf8_lossy(&self.body))
+    }
+
+    /// When OpenRouter says that the key ends.
+    fn ends(&self) -> Ends {
+        let body: Value = serde_json::from_slice(&self.body).unwrap_or_default();
+
+        Ends {
+            at: body["data"]["expires_at"].as_str().and_then(|at| at.parse().ok()),
+            typed: false,
+        }
     }
 
     /// The models that can chat, newest first where the provider says when they came out.
@@ -410,6 +484,44 @@ pub fn blames_the_key(text: &str) -> bool {
     let text = text.to_ascii_lowercase();
 
     text.contains("api key") || text.contains("api_key_invalid")
+}
+
+/// Whether a provider doesn't take a key any more. One that may not do this, has no credit left or asks for too much
+/// still works for the rest, and OpenAI also says 401 when a key lacks a permission.
+pub fn refuses_key(provider: Provider, status: u16, text: &str) -> bool {
+    let text = text.to_ascii_lowercase();
+
+    match status {
+        401 => !text.contains("scope") && !text.contains("permission"),
+        400 => matches!(provider, Provider::Gemini | Provider::Xai) && blames_the_key(&text),
+        _ => false,
+    }
+}
+
+/// What a failed request says about the key it was made with.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum KeyTrouble {
+    #[default]
+    None,
+    /// It may be the key, or only what was asked of it. That it keeps happening tells.
+    Unsure,
+    /// The provider doesn't take it any more.
+    Refused,
+}
+
+/// A limit, an empty account and a provider that's down say nothing about the key, because they pass.
+pub fn key_trouble(provider: Provider, status: u16, text: &str) -> KeyTrouble {
+    let text = text.to_ascii_lowercase();
+    // OpenRouter also says 403 about what someone wrote...
+    let is_about_something_else = ["rate limit", "moderation", "flagged", "credit", "billing"]
+        .iter()
+        .any(|known| text.contains(known));
+
+    match status {
+        _ if refuses_key(provider, status, &text) => KeyTrouble::Refused,
+        401 | 403 if !is_about_something_else => KeyTrouble::Unsure,
+        _ => KeyTrouble::None,
+    }
 }
 
 fn can_chat(entry: &Value, provider: Provider) -> bool {

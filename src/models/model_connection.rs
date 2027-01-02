@@ -27,6 +27,19 @@ pub struct ModelConnection {
     pub models: Json<Vec<ListedModel>>,
     /// Whether the provider has shown that the key works. Some servers have no way to ask.
     pub checked: bool,
+    /// When the provider stopped taking the key. Nothing uses it until it's replaced or works in a test.
+    pub refused_at: Option<Timestamp>,
+    /// When it ends, if the provider says so or its owner typed it.
+    pub expires_at: Option<Timestamp>,
+    #[default]
+    pub expires_typed: bool,
+    /// Whether its owner heard that it ends soon.
+    #[default]
+    pub told_soon: bool,
+    /// How often in a row it was turned down without a clear reason, and since when.
+    #[default]
+    pub key_failures: u32,
+    pub failing_since: Option<Timestamp>,
     /// New each time the key or address changes.
     #[serde(skip)]
     pub version: String,

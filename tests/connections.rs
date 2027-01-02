@@ -11,7 +11,7 @@ use app::actions::routine_runs::{self, Cause};
 use app::actions::routines::{self, Author, Saved};
 use app::actions::transcripts::Transcript;
 use app::actions::webhooks::Sent;
-use app::actions::{approvals, chats, connections, github_access, groups, runs, tool_places, unread_tools};
+use app::actions::{approvals, chats, connections, expiries, github_access, groups, runs, tool_places, unread_tools};
 use app::ai::{NanoAgent, Reviewer};
 use app::models::{
     ApprovalMode, ApprovalRule, Device, Effect, McpServer, McpTool, Nano, NanoChoice, OnBehalf, Person, Place, Review,
@@ -2068,6 +2068,28 @@ async fn a_token_is_renewed_once_however_many_need_it(app: Application) -> larav
             .body
             .contains("refresh_token=refresh-for-first")
     );
+
+    Ok(())
+}
+
+#[laravel::test(app = at_home)]
+async fn a_sign_in_nobody_uses_is_renewed_before_it_runs_out(app: Application) -> laravel::Result<()> {
+    let user = User::factory().create().await?;
+    let server = FakeServer::start().await;
+    signed_in(&app, &user, &server, 3600).await?;
+    server.change().token = Some("second".to_owned());
+    server.change().grants.push_back(grant("second", 3600));
+
+    app.travel(1.days());
+    expiries::look().await?;
+    assert_eq!(server.requests("/token").len(), 1);
+
+    app.travel(4.days());
+    expiries::look().await?;
+    expiries::look().await?;
+
+    assert_eq!(server.requests("/token").len(), 2);
+    assert!(!saved().await?.needs_sign_in);
 
     Ok(())
 }

@@ -7,7 +7,7 @@ use tokio::sync::OnceCell;
 
 use crate::actions::models::MainModel;
 use crate::actions::spaces::{self, SpaceCard};
-use crate::actions::{approval_queue, crew, groups, models, push, spending, telemetry, voice, welcome};
+use crate::actions::{approval_queue, crew, expiries, groups, models, push, spending, telemetry, voice, welcome};
 use crate::models::{Group, Nano, User};
 use crate::services::own_sites;
 
@@ -64,6 +64,7 @@ impl inertia::Middleware for HandleInertiaRequests {
             mainModel => prop(&shell, async move |shell: Arc<Shell>| shell.main_model().await.cloned().map(Some)),
             voice => prop(&shell, async move |shell: Arc<Shell>| voice::card(&shell.user).await.map(Some)),
             onHold => prop(&shell, async move |shell: Arc<Shell>| spending::on_hold(&shell.user).await),
+            toReplace => prop(&shell, async move |shell: Arc<Shell>| expiries::to_replace(&shell.user).await),
             runsInstall => prop(&shell, async move |shell: Arc<Shell>| shell.runs_install().await),
             telemetryNotice => prop(&shell, async move |shell: Arc<Shell>| match shell.runs_install().await? {
                 true => telemetry::notice().await,
