@@ -27,6 +27,9 @@ const WEBM: &[u8] = include_bytes!("fixtures/recordings/chrome.webm");
 const MP4: &[u8] = include_bytes!("fixtures/recordings/safari.mp4");
 const OGG: &[u8] = include_bytes!("fixtures/recordings/telegram.ogg");
 
+/// Someone reading a sentence from Howards End. NOTICE says where it's from.
+const SPEECH: &[u8] = include_bytes!("fixtures/recordings/speech.ogg");
+
 /// An install with a folder of its own, where the models would be and the storage is.
 struct Install<'a> {
     folder: PathBuf,
@@ -531,6 +534,18 @@ fn really(recording: &[u8]) -> Value {
     assert!(answer.status.success());
 
     serde_json::from_slice(&answer.stdout).expect("an answer")
+}
+
+#[test]
+#[ignore = "needs the models"]
+fn writes_down_what_someone_says() {
+    let answer = really(SPEECH);
+    let text = answer["text"].as_str().expect("words");
+
+    assert!(
+        text.contains("unlikely people") && text.contains("several days"),
+        "{text}"
+    );
 }
 
 #[test]

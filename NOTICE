@@ -76,3 +76,7 @@ comes with the MIT License above. Copyright (c) 2020-present Silero Team.
 Recordings are decoded by Symphonia, https://github.com/pdeljanov/Symphonia, under the
 Mozilla Public License 2.0, https://mozilla.org/MPL/2.0/. It's used unchanged, and its
 source is there.
+
+tests/fixtures/recordings/speech.ogg is from LibriSpeech, https://www.openslr.org/12, by
+Vassil Panayotov and others, under CC BY 4.0, https://creativecommons.org/licenses/by/4.0/.
+It was compressed again.
