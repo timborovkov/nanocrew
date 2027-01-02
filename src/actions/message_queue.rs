@@ -17,7 +17,8 @@ use crate::actions::replies::{self, Quote, Within};
 use crate::actions::runs::Work;
 use crate::actions::{delegation, groups, routine_runs, runs, spaces, uploads};
 use crate::models::{
-    ChatId, Group, GroupMessage, Nano, Pause, Person, Question, QueuedMessage, Reply, Run, RunStatus, Trigger,
+    ChatId, Group, GroupMessage, Nano, Pause, Person, PullComments, Question, QueuedMessage, Reply, Run, RunStatus,
+    Trigger,
 };
 use crate::services::feed::Feed;
 
@@ -58,6 +59,10 @@ pub struct Words<'a> {
     pub files: &'a [UploadedFile],
     pub mentions: &'a [u64],
     pub replies: &'a [Reply],
+    /// The only nano it's for, whatever it says. Only for a group.
+    pub only_to: Option<u64>,
+    /// The lines of a pull request it's about.
+    pub pull_comments: Option<&'a PullComments>,
     /// When they wrote it, if it waited before it was sent.
     pub written_at: Option<Timestamp>,
 }

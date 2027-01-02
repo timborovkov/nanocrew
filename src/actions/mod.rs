@@ -90,6 +90,7 @@ pub mod places;
 pub mod plan_pictures;
 pub mod previews;
 pub mod printing;
+pub mod pull_comments;
 pub mod pull_requests;
 pub mod push;
 pub mod questions;

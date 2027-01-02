@@ -1,4 +1,5 @@
 import { QuotedName } from '@/components/chat/Replies';
+import QuotedLines from '@/components/chat/QuotedLines';
 import { whoWrote } from '@/lib/replies';
 import type { Quote } from '@/lib/types';
 
@@ -14,7 +15,11 @@ interface Props {
 
 /** What a message answers, right above the answer. Pressing it goes there. */
 export default function QuoteLine({ quote, nano, name, onJump }: Props) {
-    const { key, original } = quote;
+    const { key, original, lines } = quote;
+
+    if (lines) {
+        return <QuotedLines lines={lines} />;
+    }
 
     if (!original) {
         return <p className="chat-quote">The message this answers was removed.</p>;

@@ -167,6 +167,10 @@ test('a sent message is cut where the next answer begins', () => {
     const quote = (key: string, at: number) => ({ key, at, original: null });
 
     expect(answersIn(' Hi ', [])).toEqual([{ id: 'all', quote: undefined, text: ' Hi ' }]);
+    expect(answersIn('Nearly\n\nWhy?', [quote('a', 8)])).toEqual([
+        { id: 'before', text: 'Nearly' },
+        { id: 'a 0', quote: quote('a', 8), text: 'Why?' },
+    ]);
     expect(answersIn('Yes\n\nLarge', [quote('a', 0), quote('a', 5), quote('c', 5)])).toEqual([
         { id: 'a 0', quote: quote('a', 0), text: 'Yes' },
         { id: 'a 1', quote: quote('a', 5), text: '' },

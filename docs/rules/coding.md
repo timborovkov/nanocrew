@@ -1,14 +1,14 @@
 ---
 paths:
-    - 'src/actions/{plan_pictures,coding,coding_agents,coding_sessions,coding_steps,workplaces,own_computers,own_commands,pull_requests,github_access}.rs'
+    - 'src/actions/{plan_pictures,coding,coding_agents,coding_sessions,coding_steps,workplaces,own_computers,own_commands,pull_requests,pull_comments,github_access}.rs'
     - 'src/services/{own_computers,pull_requests,github}.rs'
     - 'src/ai/tools/{coding,own_computers,pull_requests}.rs'
-    - 'src/models/{coding_*,own_*,pull_request}.rs'
+    - 'src/models/{coding_*,own_*,pull_request,pull_comment}.rs'
     - 'src/http/handlers/{coding_*,own_computer*}.rs'
     - 'link/**'
     - 'resources/js/components/{coding,own-computers}/**'
-    - 'resources/js/components/chat/Coding*.tsx'
-    - 'resources/js/lib/{coding,coding-sessions,pulls,own-computers}.ts'
+    - 'resources/js/components/chat/{Coding,Pull,ChangedLines,QuotedLines}*.tsx'
+    - 'resources/js/lib/{coding,coding-sessions,pulls,pull-comments,use-pull-comments,own-computers}.ts'
 ---
 
 # Coding, people's own computers and pull requests
@@ -62,6 +62,8 @@ paths:
 ## Pull requests
 
 - Work on code ends in a pull request that its owner sees as a card: nanos and coding agents are told so (`PULL_REQUESTS` in `ai/nano_agent.rs`, `ABOUT` in `actions::coding_sessions`), and `pull_requests::made_in` and `notice` find those that nobody showed. Whatever else can open one goes through `pull_requests::show`.
-- Changed lines can be huge and are someone's code. Never save, cache or log them, and never send them unasked: only `pull_requests::changes` loads them, for the optional prop `changes`, within its limits. What's over them is a link. In the browser only `useChanges` holds them, and only while the panel is open.
+- Changed lines can be huge and are someone's code. Never save, cache or log them, and never send them unasked: only `pull_requests::changes` loads them, for the optional prop `changes`, within its limits. What's over them is a link. In the browser only `useChanges` holds them, and only while the panel is open. The one exception is the lines someone comments on, which they send themselves (`actions::pull_comments`).
+- In comments on lines, only what the person typed is theirs. Never put the code, or a file's name, into `prompt` or a group message's `text`. They go into `pull_comments`, mark the run and reach a model only through `pull_comments::framed`.
+- Comments on lines aren't sent while the pull request is at another commit than the one their writer knows of, or while GitHub can't say, unless they want that.
 - A card is only for the run's person (`pull_requests::shown` and `open`), because their token read it. Only tokens that the nano may use for them count (`github_access::readers`).
-- A title, a branch and a file's name are a stranger's words. The page reveals them, and no model gets them from us.
+- A title, a branch and a file's name are a stranger's words. The page reveals them, and no model gets them from us, except the names of files someone commented on.

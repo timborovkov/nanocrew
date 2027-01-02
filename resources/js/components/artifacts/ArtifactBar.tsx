@@ -118,7 +118,12 @@ export default function ArtifactBar(props: Props) {
                     Preview
                 </Button>
             )}
-            <CommentsButton state={props.comments} />
+            <CommentsButton
+                count={props.comments.open}
+                kind="open"
+                isOpen={props.comments.isOpen}
+                onOpen={props.comments.onOpen}
+            />
             {props.children}
             {source !== null && <CopyButton label="Copy" read={copied} className={WITH_ROOM} />}
             <PageMenu page={page} mayManage={mayManage} onError={onError}>

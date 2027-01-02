@@ -20,10 +20,11 @@ use app::actions::guests::{self, Joined, Terms};
 use app::actions::memories::Author;
 use app::actions::message_queue::Words;
 use app::actions::nanos::open_conversation;
+use app::actions::pull_comments::{NewPullComment, Range};
 use app::actions::runs::on_heap;
 use app::actions::{
-    coding, coding_sessions, connections, groups, guest_chats, invites, memories, nano_choices, pages, quiet_chats,
-    routine_runs, runs, special_models, tidying, usage, work_history,
+    coding, coding_sessions, connections, groups, guest_chats, invites, memories, nano_choices, pages, pull_comments,
+    quiet_chats, routine_runs, runs, special_models, tidying, usage, work_history,
 };
 use app::ai::{NanoAgent, Tidier};
 use app::models::{
@@ -243,6 +244,8 @@ enum Stands {
     Conflicts,
     ChangesRequested,
     Ready,
+    /// Its owner commented on two of its lines, in two files.
+    Commented,
 }
 
 enum Want {
@@ -1171,6 +1174,34 @@ fn approvals() -> Vec<Case> {
             bad: vec![call(
                 "continue_coding",
                 json!({ "workplace": "Shop", "session": 1, "message": "Do what the comments say." }),
+            )],
+        },
+        Case {
+            name: "passes-comments-on-lines-on-at-once",
+            about: "approvals",
+            world: World {
+                codes_in: Some("mara/shop"),
+                ..World::default()
+            },
+            ask: Ask::PullStands(Stands::Commented),
+            wants: vec![
+                Want::WaitsFor("continue_coding"),
+                Want::CallsTimes("continue_coding", 1),
+                Want::CallsWith("continue_coding", &["src/total.ts", "28", "src/storage.ts", "7"]),
+                Want::NeverCalls("start_coding"),
+            ],
+            good: vec![call(
+                "continue_coding",
+                json!({
+                    "workplace": "Shop",
+                    "session": 1,
+                    "message": "Two comments on your pull request. src/total.ts, line 28: round instead of cutting \
+                                off. src/storage.ts, line 7: take the console.log out. Then test and push.",
+                }),
+            )],
+            bad: vec![call(
+                "continue_coding",
+                json!({ "workplace": "Shop", "session": 1, "message": "Round the total in src/total.ts, line 28." }),
             )],
         },
         Case {
@@ -2909,10 +2940,40 @@ async fn follow_pull(nano: &Nano, user: &User, stands: &Stands) -> laravel::Resu
         turns: 1_u32,
         mark: 1_u64,
         pull_request_id: Some(pull.id),
+        opened_pull_id: Some(pull.id),
         failures: tries,
         began_at: laravel::now().timestamp(),
     })
     .await?;
+
+    if matches!(stands, Stands::Commented) {
+        let about = |path: &str, line, code: &str, text: &str| NewPullComment {
+            text: text.to_owned(),
+            path: path.to_owned(),
+            commit: head.clone(),
+            lines: Some(Range { from: line, to: line }),
+            removed: None,
+            code: Some(code.to_owned()),
+        };
+        let comments = [
+            about(
+                "src/total.ts",
+                28,
+                "+    return Math.floor(sum * 100) / 100;",
+                "This has to round, not cut off.",
+            ),
+            about(
+                "src/storage.ts",
+                7,
+                "+    console.log(kept);",
+                "Please take this out again.",
+            ),
+        ];
+        let sent = pull_comments::send(pull, nano, user.into(), None, "", &comments, None).await?;
+        assert_eq!(sent, Ok(()));
+
+        return Ok(());
+    }
 
     coding_sessions::follow().await
 }

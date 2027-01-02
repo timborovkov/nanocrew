@@ -1,6 +1,7 @@
 import CodingPanel from '@/components/chat/CodingPanel';
 import FilePanel from '@/components/chat/FilePanel';
 import PullPanel from '@/components/chat/PullPanel';
+import type { PullNano } from '@/components/chat/PullPanel';
 import SubagentPanel from '@/components/chat/SubagentPanel';
 import type {
     Face,
@@ -25,6 +26,10 @@ export interface Beside {
 interface Props extends Beside {
     /** The nano that the subagent or coding agent works for. */
     nano?: Pick<Nano, 'id' | 'name'> & Face;
+    /** Who gets comments on the pull request. */
+    pullNano?: PullNano;
+    /** The group that this is beside, if it isn't a nano's own chat. */
+    group?: number;
     services: Service[];
     onClose: () => void;
 }
@@ -36,6 +41,8 @@ export default function BesideChat(props: Props) {
         openedFile: file,
         pull,
         nano,
+        pullNano,
+        group,
         services,
         onClose,
     } = props;
@@ -60,5 +67,9 @@ export default function BesideChat(props: Props) {
         return <FilePanel key={file.href} file={file} href={file.href} onClose={onClose} />;
     }
 
-    return pull && <PullPanel key={pull.id} pull={pull} onClose={onClose} />;
+    return (
+        pull && (
+            <PullPanel key={pull.id} pull={pull} nano={pullNano} group={group} onClose={onClose} />
+        )
+    );
 }

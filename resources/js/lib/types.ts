@@ -600,6 +600,22 @@ export interface Quote {
         /** Whether that's only what the answer is about. */
         is_part: boolean;
     } | null;
+    /** The lines of a pull request it's about, and then it's no message. */
+    lines?: CommentedLines | null;
+}
+
+/** Changed lines that someone commented on. Someone else may have written them. */
+export interface CommentedLines {
+    repository: string;
+    number: number;
+    path: string;
+    /** The first and the last, with the numbers they have now. None if it's only about removed ones. */
+    lines: [number, number] | null;
+    /** The same for what was removed, with the numbers from before. */
+    removed: [number, number] | null;
+    /** Each begins with a plus, a minus or a space. */
+    code: string;
+    is_cut: boolean;
 }
 
 export interface Said {
@@ -954,6 +970,8 @@ export interface Chat {
 /** A pull request that has its card in a chat. Someone else may have written its title. */
 export interface PullRequest {
     id: number;
+    /** The nano that showed it. */
+    nano_id: number;
     run_id: number | null;
     /** The call that showed it. None if a coding agent opened it. */
     call_id: string | null;

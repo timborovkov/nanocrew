@@ -159,10 +159,25 @@ When nanos work on code, they open a pull request, and it shows as a card in the
 
 - For one on GitHub, the card says how it stands and follows it: a draft, checks that run or fail, changes someone asked for, approved, merged or closed. For one elsewhere, such as on GitLab, it has the link.
 - If you want, a nano also [follows those of its coding agents](coding.md#follow-pull-requests), has them fixed and says when one is ready to merge.
-- **See changes** opens the changed lines beside the chat. They only load then, and Nanocrew never saves them. What's too big for that opens on GitHub.
+- **See changes** opens the changed lines beside the chat. They only load then, and Nanocrew saves none of them but those you comment on. What's too big for that opens on GitHub.
 - For private repositories, checks and reviews, [connect GitHub](connections.md#github).
 - If you wrote from Telegram, another chat app or by mail, the answer there brings the link.
 - Only you see the cards for what nanos did for you, because Nanocrew looks with your token.
+
+### Comment on changed lines
+
+Open **See changes**, and say what should be different right where it is:
+
+1. Press the number of a line, or select some code and press **Comment**. To take in more lines, hold Shift and press another number. On a phone, tap the first and then the last.
+2. Write your comment and press **Comment**. Go on with the next one, in any file. For something about all of it, just write in the field.
+3. Press **Send to** your nano. It gets all comments as one message, with the file, the lines and the commit of each. If a coding agent opened the pull request, your nano can pass them on to it.
+
+With the keyboard, go to a line number with Tab, move with the arrow keys, hold Shift for more lines and press Enter.
+
+- Until you send them, comments stay in this tab, also when you close the panel or reload the page. You can change or delete each.
+- If the pull request has changed since you looked, you see that before anything is sent. **Show the new changes** finds your lines again. Those that are gone say "Changed since", and your nano still gets them as you saw them.
+- The message in the chat shows the lines you commented on, so everyone who can read that chat sees them, also in a shared space. Nothing is written on GitHub.
+- Up to 50 comments fit in one message, and long code is cut short.
 
 ## Tasks
 

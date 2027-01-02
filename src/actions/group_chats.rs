@@ -12,7 +12,7 @@ use crate::actions::replies::{self, Quote, Within};
 use crate::actions::subagents::{self, Shown};
 use crate::actions::transcripts::{Draft, Entry, SubagentCalls, Transcript};
 use crate::actions::uploads::Sent;
-use crate::actions::{people, pull_requests, questions, runs, shared_files};
+use crate::actions::{people, pull_comments, pull_requests, questions, runs, shared_files};
 use crate::models::{ChatId, Exchange, ExchangeStatus, Group, GroupMessage, Nano, Person, Run, RunStatus, Trigger};
 use crate::services::runner::Runner;
 use crate::services::sandbox::Sandbox;
@@ -190,7 +190,10 @@ pub async fn load(group: &Group, viewer: impl Into<Person>) -> laravel::Result<G
         let is_others = message.author.is_none() && !message.is_theirs(viewer);
         let writer = is_others.then(|| writers.name(&message).to_owned());
 
-        let replies = replies::shown(&message.replies, &quotes);
+        let replies = match &message.pull_comments {
+            Some(comments) => pull_comments::shown(comments),
+            None => replies::shown(&message.replies, &quotes),
+        };
 
         said(message, writer, skill, files, replies)
     }));

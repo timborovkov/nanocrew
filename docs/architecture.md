@@ -536,6 +536,15 @@ The changed lines can be a lot, and are someone's code. So they're never saved, 
 3. Of what's loaded, `within_limits` keeps up to 400 lines for each file and 2,000 together. The rest is a link for each file.
 4. `useChanges` takes them out of the page's props and the browser's history as soon as they're there. Only the open panel holds them, and closing it lets go of them.
 
+**Comments on changed lines** (`actions::pull_comments`) are the one exception, because someone sends those lines. They look like comments on an artifact and share their parts, but work differently: they're only for the nano, so nobody else sees them before they're sent, and the server has nothing until then.
+
+- The browser keeps them for its tab (`lib/pull-comments.ts`), with the lines as their writer saw them and the commit. After a new commit, `placed` looks for the same lines and takes their new numbers.
+- All of them become one message. `prompt`, or a group message's `text`, is only what the person typed, and `pull_comments` beside it says what each part is about. The run counts as having seen outside content, and a group message has its mark.
+- `pull_comments::framed` tells the model what each comment is about, as JSON in a block that the code can't end. It also says when the pull request is at another commit by then, and in which session a coding agent can go on.
+- The page sends the latest commit it knows of (`seen`). The server looks at GitHub, and if there's a newer one, or GitHub doesn't answer, nothing is sent until they say so.
+- The server doesn't compare the lines with GitHub. They come from the person whose message it is, and count as a stranger's words anyway.
+- In a group, they go to the nano that has the pull request and to nobody else, whatever they say.
+
 ## What leaves an install about itself
 
 [What Nanocrew reports](telemetry.md) says what goes out. Three parts do it, and none of them can hold up or fail anything else.

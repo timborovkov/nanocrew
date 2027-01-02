@@ -9,6 +9,8 @@ export interface CommentsState {
     /** Whether they can only read these. */
     isReader: boolean;
     threads: Thread[];
+    /** How many aren't done. */
+    open: number;
     isOpen: boolean;
     /** The comment that's being looked at. */
     chosen?: number;
@@ -44,6 +46,7 @@ export function useComments(
         place,
         isReader,
         threads,
+        open: threads.filter(({ comment }) => !comment.is_done).length,
         isOpen,
         chosen,
         spot,

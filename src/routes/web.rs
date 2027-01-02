@@ -19,7 +19,7 @@ use crate::http::handlers::{
     open_spaces, own_computer_codes, own_computers, page_frames, page_links, page_nanos, page_records, page_sheets,
     page_versions, pages, passkey_logins, passkeys, passwords, pauses, payment_cards, payment_confirmations, payments,
     phone_calls, pin_places, pins, place_computers, place_files, place_keys, place_tests, privacy_notices,
-    privacy_settings, push_subscriptions, queued_messages, queued_places, queues, readings, recordings,
+    privacy_settings, pull_comments, push_subscriptions, queued_messages, queued_places, queues, readings, recordings,
     registered_apps, registrations, restored_memories, restored_records, restored_tasks, routine_github,
     routine_owners, routine_runs, routine_webhooks, routines, saved_logins, screens, screenshots, search_settings,
     sent_messages, sessions, settings, setups, shared_memories, shares, skill_imports, skill_settings, skill_updates,
@@ -289,6 +289,13 @@ pub fn routes(route: &mut Router) {
                 route.patch("/artifact-comments/{artifact_comment}", artifact_comments::update);
             });
         route.delete("/artifact-comments/{artifact_comment}", artifact_comments::destroy);
+
+        // Each asks GitHub...
+        route
+            .middleware(Throttle::per_minute(30).bucket("pull-comments"))
+            .group(|route| {
+                route.post("/pull-requests/{pull_request}/comments", pull_comments::store);
+            });
 
         route.get("/spaces/{space}/tasks", tasks::index);
         route

@@ -113,6 +113,7 @@ export default function Show(props: Props) {
                 openedFile={openedFile}
                 pull={pull}
                 nano={nano}
+                pullNano={nano}
                 services={services}
                 onClose={closeBeside}
             />

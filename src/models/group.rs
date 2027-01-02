@@ -4,7 +4,7 @@ use laravel::model::model;
 use laravel::time::Timestamp;
 
 use super::nano::{for_maker_or_owners, for_members};
-use super::{Person, Reply, User};
+use super::{Person, PullComments, Reply, User};
 use crate::actions::marks::Mark;
 
 /// A chat with several nanos of one space, for everyone in it.
@@ -58,6 +58,9 @@ pub struct GroupMessage {
     /// The messages it answers, if a person wrote it.
     #[default]
     pub replies: Json<Vec<Reply>>,
+    /// The lines of a pull request it's about, if a person wrote it about some.
+    #[serde(skip)]
+    pub pull_comments: Option<Json<PullComments>>,
     /// Whether someone wrote it only to the other people. No nano was asked, and all of them read it with their
     /// next turn.
     #[default]

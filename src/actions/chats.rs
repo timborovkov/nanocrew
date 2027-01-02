@@ -13,7 +13,8 @@ use crate::actions::transcripts::{Draft, Entry, ToolUse, Transcript};
 use crate::actions::uploads::{self, Sent};
 use crate::actions::waiting::Step;
 use crate::actions::{
-    awaited_commands, coding_steps, goals, meetings, own_commands, phone_calls, pull_requests, questions, runs,
+    awaited_commands, coding_steps, goals, meetings, own_commands, phone_calls, pull_comments, pull_requests,
+    questions, runs,
 };
 use crate::models::{ChatId, Nano, Person, Run, RunStatus, Trigger, User};
 use crate::services::runner::Runner;
@@ -348,13 +349,20 @@ async fn runs_of(
     let answers: Vec<_> = runs
         .iter()
         .chain(unread)
-        .filter(|run| !run.replies.is_empty())
+        .filter(|run| !run.replies.is_empty() || run.pull_comments.is_some())
         .collect();
     let keys = answers.iter().flat_map(|run| run.replies.iter());
     let quotes = replies::quotes(Within::Nano(nano), viewer, keys.map(|reply| reply.key.as_str())).await?;
     let answers = answers
         .into_iter()
-        .map(|run| (run.id, replies::shown(&run.replies, &quotes)))
+        .map(|run| {
+            let quotes = match &run.pull_comments {
+                Some(comments) => pull_comments::shown(comments),
+                None => replies::shown(&run.replies, &quotes),
+            };
+
+            (run.id, quotes)
+        })
         .collect();
     let prompts = runs.iter().map(|run| (run.id, run.prompt.clone())).collect();
     let work = runs.into_iter().map(|run| (run.id, Work::from(run))).collect();

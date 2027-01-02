@@ -9,8 +9,8 @@ use crate::actions::mail::others;
 use crate::actions::runs::on_heap;
 use crate::actions::uploads::{self, Stored};
 use crate::actions::{
-    awaited_commands, delegation, goals, groups, learning, meetings, phone_calls, questions, replies, routine_runs,
-    routines, subagents, work_history,
+    awaited_commands, delegation, goals, groups, learning, meetings, phone_calls, pull_comments, questions, replies,
+    routine_runs, routines, subagents, work_history,
 };
 use crate::ai::skills;
 use crate::models::{Nano, Person, Run, Trigger, Upload};
@@ -152,6 +152,10 @@ impl Delivery {
 
         if let Some(answered) = on_heap(|| replies::framed(nano, run)).await? {
             more.push_str(&format!("\n\n{answered}"));
+        }
+
+        if let Some(commented) = on_heap(|| pull_comments::framed(nano, run)).await? {
+            more.push_str(&format!("\n\n{commented}"));
         }
 
         if run.spoken {

@@ -1,11 +1,16 @@
+use laravel::auth::{Access, policy};
 use laravel::db::Json;
 use laravel::model::model;
 use laravel::prelude::*;
 use laravel::time::Timestamp;
 use serde::{Deserialize, Serialize};
 
+use super::nano::for_members;
+use super::{Nano, User};
+
 /// A pull request that a nano showed someone, or that a coding agent opened for them. The chat has a card for it.
-/// Only how it stands is saved here, and never any of what it changes.
+/// Only how it stands is saved here, and never any of what it changes. Lines that they comment on are in the message
+/// they send. See `PullComments`.
 #[model]
 pub struct PullRequest {
     pub id: u64,
@@ -60,6 +65,20 @@ impl PullRequest {
     /// What it's called where there's no card. Its title is someone else's words, and often not known yet.
     pub fn name(&self) -> String {
         format!("Pull request {} in {}", self.number, self.repository)
+    }
+}
+
+pub struct PullRequestPolicy;
+
+#[policy]
+impl PullRequestPolicy {
+    /// Only whoever it was shown to, whoever else works with the nano.
+    pub async fn comment(user: &User, pull: &PullRequest) -> laravel::Result<Access> {
+        if pull.user_id != user.id {
+            return Ok(Access::deny_as_not_found());
+        }
+
+        for_members(user, Nano::find_or_fail(pull.nano_id).await?.space_id).await
     }
 }
 

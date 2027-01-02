@@ -82,6 +82,12 @@ The square on an agent's line, or at the top of its panel, stops only that one, 
 
 Your nano doesn't write to you about that, but it knows with your next message. To have the agent go on, ask your nano.
 
+### Comment on what it changed
+
+Open **See changes** on the pull request's card, comment on the lines and send all of it to your nano at once. It sends the agent back to its session with your comments. [How to comment on lines](using.md#comment-on-changed-lines)
+
+That counts as one of the [rounds for that task](#how-many-at-once-and-how-often), and asks you first if the code workplace does.
+
 ### Follow pull requests
 
 With **Follow pull requests** on, you don't have to watch the pull requests an agent opens there. The nano that sent the agent off sends it back, in the same session, when:
