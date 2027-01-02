@@ -74,7 +74,7 @@ pub async fn store(
             return Err(refused("secret", "Enter the new one."));
         }
 
-        expiries::begin(&mcp_server, ends).await?;
+        Box::pin(expiries::begin(&mcp_server, ends)).await?;
 
         return Ok(redirect!(pages::show, &mcp_server).into_response());
     };
@@ -105,7 +105,7 @@ pub async fn store(
     connections::replace_secret(&mcp_server, &Login::of(&session), &secret).await?;
 
     if let Some(server) = McpServer::find(mcp_server.id).await? {
-        expiries::begin(&server, ends).await?;
+        Box::pin(expiries::begin(&server, ends)).await?;
     }
 
     check_again(mcp_server.id).await

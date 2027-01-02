@@ -104,7 +104,12 @@ impl Meter {
 
         // A sign-in to ChatGPT is renewed first, and that finds out...
         if provider != Provider::ChatGpt {
-            expiries::failed(id, version, chosen_model::key_trouble(error, provider)).await;
+            Box::pin(expiries::failed(
+                id,
+                version,
+                chosen_model::key_trouble(error, provider),
+            ))
+            .await;
         }
     }
 
@@ -122,7 +127,7 @@ impl Meter {
 
         async move {
             if let (Some((id, _)), Some(version)) = (self.connection, &self.key_version) {
-                expiries::worked(id, version).await;
+                Box::pin(expiries::worked(id, version)).await;
             }
 
             // Some providers don't count, or not when an answer breaks off...

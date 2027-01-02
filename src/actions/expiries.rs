@@ -2,6 +2,8 @@
 //!
 //! Only a provider that turns a key down ends it, at once if it says so clearly, or else when that goes on. A date
 //! alone never does, because it may be typed or wrong.
+//!
+//! Whoever calls this boxes it, because telling someone goes deep and a call is often far down the stack already.
 
 use laravel::model::update;
 use laravel::time::civil::Date;

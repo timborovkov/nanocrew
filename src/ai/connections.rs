@@ -438,9 +438,11 @@ impl Line {
         }
 
         match &answer {
-            Ok(Outcome::Returned(Returned { failed: false, .. })) => expiries::app_worked(&self.server).await?,
+            Ok(Outcome::Returned(Returned { failed: false, .. })) => {
+                Box::pin(expiries::app_worked(&self.server)).await?
+            }
             Ok(Outcome::Returned(Returned { text, .. })) | Err(Failure::Refused(text)) if mcp::blames_the_key(text) => {
-                expiries::app_failed(&self.server).await?;
+                Box::pin(expiries::app_failed(&self.server)).await?;
             }
             _ => {}
         }

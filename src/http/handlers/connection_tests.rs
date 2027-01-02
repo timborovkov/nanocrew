@@ -23,7 +23,7 @@ pub async fn store(
             Err(refusal) => {
                 // They read it right here...
                 if refusal.refuses_key {
-                    expiries::refused(model_connection.id, &model_connection.version, false).await?;
+                    Box::pin(expiries::refused(model_connection.id, &model_connection.version, false)).await?;
                 }
 
                 return Err(model_connections::refused(refusal));

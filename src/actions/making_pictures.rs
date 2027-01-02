@@ -181,9 +181,9 @@ pub async fn make(
         // Codex has a sign-in of its own, so that says nothing about this one...
         if access.is_some() {
             if answer.picture.is_ok() {
-                expiries::worked(connection.id, &connection.version).await;
+                Box::pin(expiries::worked(connection.id, &connection.version)).await;
             } else {
-                expiries::failed(connection.id, &connection.version, answer.key_trouble).await;
+                Box::pin(expiries::failed(connection.id, &connection.version, answer.key_trouble)).await;
             }
         }
 

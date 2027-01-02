@@ -730,7 +730,7 @@ pub async fn record(server: &McpServer, opened: Result<&Session, Failure>) -> la
         }
 
         if after.0 && !before.0 {
-            expiries::sign_in_ended(&current).await?;
+            Box::pin(expiries::sign_in_ended(&current)).await?;
         }
 
         Ok(Some(before != after))
@@ -742,7 +742,7 @@ pub async fn record(server: &McpServer, opened: Result<&Session, Failure>) -> la
     }
 
     if let Some(Failure::NeedsMore(_)) = failure {
-        expiries::app_failed(server).await?;
+        Box::pin(expiries::app_failed(server)).await?;
     }
 
     if let Some(Failure::NeedsMore(Some(scope))) = failure {

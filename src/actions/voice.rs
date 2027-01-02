@@ -635,8 +635,15 @@ impl VoiceModel {
         };
 
         match answer {
-            Ok(_) => expiries::worked(connection.id, &connection.version).await,
-            Err(failure) => expiries::failed(connection.id, &connection.version, failure.key_trouble).await,
+            Ok(_) => Box::pin(expiries::worked(connection.id, &connection.version)).await,
+            Err(failure) => {
+                Box::pin(expiries::failed(
+                    connection.id,
+                    &connection.version,
+                    failure.key_trouble,
+                ))
+                .await
+            }
         }
     }
 

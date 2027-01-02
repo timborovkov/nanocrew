@@ -135,7 +135,7 @@ pub async fn store(
         && let Some(key) = secret
     {
         let server = add_with_key(&user, &Login::of(&session), (app, api), name, key, input.nano_ids).await?;
-        expiries::begin(&server, ends).await?;
+        Box::pin(expiries::begin(&server, ends)).await?;
 
         return Ok(added(&server, Origin::of(&headers)).into_response());
     }
@@ -166,7 +166,7 @@ pub async fn store(
         on_computers: input.on_computers.unwrap_or_default(),
     };
     let server = connections::add(&user, &Login::of(&session), new, Ok(&line)).await?;
-    expiries::begin(&server, ends).await?;
+    Box::pin(expiries::begin(&server, ends)).await?;
 
     Ok(added(&server, Origin::of(&headers)).into_response())
 }

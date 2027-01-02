@@ -126,7 +126,7 @@ pub async fn store(
         on_computers: false,
     };
     let server = connections::add(&user, &Login::of(&session), new, Ok(&opened)).await?;
-    expiries::begin(&server, ends).await?;
+    Box::pin(expiries::begin(&server, ends)).await?;
 
     Ok(redirect!(pages::show, &server).into_response())
 }
