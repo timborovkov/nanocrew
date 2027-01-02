@@ -102,7 +102,7 @@
     }
 
     /* What someone jumped to, until they've seen it. */
-    :is(.chat-message, .chat-card)[data-found] {
+    :is(.chat-message, .chat-card, details.chat-note)[data-found] {
         @apply rounded-2xl outline-2 outline-offset-4 outline-ring outline-solid;
     }
 

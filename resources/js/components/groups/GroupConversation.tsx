@@ -22,12 +22,13 @@ import { passedCard } from '@/lib/activity';
 import type { Line } from '@/lib/activity';
 import { landing, newestOwn, ownCards } from '@/lib/chat';
 import { dayHeadings } from '@/lib/days';
+import { LoadEarlier, useArrival, useReach } from '@/lib/earlier';
 import type { Outgoing } from '@/lib/drafts';
 import { useGroupDrafts } from '@/lib/feed';
 import { cardsOf, currentLines, nanosOf, newestAnswer, sentTo, thinking } from '@/lib/groups';
 import { useGradually } from '@/lib/gradually';
 import { useListening } from '@/lib/listening';
-import { isDrawn, jumpTo, messageId } from '@/lib/jump';
+import { isDrawn, messageId } from '@/lib/jump';
 import { useLines } from '@/lib/lines';
 import { answered } from '@/lib/replies';
 import type { Answered } from '@/lib/replies';
@@ -50,21 +51,22 @@ const SPEAKER = 'relative flex max-w-full items-center gap-2 text-body font-medi
 
 export default function GroupConversation(props: Props) {
     const { group, chat, services, scroller, outgoing, onReply } = props;
-    const { members, teamwork, subagents, runs, pulls } = chat;
+    const { members, teamwork, subagents } = chat;
     const place = useListening(`/groups/${group.id}`);
-    const entries = currentLines(chat, useGroupDrafts(group.id));
+    const reach = useReach(chat, currentLines(chat, useGroupDrafts(group.id)));
+    const { entries, runs, pulls, exchanges, gapsBefore } = reach;
     const cards = cardsOf(members);
     const own = ownCards(cards);
-    const { lines: all, keep, toggle } = useLines(entries, { cards, runs, pulls });
+    const { lines: all, keep, toggle } = useLines(entries, { cards, runs, pulls, gapsBefore });
     const arriving = landing(outgoing, newestOwn(chat.lines));
     const lines = all.filter(({ key }) => key !== arriving);
     const { shown, drawAll } = useGradually(lines, scroller);
-    const jump = (key: string) => {
+    const jump = (key: string, smoothly?: boolean) => {
         if (!isDrawn(messageId(key))) {
             drawAll();
         }
 
-        jumpTo(messageId(key));
+        reach.jump(key, smoothly);
     };
     const speakers = nanosOf(lines, entries, members);
     const sent = new Map(entries.map((entry) => [entry.key, entry]));
@@ -72,6 +74,8 @@ export default function GroupConversation(props: Props) {
     const headings = dayHeadings([...entries.filter(({ key }) => key !== arriving), outgoing]);
     const first = firstOfWriter(lines, [], headings);
     const passed = passedCard(lines);
+
+    useArrival(jump);
 
     if (
         entries.length === 0 &&
@@ -115,11 +119,10 @@ export default function GroupConversation(props: Props) {
                     first={first.has(line.key)}
                     place={member && isGroups ? place : undefined}
                     onReply={isGroups ? reply : undefined}
-                    // Older ones aren't on the page...
-                    onJump={quotes.every(({ key }) => sent.has(key)) ? jump : undefined}
+                    onJump={quotes.length > 0 ? (key) => jump(key) : undefined}
                     nano={{ id: id ?? 0, name: name ?? '' }}
                     group={group.name}
-                    exchanges={teamwork.exchanges}
+                    exchanges={exchanges}
                     started={line.kind === 'used' ? places.at.get(line.use.key) : undefined}
                     services={services}
                     startingComputer={member?.starting_computer ?? false}
@@ -137,8 +140,10 @@ export default function GroupConversation(props: Props) {
     return (
         <>
             <Announced newest={newestAnswer(chat.lines)} isDone />
+            {reach.around && <LoadEarlier around={reach.around} />}
             <Timeline
                 scroller={scroller}
+                loading={reach.loading}
                 starting={outgoing !== undefined}
                 faces
                 notice={passed && <CardLink card={passed} count={own.length} scroller={scroller} />}

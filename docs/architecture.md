@@ -51,6 +51,23 @@ Several people can write to the same nano. Each run spends one person's money, o
 
 What others can't see on the page, the model doesn't get either when it works for them. Otherwise they could just ask the nano.
 
+## Search in all chats
+
+`actions::search` finds what was said, for a person. It's in two steps:
+
+1. **Which messages may have the words.** SQLite's FTS5 has two tables for that, `chat_words` and `group_words`, with the parts of three characters (trigrams) of each message. So it finds words in every language, also those without spaces between words, and in the middle of others. The tables have neither the text nor where in it a part is (`content = ''`, `detail = none`), which keeps them to a bit more than half the size of the text. So a few messages they name have all the parts, but not the words.
+2. **What the chat shows.** Each of those is put together as its chat shows it to this person, with `Transcript::said` or as a group's line, and the words have to be in that. What a chat leaves out, such as a pass or an answer that never came, is left out here by the same code.
+
+It only asks for the chats of the person's spaces: `nanos.conversation_id` and their groups. What a nano reads in a group or gives a subagent is in conversations of its own, and nobody's search looks there. Chats with guests aren't even in the index.
+
+Triggers keep the index right, so it doesn't matter what saves, changes or deletes a message. Two views say what goes into it. It's part of the database, so a backup has it, and an older backup gets one from the migration.
+
+Words of one or two characters have no trigram. If all are that short, it looks through the messages themselves, newest first, until it has enough. With longer ones beside them, it only looks at what the index names. Either way SQLite compares them with a pattern that has every capital and accent of their letters (`any_way`).
+
+Known limit: one search puts together at most 3,000 messages of each kind of chat. It only gets that far with words that many messages have where no chat shows them, such as in the addresses of links.
+
+A result leads to `/nanos/1?around=…` or `/groups/1?around=…`. The page opens as always, and then goes to that message (`useArrival`), like a click on a quote does. If the page doesn't have it, it loads the part around it (`chats::around` and `group_chats::around`).
+
 ## Routines
 
 Nobody may be watching what a routine started. That's why its questions expire, and why nanos can't plan work for each other without end.

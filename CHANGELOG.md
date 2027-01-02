@@ -6,6 +6,7 @@ Each release has a heading with its version, and what's below it goes into the r
 
 New:
 
+- **Search all your chats at once.** Press Ctrl+K, or ⌘K on a Mac, or the button above the list, and type what you remember. It looks through every chat with a nano and every group you can open, in all your spaces, and opens the chat at that message. [How it works](https://github.com/timborovkov/nanocrew/blob/main/docs/using.md#find-what-was-said)
 - **Use an artifact like an app.** Pin one to your list of chats, for you alone, and it opens over the whole screen without the chat. Its menu also puts it on your phone's home screen or your computer, with its own name and icon, and guests can do the same with what you share with them. Chrome and Edge don't install it beside Nanocrew if that's installed already, and [the guide says what works then](https://github.com/timborovkov/nanocrew/blob/main/docs/phone.md#an-artifact-as-an-app-of-its-own). A pin used to be for the whole space: [what becomes of those](https://github.com/timborovkov/nanocrew/blob/main/docs/updates.md#pinned-artifacts).
 - **Share an artifact with people outside your space.** Press **Share** and invite them with a link. They join with just a name, without an account, and see only that artifact. They can look, comment, or use an HTML artifact together with you, such as a poll or a checklist, and everyone sees each change at once. Someone you trust can manage it for you: they invite others and decide what guests may do. You see who joined, and removing someone works at once, also while they have it open. Public links stay as they were. [What guests can see](https://github.com/timborovkov/nanocrew/blob/main/docs/sharing.md#guests)
 - **Guests can write to the nano.** Those you let use an artifact can ask the nano that made it, and those who can edit can have it changed and go back to older versions. The nano answers with your model and at your cost, up to 30 messages a day for each guest, which you can change or turn off under **Share**. It gets nothing there but that artifact: no memory, files, mail or saved logins. Only you and the guest read what they write. [Who pays and what guests can do](https://github.com/timborovkov/nanocrew/blob/main/docs/sharing.md#when-guests-write-to-the-nano)
@@ -65,6 +66,7 @@ Changed:
 
 Fixed:
 
+- **Clicking a quote of an older message in a group** now brings you to that message. Before, it did nothing once the message was no longer on the page.
 - **Nanos know that they have The Timeline.** With many apps connected, a nano could say it had no access to your work history. Now it knows that it has it and what it's for. For questions to The Timeline's own agent, press the new **Sign in to allow questions** under Work history. [Look something up](https://github.com/timborovkov/nanocrew/blob/main/docs/work-history.md#look-something-up)
 - **Going back on an iPhone shows your chats.** When you pulled a chat back from the edge of the screen, an empty copy of it was underneath, and your list only jumped in at the end.
 - A long chat could open away from its latest message on an iPhone. It now stays at the end while the rest loads.

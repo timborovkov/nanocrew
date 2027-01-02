@@ -9,7 +9,7 @@ use serde_json::{Value, json};
 
 use crate::actions::app_offers::offered;
 use crate::actions::deliveries::CUT_SHORT;
-use crate::actions::people::Writer;
+use crate::actions::people::{self, Writer};
 use crate::actions::questions::Shown;
 use crate::actions::replies::{self, Quote};
 use crate::actions::uploads::Sent;
@@ -796,23 +796,8 @@ impl Transcript {
     }
 
     async fn of(nano: &Nano, messages: Vec<Saved>) -> laravel::Result<Self> {
-        let broke_off: Vec<u64> = messages
-            .iter()
-            .filter(|saved| saved.cut_short && (saved.trigger == Trigger::Report || saved.routine.is_some()))
-            .filter_map(|saved| saved.run_id)
-            .collect();
-        let may_pass = if broke_off.is_empty() {
-            Vec::new()
-        } else {
-            Run::query()
-                .filter(Run::id.is_in(broke_off))
-                .filter(Run::may_pass.eq(true))
-                .get()
-                .await?
-        };
-
         Ok(Self {
-            may_pass: may_pass.into_iter().map(|run| run.id).collect(),
+            may_pass: may_pass(&messages).await?,
             chat: groups::chat_of(nano).await?,
             awaiting_approval: messages
                 .iter()
@@ -820,6 +805,49 @@ impl Transcript {
                 .is_some_and(|saved| saved.awaiting_approval),
             messages,
         })
+    }
+
+    /// What the nano's own chat shows this person of each of these messages, without files and quotes. Each comes
+    /// with the message it's in. Nothing that a quiet run left is there.
+    pub async fn said(nano: &Nano, ids: Vec<u64>, viewer: Person) -> laravel::Result<Vec<(u64, Entry)>> {
+        let rows = rows_of(nano)
+            .filter(db::col("id").is_in(ids))
+            .filter(db::raw!("json_extract(meta, '$.quiet') IS NULL"))
+            .get::<Row>()
+            .await?;
+        // On their own, because none comes right after another...
+        let messages = rows
+            .into_iter()
+            .map(|row| saved(vec![row]))
+            .collect::<laravel::Result<Vec<_>>>()?;
+        let messages: Vec<Saved> = messages.into_iter().flatten().collect();
+        let may_pass = may_pass(&messages).await?;
+        let asked: Vec<u64> = messages.iter().filter_map(Saved::asked_by).collect();
+        let writers = people::writers(&asked).await?;
+        let prompts = Run::query()
+            .filter(Run::nano_id.eq(nano.id))
+            .filter(Run::id.is_in(asked))
+            .get()
+            .await?
+            .into_iter()
+            .map(|run| (run.id, run.prompt))
+            .collect();
+
+        Ok(messages
+            .into_iter()
+            .flat_map(|saved| {
+                let id = saved.id;
+                let alone = Self {
+                    messages: vec![saved],
+                    chat: ChatId::Nano(nano.id),
+                    awaiting_approval: false,
+                    may_pass: may_pass.clone(),
+                };
+                let entries = alone.entries(viewer, &writers, &HashMap::new(), &HashMap::new(), &prompts, &[]);
+
+                entries.into_iter().map(move |entry| (id, entry))
+            })
+            .collect())
     }
 
     /// Leave out what routines did.
@@ -1224,6 +1252,27 @@ impl Transcript {
             })
             .collect()
     }
+}
+
+/// The runs of these messages that broke off and might have had nothing to say.
+async fn may_pass(messages: &[Saved]) -> laravel::Result<HashSet<u64>> {
+    let broke_off: Vec<u64> = messages
+        .iter()
+        .filter(|saved| saved.cut_short && (saved.trigger == Trigger::Report || saved.routine.is_some()))
+        .filter_map(|saved| saved.run_id)
+        .collect();
+
+    if broke_off.is_empty() {
+        return Ok(HashSet::new());
+    }
+
+    let runs = Run::query()
+        .filter(Run::id.is_in(broke_off))
+        .filter(Run::may_pass.eq(true))
+        .get()
+        .await?;
+
+    Ok(runs.into_iter().map(|run| run.id).collect())
 }
 
 fn saved(rows: Vec<Row>) -> laravel::Result<Vec<Saved>> {

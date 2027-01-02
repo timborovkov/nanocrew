@@ -31,7 +31,16 @@
 - **What you haven't read** stands out in the list, with a dot, once a nano is done or couldn't finish. It goes away on all your devices when you open the chat. Others in the space have their own.
 - **Pin** a nano or a group to keep it above the others. Point at it and press the pin. On a phone, pull its row to the left, or rest a finger on it for a menu. To put several in another order, drag them, with a finger after a long press, or press the pin for a menu. [Artifacts](#use-an-artifact-like-an-app) can be there too. Others in the space don't see your pins.
 - **Hide the list** with the button at its top right, for more room. The same button at the top left of the page brings it back. On a phone the list is a page of its own.
-- **Search the list** once it has six or more rows. It looks at names, roles and who is in a group, and finds archived nanos and the artifacts you pinned too. Enter opens the first one.
+- **Search the list** once it has six or more rows. It looks at names, roles and who is in a group, and finds archived nanos and the artifacts you pinned too. Enter opens the first one. To find what was said, [search all chats](#find-what-was-said).
+
+## Find what was said
+
+Press Ctrl+K, or ⌘K on a Mac, or the button above the list. Then type what you remember, and click a message to open its chat there.
+
+- It looks through the chats with all nanos and groups you can open, in all your spaces, also those of archived nanos. What was written last comes first.
+- A message has to have all your words, in any order. Parts of words count too, and capitals and accents don't matter.
+- It finds what people and nanos wrote, and mail that came in. It doesn't find what nanos did on the way, such as commands and what they read, nor what's in files.
+- You only find what the chat shows you. A routine that had nothing to report isn't there, and neither is what guests of an artifact write to a nano.
 
 ## How a nano looks
 

@@ -2,6 +2,7 @@ import type { FitAddon } from '@xterm/addon-fit';
 import type { ILink, ITheme, Terminal as Xterm } from '@xterm/xterm';
 
 import { copyText } from '@/lib/clipboard';
+import { isLetter, isMac } from '@/lib/platform';
 import { connectionHints, connectLine } from '@/lib/terminal-line';
 import type { Which } from '@/lib/terminal-line';
 import { addressesIn, webAddress } from '@/lib/terminal-links';
@@ -364,17 +365,6 @@ function isForTerminal(event: KeyboardEvent, terminal: Xterm, { onLeave }: Termi
 
     // The browser pastes, which says what's on the clipboard...
     return !isLetter(event, 'v');
-}
-
-/** Whether it's this letter's key. Keyboards for other alphabets have it where English ones do. */
-function isLetter({ key, code }: KeyboardEvent, letter: string): boolean {
-    return /^[a-z]$/i.test(key)
-        ? key.toLowerCase() === letter
-        : code === `Key${letter.toUpperCase()}`;
-}
-
-function isMac(): boolean {
-    return /Mac|iPhone|iPad/.test(navigator.platform);
 }
 
 /** What someone selected. An address that a program broke into lines is in one piece again. */
