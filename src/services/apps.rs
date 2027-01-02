@@ -74,8 +74,8 @@ pub struct App {
     costly_hosts: &'static [&'static str],
 }
 
-/// A service's own API, for a key that its MCP server doesn't take, or for one without such a server. Its tools come from a description in
-/// `services/api/own`, which only has what nanos need.
+/// A service's own API, for a key that its MCP server doesn't take, or for one without such a server. Its tools come
+/// from a description in `services/api/own`, which only has what nanos need.
 #[derive(Clone, Copy, Debug, Serialize)]
 pub struct KeyApi {
     /// Where it is, and the only place the key goes.

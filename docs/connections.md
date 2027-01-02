@@ -119,7 +119,7 @@ This is for Outlook, Outlook Calendar and OneDrive, with private accounts such a
 - **Who can register it:** someone with an account from work usually can, unless their company turned that off. With only a private account, you first need to [sign up for Azure](https://azure.microsoft.com/free), and Microsoft asks for a payment card there.
 - **Pick the account type “Any Entra ID Tenant + Personal Microsoft accounts”,** also if everyone is in one company. Apps for a single company don't work here.
 - **At work, an admin may have to approve it.** Many companies don't let people give an app their mail themselves. An admin does it once for everyone, on the app's page at Microsoft under “API permissions”, with “Grant admin consent”. Without it, Microsoft says “Need admin approval” when someone signs in.
-- **The secret ends,** after two years at the latest. You pick when as you make it. Then make a new one and enter it at the bottom of the page under Apps, and everything goes on.
+- **The secret ends,** after two years at the latest. You pick when as you make it. Then make a new one and enter it at the bottom of the page under Apps, and everything goes on. If the old one ended before that, this also brings back the connections that stopped because of it.
 
 Microsoft only sends people back to an address with https, or to `localhost`.
 

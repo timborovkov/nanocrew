@@ -432,6 +432,39 @@ async fn a_new_secret_is_used_from_then_on(app: Application) -> laravel::Result<
     Ok(())
 }
 
+#[laravel::test(app = at_home)]
+async fn a_new_secret_brings_back_what_stopped_when_the_last_one_ended(app: Application) -> laravel::Result<()> {
+    let user = User::factory().create().await?;
+    let company = Company::open(&app).await;
+    register(&app, &user, true).await.assert_redirect();
+    let notes = company.connect(&app, &user, &company.notes).await?;
+    let mail = company.connect(&app, &user, &company.mail).await?;
+
+    // The secret ended, so one can't be renewed. The other ended for a reason of its own...
+    app.travel(2.hours());
+    company.answers(401, json!({ "error": "invalid_client" }));
+    assert!(connections::check(&notes).await?.is_err());
+    company.answers(400, json!({ "error": "invalid_grant" }));
+    assert!(connections::check(&mail).await?.is_err());
+    assert!(McpServer::find_or_fail(notes.id).await?.needs_sign_in);
+    assert!(McpServer::find_or_fail(mail.id).await?.needs_sign_in);
+
+    change(&app, &user, &only_app().await?, ID, "newer-secret")
+        .await
+        .assert_redirect();
+    let after = McpServer::find_or_fail(notes.id).await?;
+    assert!(!after.needs_sign_in && after.problem.is_none());
+    assert!(McpServer::find_or_fail(mail.id).await?.needs_sign_in);
+
+    company.notes.change().token = None;
+    company.answers(200, grant("second"));
+    assert!(connections::check(&after).await?.is_ok());
+    let renewal = company.token_requests().pop().expect("a request");
+    assert!(renewal.contains("refresh-for-first") && renewal.contains("newer-secret"));
+
+    Ok(())
+}
+
 /// Wait until a sign-in was ended at the company, which happens on its own.
 async fn ended(company: &Company, count: usize) {
     for _ in 0..6000 {

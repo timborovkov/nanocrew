@@ -285,7 +285,7 @@ pub async fn check(user: &User, registrar: &Registrar, copied: &Copied) -> larav
 pub async fn keep(login: &Login, registrar: &Registrar, whose: Whose, copied: &Copied) -> laravel::Result<bool> {
     let encrypted = laravel::crypt::encrypt_string(&copied.secret)?;
 
-    let stopped = login
+    let changed = login
         .transaction(async || {
             if let Some(app) = saved(&registrar.id, whose).await? {
                 return Ok(Some(replace(app, copied, encrypted).await?));
@@ -307,8 +307,8 @@ pub async fn keep(login: &Login, registrar: &Registrar, whose: Whose, copied: &C
         })
         .await?;
 
-    match stopped {
-        Some(stopped) => finish(stopped).await.map(|()| true),
+    match changed {
+        Some(changed) => finish(changed).await.map(|()| true),
         None => Ok(false),
     }
 }
@@ -316,19 +316,19 @@ pub async fn keep(login: &Login, registrar: &Registrar, whose: Whose, copied: &C
 /// Use another client ID or secret from now on. With the same ID, what's connected goes on.
 pub async fn change(login: &Login, app: &RegisteredApp, copied: &Copied) -> laravel::Result<()> {
     let encrypted = laravel::crypt::encrypt_string(&copied.secret)?;
-    let stopped = login
+    let changed = login
         .transaction(async || match RegisteredApp::find(app.id).await? {
             Some(app) => replace(app, copied, encrypted).await,
             None => Err(laravel::abort(404)),
         })
         .await?;
 
-    finish(stopped).await
+    finish(changed).await
 }
 
-async fn replace(mut app: RegisteredApp, copied: &Copied, encrypted: String) -> laravel::Result<Vec<Stopped>> {
-    let stopped = if app.client_id == copied.id {
-        Vec::new()
+async fn replace(mut app: RegisteredApp, copied: &Copied, encrypted: String) -> laravel::Result<Vec<Changed>> {
+    let changed = if app.client_id == copied.id {
+        go_on(&app).await?
     } else {
         stop(&app, "The app it signs in with was replaced. Sign in again.").await?
     };
@@ -339,7 +339,7 @@ async fn replace(mut app: RegisteredApp, copied: &Copied, encrypted: String) -> 
     })
     .await?;
 
-    Ok(stopped)
+    Ok(changed)
 }
 
 /// Let everyone on the install sign in with someone's own app. Returns false, and changes nothing, if
@@ -382,10 +382,11 @@ pub async fn remove(app: RegisteredApp) -> laravel::Result<()> {
     finish(stopped).await
 }
 
-/// A connection that lost its sign-in, which is still open at the company.
-struct Stopped {
+/// A connection that something happened to because of its app.
+struct Changed {
     server: McpServer,
-    grant: Grant,
+    /// The sign-in it lost, which is still open at the company.
+    lost: Option<Grant>,
 }
 
 /// Every connection that signed in with an app.
@@ -407,7 +408,7 @@ async fn used_by(app_id: u64) -> laravel::Result<Vec<(McpServer, Grant)>> {
 
 /// Take the sign-ins away from all connections of an app. They'd stop within the hour anyway, each at
 /// another moment and without a reason.
-async fn stop(app: &RegisteredApp, why: &str) -> laravel::Result<Vec<Stopped>> {
+async fn stop(app: &RegisteredApp, why: &str) -> laravel::Result<Vec<Changed>> {
     let mut stopped = Vec::new();
 
     for (server, mut grant) in used_by(app.id).await? {
@@ -418,15 +419,44 @@ async fn stop(app: &RegisteredApp, why: &str) -> laravel::Result<Vec<Stopped>> {
             grant.client = client;
         }
 
-        stopped.push(Stopped { server, grant });
+        stopped.push(Changed {
+            server,
+            lost: Some(grant),
+        });
     }
 
     Ok(stopped)
 }
 
-async fn finish(stopped: Vec<Stopped>) -> laravel::Result<()> {
-    for Stopped { server, grant } in stopped {
-        if let Ok(address) = connections::read_address(server.user_id, &server.address).await? {
+/// Use the connections again that only stopped because the app's last secret wasn't taken any more, such as one that
+/// ended. They still have their sign-ins, so nobody has to sign in again.
+async fn go_on(app: &RegisteredApp) -> laravel::Result<Vec<Changed>> {
+    let mut back = Vec::new();
+
+    for (mut server, mut grant) in used_by(app.id).await? {
+        if !grant.client.refused {
+            continue;
+        }
+
+        grant.client.refused = false;
+        let secret = laravel::crypt::encrypt_string(&sign_ins::write_grant(&grant)?)?;
+        update!(server {
+            encrypted_secret: Some(secret),
+            needs_sign_in: false,
+            problem: None::<String>,
+        })
+        .await?;
+        back.push(Changed { server, lost: None });
+    }
+
+    Ok(back)
+}
+
+async fn finish(changed: Vec<Changed>) -> laravel::Result<()> {
+    for Changed { server, lost } in changed {
+        if let Some(grant) = lost
+            && let Ok(address) = connections::read_address(server.user_id, &server.address).await?
+        {
             sign_ins::end(grant, address);
         }
 

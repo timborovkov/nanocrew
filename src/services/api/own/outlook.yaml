@@ -27,8 +27,12 @@ paths:
                 - { $ref: '#/components/parameters/top' }
                 - name: $skiptoken
                   in: query
-                  description: Where the next page starts, from the address in `@odata.nextLink`.
+                  description: Where the next page starts with `$search`, from the address in `@odata.nextLink`.
                   schema: { type: string }
+                - name: $skip
+                  in: query
+                  description: The same with `$filter`, also from that address.
+                  schema: { type: integer, minimum: 0 }
         post:
             operationId: create_draft
             summary: Write a new mail and keep it as a draft. It isn't sent.
