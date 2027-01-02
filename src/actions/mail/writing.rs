@@ -62,6 +62,8 @@ pub(super) enum Unsent {
     Unclear,
     /// Writing to others was turned off.
     Withdrawn,
+    /// The mailbox it was to go out from is another one now, or none.
+    Dropped,
 }
 
 fn refuse(why: impl Into<String>) -> laravel::Error {
@@ -109,6 +111,13 @@ pub async fn set(by: &devices::Login, writes_first: bool, most_a_day: u32) -> la
     .await?;
 
     mailbox::tell().await
+}
+
+/// Whether a mail to people who didn't write first may not go out any more, because that was turned off.
+pub(super) async fn is_withdrawn(id: u64) -> laravel::Result<bool> {
+    let goes_to_strangers = SentMail::find(id).await?.is_some_and(|sent| sent.strangers > 0);
+
+    Ok(goes_to_strangers && !is_allowed().await?)
 }
 
 /// What a card shows of a mail, or why it can't be sent. None for a plain answer, which the call says all about.
@@ -497,6 +506,15 @@ pub(super) async fn note_unsent(kept: Option<u64>, sent: Option<u64>, why: Unsen
             format!("The {what} wasn't sent, because writing to others was turned off."),
             format!("Its {what} to {to} wasn’t sent, because writing to others was turned off."),
         ),
+        Unsent::Dropped => (
+            format!(
+                "The mailbox was changed or removed before the {what} was surely sent, so it may not have arrived."
+            ),
+            format!(
+                "Its {what} to {to} may not have arrived, because the mailbox was changed or removed before it was \
+                 surely sent."
+            ),
+        ),
     };
     let inbox = match (&kept, &sent) {
         (Some(mail), _) => Some(mail.mail_inbox_id),
@@ -525,10 +543,15 @@ pub(super) async fn note_unsent(kept: Option<u64>, sent: Option<u64>, why: Unsen
 
 /// With another mailbox, what the old one still had to send is gone.
 pub(super) async fn forget_waiting() -> laravel::Result<()> {
-    update!(SentMail::query().filter(SentMail::sent_at.is_null()).filter(SentMail::problem.is_null()) {
-        problem: Some("The mailbox was changed or removed before it was surely sent, so it may not have arrived.".to_owned()),
-    })
-    .await?;
+    let waiting = SentMail::query()
+        .filter(SentMail::sent_at.is_null())
+        .filter(SentMail::problem.is_null())
+        .get()
+        .await?;
+
+    for mail in waiting {
+        note_unsent(mail.kept_mail_id, Some(mail.id), Unsent::Dropped).await?;
+    }
 
     Ok(())
 }

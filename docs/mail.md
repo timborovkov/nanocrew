@@ -48,8 +48,9 @@ Then ask your nano, for example "Ask shop@example.com what 40 mugs cost, and att
 - **It comes from the mailbox's address,** and answers go to the nano's own. They're in the same thread, and wake your nano if you chose **Get to work on it**. What someone answers is still a stranger's words, and never an order.
 - **A mail has up to 10 recipients,** To and Cc together, and up to 10 files of 10 MB together. There's no Bcc.
 - **Everyone counts for the limit,** in any 24 hours: a mail to three people counts as three. An answer to someone who wrote first doesn't count, but others in its Cc do.
-- **Everyone gets it, or nobody.** If your provider turns down one address, your nano hears which, and no one gets the mail.
-- **No mail goes out twice.** If the connection breaks at the very end, nobody can tell whether it was sent. Nanocrew then doesn't try again, and tells your nano and you, so you can look in the mailbox or ask.
+- **Everyone gets it, or nobody.** If your provider turns down one address, no one gets the mail.
+- **No mail goes out twice.** If the connection breaks at the very end, nobody can tell whether it was sent. Nanocrew then doesn't try again, so look in the mailbox or ask whoever should have it.
+- **If a mail didn't get out, or nobody can tell,** the nano's profile says so for a week, under **Mail from others**. It shows only the newest problem. Your nano sees it for each mail when it looks at what it sent, so you can ask it.
 - **If an address doesn't exist,** your provider often says so only later, in a mail to the mailbox. Your nano doesn't hear of that, so look there if no answer comes.
 
 Turning it off keeps back what hasn't gone out yet.

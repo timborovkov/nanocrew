@@ -33,7 +33,13 @@ export default function WritingFirst({ mailbox }: { mailbox: Mailbox }) {
                 hint="Each from its own address, and only after its owner has seen the mail. It also needs Mail from others turned on in the nano’s profile, so that answers reach it. While this is off, nanos only answer."
                 error={errors.writes_first}
                 checked={data.writes_first}
-                onChange={(writes) => setData('writes_first', writes)}
+                onChange={(writes) =>
+                    setData({
+                        writes_first: writes,
+                        // Nobody could see or fix what's wrong with a number that isn't shown...
+                        most_a_day: writes ? data.most_a_day : (mailbox.most_a_day ?? 20),
+                    })
+                }
             />
             {data.writes_first && (
                 <NumberField

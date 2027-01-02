@@ -1471,6 +1471,13 @@ async fn adjust(
             let unknown = "It may have been sent, or not, because a backup was restored since.";
             db::query!(
                 database,
+                "UPDATE mails_kept SET answer_problem = {unknown} WHERE id IN \
+                 (SELECT kept_mail_id FROM mails_sent WHERE sent_at IS NULL AND problem IS NULL)"
+            )
+            .update()
+            .await?;
+            db::query!(
+                database,
                 "UPDATE mails_sent SET problem = {unknown} WHERE sent_at IS NULL AND problem IS NULL"
             )
             .update()
@@ -1485,6 +1492,20 @@ async fn adjust(
         )
         .statement()
         .await?;
+    }
+
+    // A yes to a mail or a call that nobody had used yet may have been used since. So its card comes back, which
+    // `runs::recover` does for one that's running without an answer...
+    if has_column(database, "runs", "waits_in").await? {
+        database
+            .query(
+                "UPDATE runs SET status = 'running', approved = NULL \
+                 WHERE status IN ('queued', 'running') AND waits_in IS NOT NULL AND approved = 1 AND EXISTS \
+                 (SELECT 1 FROM json_each(review) AS item \
+                  WHERE json_extract(item.value, '$.tool') IN ('write_mail', 'answer_mail', 'place_call'))",
+            )
+            .update()
+            .await?;
     }
 
     // The old install may have sent these since...

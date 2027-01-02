@@ -326,14 +326,27 @@ async fn put_off(mail: OutgoingMail, recipient: Option<String>, now: Timestamp) 
     }
 
     let seconds = (30_i64 << mail.attempts.min(8)).min(MAX_WAIT_SECONDS);
-    update!(OutgoingMail::query().filter(OutgoingMail::id.eq(mail.id)) {
-        attempts: mail.attempts + 1,
-        not_before: Some(now + SignedDuration::from_secs(seconds)),
-        handed_over_at: None::<Timestamp>,
-    })
-    .await?;
 
-    Ok(())
+    db::transaction(async |_tx| {
+        // Turning it off left this one alone while the server had it...
+        if let Some(id) = mail.sent_mail_id
+            && writing::is_withdrawn(id).await?
+        {
+            forget(&mail).await?;
+
+            return writing::note_unsent(mail.kept_mail_id, Some(id), Unsent::Withdrawn).await;
+        }
+
+        update!(OutgoingMail::query().filter(OutgoingMail::id.eq(mail.id)) {
+            attempts: mail.attempts + 1,
+            not_before: Some(now + SignedDuration::from_secs(seconds)),
+            handed_over_at: None::<Timestamp>,
+        })
+        .await?;
+
+        Ok(())
+    })
+    .await
 }
 
 /// Give up on mails that couldn't be sent for a day. What they say is in the app.

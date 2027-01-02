@@ -13,6 +13,9 @@ use super::server::{Server, Speaks, Tls, Trouble, Wire};
 const ANSWER_FOR: Duration = Duration::from_secs(30);
 const MAIL_FOR: Duration = Duration::from_secs(5 * 60);
 
+/// How much of a mail a slow line gets out in a second. One with files takes longer than `MAIL_FOR` there.
+const BYTES_A_SECOND: u64 = 16 * 1024;
+
 /// How many lines one answer may have.
 const MAX_LINES: usize = 200;
 
@@ -182,7 +185,7 @@ impl Session {
             return Err(Trouble::Refused.into());
         }
 
-        let offered = timeout(MAIL_FOR, self.hand_over(from, to, mail))
+        let offered = timeout(time_for(mail.len()), self.hand_over(from, to, mail))
             .await
             .unwrap_or(Err(Trouble::NoAnswer.into()));
 
@@ -245,6 +248,10 @@ fn is_plain(address: &str) -> bool {
             .all(|byte| byte.is_ascii_graphic() && !b"<>".contains(&byte))
 }
 
+fn time_for(size: usize) -> Duration {
+    MAIL_FOR + Duration::from_secs(size as u64 / BYTES_A_SECOND)
+}
+
 /// A mail as it's sent, without the line that ends it. That has only a dot.
 fn stuffed(mail: &[u8]) -> Vec<u8> {
     let mut sent = Vec::with_capacity(mail.len() + 64);
@@ -264,6 +271,12 @@ fn stuffed(mail: &[u8]) -> Vec<u8> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_large_mail_gets_more_time() {
+        assert_eq!(time_for(2_000), MAIL_FOR);
+        assert_eq!(time_for(14 * 1024 * 1024), MAIL_FOR + Duration::from_secs(896));
+    }
 
     #[test]
     fn a_line_with_a_dot_doesnt_end_a_mail() {

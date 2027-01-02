@@ -3,6 +3,7 @@ mod provider;
 
 use app::actions::edited_calls::Edit;
 use app::actions::mail::{accounts, inbox, mailbox, others, outbox};
+use app::actions::messaging::asked::{self, Part};
 use app::actions::nanos::open_conversation;
 use app::actions::runs::Answer;
 use app::actions::{approvals, chats, members, routine_runs, runs, subagents, uploads};
@@ -2590,6 +2591,92 @@ async fn nobody_outside_gets_a_mail_twice(app: Application) -> laravel::Result<(
     assert!(home.go_round(&app).await?.is_empty());
     let problem = last_sent().await?.problem.unwrap_or_default();
     assert!(problem.contains("was turned off"), "{problem}");
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn what_the_server_still_had_stays_here_once_writing_is_off(app: Application) -> laravel::Result<()> {
+    let home = home(&app).await?;
+    take_from_others(&app, &home.user, &home.nano, "kept").await;
+    let_them_write(&app, &home, 20).await;
+    let card = asks_for(&home, "write_mail", letter(&[SHOP])).await?;
+    say_yes(&app, &home, &card).await?;
+
+    // Turned off while the server was deciding, so it wasn't taken back then...
+    update!(Mailbox::query() { writes_first: false }).await?;
+    home.provider.now().refuses_recipient = Some("450 Later\r\n");
+    assert!(home.go_round(&app).await?.is_empty());
+    home.provider.now().refuses_recipient = None;
+
+    assert_eq!(OutgoingMail::query().count().await?, 0);
+    let problem = last_sent().await?.problem.unwrap_or_default();
+    assert!(problem.contains("was turned off"), "{problem}");
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn an_answer_that_went_with_its_mailbox_says_so(app: Application) -> laravel::Result<()> {
+    let home = home(&app).await?;
+    take_from_others(&app, &home.user, &home.nano, "kept").await;
+    let to = address_of(&home.nano).await?;
+    let question = from_stranger(&to, "Opening hours", "When do you open?");
+    home.hear(&app, &question.sign(&home.other_key)).await?;
+    let card = asks_for(
+        &home,
+        "answer_mail",
+        json!({ "id": 1, "to": STRANGER, "text": "At nine." }),
+    )
+    .await?;
+    say_yes(&app, &home, &card).await?;
+    app.delete("/settings/messaging/mailbox")
+        .acting_as(&home.user)
+        .await
+        .assert_redirect();
+
+    let mail = KeptMail::query().first().await?.expect("a mail");
+    let inbox = MailInbox::query().first().await?.expect("an inbox");
+    for problem in [mail.answer_problem, last_sent().await?.problem, inbox.problem] {
+        let problem = problem.unwrap_or_default();
+        assert!(problem.contains("may not have arrived"), "{problem}");
+    }
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_chat_app_shows_all_of_a_mail(app: Application) -> laravel::Result<()> {
+    let home = home(&app).await?;
+    let sandbox = app.swap(Sandbox::fake());
+    sandbox
+        .write_file(&home.nano.sandbox, "plans/mugs.pdf", b"%PDF")
+        .await?;
+    take_from_others(&app, &home.user, &home.nano, "kept").await;
+    let_them_write(&app, &home, 20).await;
+    let mut wanted = letter(&[SHOP]);
+    wanted["cc"] = json!(["cy@example.org"]);
+    wanted["files"] = json!(["plans/mugs.pdf"]);
+    asks_for(&home, "write_mail", wanted).await?;
+
+    let run = runs_of(&home.nano).await?.pop().expect("a run");
+    let questions = asked::questions(&run, &home.nano).await?;
+    let blocks: Vec<_> = asked::describe(&run, &home.nano, &questions)
+        .await?
+        .into_iter()
+        .filter_map(|part| match part {
+            Part::Block(text) => Some(text),
+            Part::Bold(_) | Part::Text(_) => None,
+        })
+        .collect();
+    assert_eq!(
+        blocks,
+        [
+            "To: shop@example.com\nCc: cy@example.org\nSubject: An offer\n\
+             File: mugs.pdf (4 bytes), from plans/mugs.pdf",
+            "What do **40 mugs** cost?",
+        ]
+    );
 
     Ok(())
 }
