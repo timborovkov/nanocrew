@@ -6,9 +6,9 @@ use laravel::validation::InvalidInput;
 
 use crate::actions::devices::Login;
 use crate::actions::welcome::Step;
-use crate::actions::{expiries, making_pictures, models, usage};
+use crate::actions::{audit, expiries, making_pictures, models, usage};
 use crate::http::handlers::{chatgpt_sign_ins, welcome};
-use crate::models::{ModelConnection, ModelConnectionPolicy, Provider, User};
+use crate::models::{About, Did, ModelConnection, ModelConnectionPolicy, Provider, User};
 use crate::services::providers::{Access, Connected, Ends, Refusal};
 
 #[laravel::input]
@@ -78,7 +78,13 @@ pub async fn store(
     let access = models::read_access(user.id, input.provider, input.address.as_deref(), key).await?;
     let connected = connect(access).await?.or_ends(typed);
 
-    models::save(&user, &Login::of(&session), connected).await?;
+    let made = models::save(&user, &Login::of(&session), connected).await?;
+
+    audit::by(&user, Did::ModelConnected)
+        .about(About::ModelConnection, made.id)
+        .detail(made.provider.label())
+        .save()
+        .await?;
 
     Ok(back(&headers))
 }
@@ -106,6 +112,12 @@ pub async fn update(
         )));
     }
 
+    audit::by(&user, Did::ModelConnectionChanged)
+        .about(About::ModelConnection, model_connection.id)
+        .detail(model_connection.provider.label())
+        .save()
+        .await?;
+
     Ok(back(&headers))
 }
 
@@ -116,7 +128,13 @@ pub async fn destroy(
 ) -> laravel::Result<Redirect> {
     user.authorize(ModelConnectionPolicy::manage, &model_connection).await?;
 
+    let (id, provider) = (model_connection.id, model_connection.provider);
     let signed_out = models::remove(model_connection).await?;
+    audit::by(&user, Did::ModelDisconnected)
+        .about(About::ModelConnection, id)
+        .detail(provider.label())
+        .save()
+        .await?;
     let page = back(&headers);
 
     Ok(if signed_out {

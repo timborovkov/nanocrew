@@ -4,7 +4,8 @@
 use std::sync::{Arc, Mutex};
 
 use app::actions::nanos::open_conversation;
-use app::models::{CallLink, CallSetting, ModelConnection, Nano, Provider, User};
+use app::models::{CallLink, CallSetting, Did, ModelConnection, Nano, Provider, User};
+use app::testing::is_logged;
 use base64::Engine;
 use base64::prelude::BASE64_STANDARD;
 use hmac::{Hmac, KeyInit, Mac};
@@ -156,6 +157,7 @@ async fn only_the_right_phone_and_code_reach_a_nano(app: Application) -> laravel
         .await
         .assert_redirect();
     assert!(!types(&app, HERS, &code, 1).await.contains("<Stream"));
+    assert!(is_logged(Did::ChatLinked).await?);
 
     Ok(())
 }
@@ -205,6 +207,14 @@ async fn two_people_can_share_a_phone(app: Application) -> laravel::Result<()> {
         .json(json!({ "nano_id": anns.id, "number": HERS }))
         .await
         .assert_not_found();
+
+    let another = Nano::factory().of(&ann).create().await?;
+    app.patch("/settings/calls/phone")
+        .acting_as(&ann)
+        .json(json!({ "nano_id": another.id, "number": HERS }))
+        .await
+        .assert_redirect();
+    assert!(is_logged(Did::ChatSwitched).await?);
 
     Ok(())
 }

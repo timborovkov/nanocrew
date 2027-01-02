@@ -2,10 +2,11 @@ use laravel::prelude::*;
 use laravel::session::Session;
 use laravel::validation::invalid;
 
+use crate::actions::audit;
 use crate::actions::devices::Login;
 use crate::actions::keychain::{self, BadLogin, Given};
 use crate::actions::runs::{self, Answer};
-use crate::models::{Nano, NanoPolicy, Person, User};
+use crate::models::{About, Did, Nano, NanoPolicy, Person, User};
 
 /// A login for a nano that asked for one, from the card in its chat.
 #[laravel::input]
@@ -50,6 +51,10 @@ pub async fn store(
                 Ok(login) => login,
                 Err(problem) => return Ok(Err(problem)),
             };
+            audit::by(person, Did::LoginGiven)
+                .about(About::SavedLogin, login)
+                .save()
+                .await?;
             let answer = Answer::Login(login);
 
             if !runs::record_answer(&nano, person, input.message_id, &input.calls, answer).await? {

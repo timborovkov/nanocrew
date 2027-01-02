@@ -2,9 +2,9 @@ use laravel::inertia::{self, Page, props};
 use laravel::prelude::*;
 use laravel::validation::invalid;
 
-use crate::actions::{invites, members, spaces};
+use crate::actions::{audit, invites, members, spaces};
 use crate::http::handlers::nanos;
-use crate::models::{Role, Space, SpacePolicy, User};
+use crate::models::{Did, Role, Space, SpacePolicy, User};
 use crate::services::feed::Feed;
 
 #[laravel::input]
@@ -60,12 +60,15 @@ pub async fn store(
 }
 
 pub async fn update(
+    Authenticated(user): Authenticated<User>,
     mut space: Space,
     feed: Inject<Feed>,
     Valid(input): Valid<RenameSpace>,
 ) -> laravel::Result<Redirect> {
     laravel::model::update!(space { name: input.name }).await?;
     feed.space_changed(space.id);
+
+    audit::by(&user, Did::SpaceRenamed).in_space(space.id).save().await?;
 
     Ok(Redirect::back())
 }

@@ -6,13 +6,13 @@ use app::actions::nanos::open_conversation;
 use app::actions::{apis, approvals, chats, connections, invites, members, runs, spaces};
 use app::ai::NanoAgent;
 use app::models::{
-    FieldKind, McpServer, McpTool, Nano, Review, Run, RunStatus, SearchService, SearchSetting, ServerKind, Space,
+    Did, FieldKind, McpServer, McpTool, Nano, Review, Run, RunStatus, SearchService, SearchSetting, ServerKind, Space,
     SpaceMember, ToolRule, Trigger, User,
 };
 use app::services::apps::KeyApi;
 use app::services::mcp::Failure;
 use app::services::sandbox::{MAX_WRITE_BYTES, Sandbox};
-use app::testing::{join, owner, settle, space_of};
+use app::testing::{is_logged, join, owner, settle, space_of};
 use futures_util::future::join_all;
 use laravel::ai::{Agent, Reply};
 use laravel::db;
@@ -241,6 +241,7 @@ async fn a_nano_asks_before_it_uses_an_api(app: Application) -> laravel::Result<
     use_tool(&app, &user, &careful, "pets__getPet", json!({ "id": 7 })).await?;
     assert_eq!(status(&careful).await?, RunStatus::Waiting);
     assert!(server.requests("/v1/pets/7").is_empty());
+    assert!(is_logged(Did::AppConnected).await?);
 
     Ok(())
 }

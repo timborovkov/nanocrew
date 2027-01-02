@@ -5,10 +5,11 @@ use app::actions::nanos::remove_leftover_computers;
 use app::actions::places;
 use app::http::handlers::coding_terminals::{Opening, attend};
 use app::http::handlers::terminals::Page;
-use app::models::{CodingAgent, CodingComputer, Computer, Place, User};
+use app::models::{CodingAgent, CodingComputer, Computer, Did, Place, User};
 use app::services::feed::Feed;
 use app::services::runner::Runner;
 use app::services::sandbox::Sandbox;
+use app::testing::is_logged;
 use laravel::testing::prelude::*;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::time::timeout;
@@ -68,6 +69,7 @@ async fn someone_signs_in_on_a_computer_of_their_own(app: Application) -> larave
     assert!(terminals[1].contains("codex login --device-auth"), "{terminals:?}");
     assert_eq!(terminals[2..], ["shell 100x30"]);
     assert_eq!(CodingComputer::query().count().await?, 1);
+    assert!(is_logged(Did::CodingTerminalOpened).await?);
 
     Ok(())
 }

@@ -2,10 +2,11 @@ use std::time::Duration;
 
 use app::actions::nanos::open_conversation;
 use app::actions::transcripts::Transcript;
-use app::actions::{chats, routine_cards, routine_runs, routines, runs};
+use app::actions::{approvals, chats, routine_cards, routine_runs, routines, runs};
 use app::ai::NanoAgent;
 use app::models::{
-    ApprovalRule, Effect, Nano, Routine, RuleKind, Run, RunStatus, Schedule, Timer, Timers, Trigger, User,
+    ApprovalRule, AuditEntry, Decision, Effect, Nano, Routine, RuleKind, Run, RunStatus, Schedule, Timer, Timers,
+    Trigger, User,
 };
 use app::services::runner::Runner;
 use app::services::sandbox::Sandbox;
@@ -301,6 +302,49 @@ async fn a_paused_routine_and_an_archived_nano_start_nothing(app: Application) -
         .await
         .assert_redirect();
     assert!(Routine::find(routine.id).await?.is_none());
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn the_log_tells_what_nobody_answered_from_what_was_blocked(app: Application) -> laravel::Result<()> {
+    let (user, nano) = nano(&app, false).await?;
+    app.swap(Sandbox::fake());
+    approvals::set_rule(&user, RuleKind::Tool, "web_search", Effect::Block).await?;
+    let fake = NanoAgent::fake()
+        .script([Reply::calls(vec![
+            ("run_command".to_owned(), json!({ "command": "ls" })),
+            ("web_search".to_owned(), json!({ "query": "Oats" })),
+        ])])
+        .prevent_stray_prompts();
+    plan(&app, &user, &nano, daily()).await?;
+
+    app.travel_to(at("2027-01-09T07:00:05Z"));
+    tick(&app, &nano).await?;
+    assert_eq!(statuses(&nano).await?, [RunStatus::Waiting]);
+    drop(fake);
+
+    let _fake = NanoAgent::fake().reply("Nobody was there.").prevent_stray_prompts();
+    app.travel_to(at("2027-01-09T07:31:00Z"));
+    app.tick("expire-approvals").await?;
+    settle(&nano).await?;
+
+    let mut logged: Vec<_> = AuditEntry::query()
+        .filter(AuditEntry::nano_id.eq(nano.id))
+        .filter(AuditEntry::tool.is_not_null())
+        .get()
+        .await?
+        .into_iter()
+        .map(|entry| (entry.tool.expect("a tool"), entry.decision))
+        .collect();
+    logged.sort_by(|one, other| one.0.cmp(&other.0));
+    assert_eq!(
+        logged,
+        [
+            ("run_command".to_owned(), Some(Decision::Unanswered)),
+            ("web_search".to_owned(), Some(Decision::RuleRefused)),
+        ]
+    );
 
     Ok(())
 }

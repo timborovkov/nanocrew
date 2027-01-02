@@ -2,9 +2,9 @@ use app::actions::approvals::{self, Gate};
 use app::actions::nanos::open_conversation;
 use app::actions::{chats, keychain, runs};
 use app::ai::{Abilities, NanoAgent};
-use app::models::{ApprovalMode, Nano, Run, RunStatus, SavedLogin, Trigger, User};
+use app::models::{ApprovalMode, AuditEntry, Did, Nano, Run, RunStatus, SavedLogin, Trigger, User};
 use app::services::sandbox::{Browser, Page, Sandbox, ScreenOf, Secret};
-use app::testing::{owner, settle};
+use app::testing::{is_logged, owner, settle};
 use laravel::ai::{self, Agent, Reply};
 use laravel::crypt::{decrypt_string, encrypt_string};
 use laravel::model::{create, update};
@@ -273,6 +273,14 @@ async fn always_allow_only_covers_that_login(app: Application) -> laravel::Resul
     assert!(!SavedLogin::find_or_fail(login.id).await?.asks);
     assert!(SavedLogin::find_or_fail(other.id).await?.asks);
     assert!(approvals::rules(&user).await?.is_empty());
+    let changed = AuditEntry::query()
+        .filter(AuditEntry::did.eq(Did::LoginChanged))
+        .first_or_fail()
+        .await?;
+    assert_eq!(
+        (changed.about_id, changed.detail.as_deref()),
+        (Some(login.id), Some("always allow"))
+    );
 
     Ok(())
 }
@@ -456,6 +464,7 @@ async fn a_nano_asks_for_a_login_and_goes_on_with_it(app: Application) -> larave
         assert_eq!(status(&nano).await?, RunStatus::Waiting, "{mode:?}");
         assert_eq!(sandbox.typed_secrets().len(), 2);
     }
+    assert!(is_logged(Did::LoginGiven).await?);
 
     Ok(())
 }

@@ -4,10 +4,11 @@ use laravel::validation::{InvalidInput, Sometimes, invalid};
 use serde::Deserialize;
 use serde_json::Value;
 
+use crate::actions::audit;
 use crate::actions::devices::Login;
 use crate::actions::routine_runs;
 use crate::actions::routines::{self, Author, Change, MAX_ROUTINES, Saved, Starts};
-use crate::models::{GithubEvent, Nano, NanoPolicy, Routine, RoutinePolicy, User, Whens};
+use crate::models::{About, Did, GithubEvent, Nano, NanoPolicy, Routine, RoutinePolicy, User, Whens};
 
 /// How many letters of an instruction name a routine, at most.
 const LONGEST_BEGINNING: usize = 50;
@@ -69,6 +70,14 @@ pub async fn store(
         .transaction(async || {
             let saved = routines::add(&nano, &user, &name, &input.instruction, starts(), Author::Owner).await?;
 
+            if let Saved::Done(routine) = &saved {
+                audit::by(&user, Did::RoutineMade)
+                    .on(&nano)
+                    .about(About::Routine, routine.id)
+                    .save()
+                    .await?;
+            }
+
             // A nano can't choose this, so it isn't part of adding one...
             if let (Saved::Done(routine), Some(true)) = (&saved, input.to_telegram) {
                 let change = Change {
@@ -115,7 +124,21 @@ pub async fn update(
 
     reply(
         Login::of(&session)
-            .transaction(async || routines::change(&routine, &user, &change, Author::Owner).await)
+            .transaction(async || {
+                let saved = routines::change(&routine, &user, &change, Author::Owner).await?;
+
+                if matches!(saved, Saved::Done(_)) {
+                    let entry = audit::by(&user, Did::RoutineChanged).about(About::Routine, routine.id);
+                    let entry = match change.active.filter(|_| change.only_pauses()) {
+                        Some(true) => entry.detail("turned on"),
+                        Some(false) => entry.detail("turned off"),
+                        None => entry,
+                    };
+                    entry.on(&Nano::find_or_fail(routine.nano_id).await?).save().await?;
+                }
+
+                Ok(saved)
+            })
             .await?,
     )
 }
@@ -124,7 +147,14 @@ pub async fn destroy(Authenticated(user): Authenticated<User>, routine: Routine)
     user.authorize(RoutinePolicy::manage, &routine).await?;
 
     routine_runs::stop(&routine).await?;
+    let (nano, id) = (Nano::find_or_fail(routine.nano_id).await?, routine.id);
     routines::remove(routine).await?;
+
+    audit::by(&user, Did::RoutineDeleted)
+        .on(&nano)
+        .about(About::Routine, id)
+        .save()
+        .await?;
 
     Ok(Redirect::back())
 }

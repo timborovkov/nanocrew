@@ -5,11 +5,11 @@ use app::actions::{computers, recordings, uploads};
 use app::ai::NanoAgent;
 use app::config::services::SandboxConfig;
 use app::http::handlers::feed;
-use app::models::{Nano, Recording, Run, RunStatus, Screenshot, User};
+use app::models::{Did, Nano, Recording, Run, RunStatus, Screenshot, User};
 use app::services::feed::{Feed, FeedEvent};
 use app::services::runner::Runner;
 use app::services::sandbox::{Clip, Desktop, Sandbox, ScreenOf};
-use app::testing::settle;
+use app::testing::{is_logged, settle};
 use futures_util::StreamExt;
 use laravel::ai::{self, Agent, Reply};
 use laravel::http::client::Attachment;
@@ -545,6 +545,7 @@ async fn files_are_uploaded_downloaded_and_deleted(app: Application) -> laravel:
         .assert_redirect();
 
     assert!(sandbox.list_files(&nano.sandbox, "docs").await?.entries.is_empty());
+    assert!(is_logged(Did::FileAdded).await?);
 
     Ok(())
 }

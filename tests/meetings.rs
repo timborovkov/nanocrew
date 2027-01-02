@@ -5,9 +5,9 @@ use std::sync::{Arc, Mutex};
 use app::actions::nanos::open_conversation;
 use app::actions::{approvals, chats, history, meetings, runs};
 use app::ai::NanoAgent;
-use app::models::{Meeting, MeetingService, MeetingSetting, MeetingStatus, Nano, Run, Trigger, Upload, User};
+use app::models::{Did, Meeting, MeetingService, MeetingSetting, MeetingStatus, Nano, Run, Trigger, Upload, User};
 use app::services::sandbox::Sandbox;
-use app::testing::settle;
+use app::testing::{is_logged, settle};
 use laravel::ai::{Agent, Reply};
 use laravel::crypt::{decrypt_string, encrypt_string};
 use laravel::http::client;
@@ -569,6 +569,7 @@ async fn whoever_runs_the_install_chooses_the_service(app: Application) -> larav
         .await
         .assert_redirect();
     assert_eq!(MeetingSetting::query().count().await?, 0);
+    assert!(is_logged(Did::ServiceSetUp).await?);
 
     Ok(())
 }

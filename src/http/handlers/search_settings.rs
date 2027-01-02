@@ -3,9 +3,10 @@ use laravel::prelude::*;
 use laravel::session::Session;
 use laravel::validation::invalid;
 
+use crate::actions::audit;
 use crate::actions::devices::Login;
 use crate::actions::web_search::{self, BadChoice};
-use crate::models::{InstallPolicy, Person, SearchService, User};
+use crate::models::{Did, InstallPolicy, Person, SearchService, User};
 use crate::services::search::built_in;
 
 #[laravel::input]
@@ -46,7 +47,11 @@ pub async fn show(Authenticated(user): Authenticated<User>) -> laravel::Result<P
     ))
 }
 
-pub async fn update(session: Session, Valid(input): Valid<SearchSettings>) -> laravel::Result<Redirect> {
+pub async fn update(
+    Authenticated(user): Authenticated<User>,
+    session: Session,
+    Valid(input): Valid<SearchSettings>,
+) -> laravel::Result<Redirect> {
     match web_search::choose(
         &Login::of(&session),
         input.service,
@@ -62,12 +67,19 @@ pub async fn update(session: Session, Valid(input): Valid<SearchSettings>) -> la
         Ok(()) => {}
     }
 
+    audit::by(&user, Did::ServiceSetUp).detail("web search").save().await?;
+
     Ok(redirect!(show))
 }
 
 pub async fn forget_key(Authenticated(user): Authenticated<User>) -> laravel::Result<Redirect> {
     user.authorize(InstallPolicy::manage, ()).await?;
     web_search::forget_key().await?;
+
+    audit::by(&user, Did::ServiceRemoved)
+        .detail("web search")
+        .save()
+        .await?;
 
     Ok(redirect!(show))
 }

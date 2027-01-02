@@ -4,11 +4,12 @@ use laravel::session::Session;
 use laravel::validation::invalid;
 use serde_json::{Value, json};
 
+use crate::actions::audit;
 use crate::actions::chat_apps::setup;
 use crate::actions::devices::Login;
 use crate::actions::telegram::bots;
 use crate::http::handlers::{teams, telegram_accounts, whatsapp};
-use crate::models::{Carrier, ChatApp, ChatKind, InstallPolicy, User};
+use crate::models::{Carrier, ChatApp, ChatKind, Did, InstallPolicy, User};
 use crate::services::chat_apps::Keys;
 use crate::services::elks::Keys as ElksKeys;
 use crate::services::lark::{Keys as LarkKeys, Place};
@@ -73,7 +74,11 @@ pub struct SlackTokens {
     pub bot_token: String,
 }
 
-pub async fn slack(session: Session, Valid(input): Valid<SlackTokens>) -> laravel::Result<Redirect> {
+pub async fn slack(
+    Authenticated(user): Authenticated<User>,
+    session: Session,
+    Valid(input): Valid<SlackTokens>,
+) -> laravel::Result<Redirect> {
     let tokens = Tokens {
         app: input.app_token.trim().to_owned(),
         bot: input.bot_token.trim().to_owned(),
@@ -82,6 +87,8 @@ pub async fn slack(session: Session, Valid(input): Valid<SlackTokens>) -> larave
     if let Err(problem) = setup::save(&Login::of(&session), Keys::Slack(tokens)).await? {
         invalid!("bot_token" => problem);
     }
+
+    audit::by(&user, Did::ServiceSetUp).detail("Slack").save().await?;
 
     Ok(redirect!(telegram_accounts::index))
 }
@@ -92,11 +99,16 @@ pub struct SlackChoices {
     pub buttons: bool,
 }
 
-pub async fn update_slack(Valid(input): Valid<SlackChoices>) -> laravel::Result<Redirect> {
+pub async fn update_slack(
+    Authenticated(user): Authenticated<User>,
+    Valid(input): Valid<SlackChoices>,
+) -> laravel::Result<Redirect> {
     let app = setup::current(ChatKind::Slack)
         .await?
         .ok_or_else(|| laravel::abort(404))?;
     setup::use_buttons(app, input.buttons).await?;
+
+    audit::by(&user, Did::ServiceSetUp).detail("Slack").save().await?;
 
     Ok(redirect!(telegram_accounts::index))
 }
@@ -114,7 +126,11 @@ pub struct WhatsappSetup {
     pub app_secret: String,
 }
 
-pub async fn whatsapp(session: Session, Valid(input): Valid<WhatsappSetup>) -> laravel::Result<Redirect> {
+pub async fn whatsapp(
+    Authenticated(user): Authenticated<User>,
+    session: Session,
+    Valid(input): Valid<WhatsappSetup>,
+) -> laravel::Result<Redirect> {
     if !bots::can_be_called() {
         invalid!("app_secret" => "WhatsApp only calls public https addresses, and APP_URL isn’t one.");
     }
@@ -138,6 +154,8 @@ pub async fn whatsapp(session: Session, Valid(input): Valid<WhatsappSetup>) -> l
         invalid!("app_secret" => problem);
     }
 
+    audit::by(&user, Did::ServiceSetUp).detail("WhatsApp").save().await?;
+
     Ok(redirect!(telegram_accounts::index))
 }
 
@@ -152,7 +170,11 @@ pub struct TeamsSetup {
     pub client_secret: String,
 }
 
-pub async fn teams(session: Session, Valid(input): Valid<TeamsSetup>) -> laravel::Result<Redirect> {
+pub async fn teams(
+    Authenticated(user): Authenticated<User>,
+    session: Session,
+    Valid(input): Valid<TeamsSetup>,
+) -> laravel::Result<Redirect> {
     if !bots::can_be_called() {
         invalid!("client_secret" => "Teams only calls public https addresses, and APP_URL isn’t one.");
     }
@@ -166,6 +188,8 @@ pub async fn teams(session: Session, Valid(input): Valid<TeamsSetup>) -> laravel
     if let Err(problem) = setup::save(&Login::of(&session), Keys::Teams(keys)).await? {
         invalid!("client_secret" => problem);
     }
+
+    audit::by(&user, Did::ServiceSetUp).detail("Teams").save().await?;
 
     Ok(redirect!(telegram_accounts::index))
 }
@@ -193,7 +217,11 @@ pub struct LarkSetup {
     pub app_secret: String,
 }
 
-pub async fn lark(session: Session, Valid(input): Valid<LarkSetup>) -> laravel::Result<Redirect> {
+pub async fn lark(
+    Authenticated(user): Authenticated<User>,
+    session: Session,
+    Valid(input): Valid<LarkSetup>,
+) -> laravel::Result<Redirect> {
     let keys = LarkKeys {
         place: input.place,
         app: input.app_id.trim().to_owned(),
@@ -203,6 +231,8 @@ pub async fn lark(session: Session, Valid(input): Valid<LarkSetup>) -> laravel::
     if let Err(problem) = setup::save(&Login::of(&session), Keys::Lark(keys)).await? {
         invalid!("app_secret" => problem);
     }
+
+    audit::by(&user, Did::ServiceSetUp).detail("Lark").save().await?;
 
     Ok(redirect!(telegram_accounts::index))
 }
@@ -223,7 +253,11 @@ pub struct SmsSetup {
     pub number: String,
 }
 
-pub async fn sms(session: Session, Valid(input): Valid<SmsSetup>) -> laravel::Result<Redirect> {
+pub async fn sms(
+    Authenticated(user): Authenticated<User>,
+    session: Session,
+    Valid(input): Valid<SmsSetup>,
+) -> laravel::Result<Redirect> {
     // People write a number with all sorts of things between the digits...
     let number: String = input
         .number
@@ -269,6 +303,11 @@ pub async fn sms(session: Session, Valid(input): Valid<SmsSetup>) -> laravel::Re
         invalid!("number" => problem);
     }
 
+    audit::by(&user, Did::ServiceSetUp)
+        .detail("text messages")
+        .save()
+        .await?;
+
     Ok(redirect!(telegram_accounts::index))
 }
 
@@ -281,6 +320,8 @@ pub async fn destroy(
     if let Some(app) = setup::current(kind).await? {
         setup::remove(app).await?;
     }
+
+    audit::by(&user, Did::ServiceRemoved).detail(kind.name()).save().await?;
 
     Ok(redirect!(telegram_accounts::index))
 }

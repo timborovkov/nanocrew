@@ -11,10 +11,11 @@ use tokio::sync::Semaphore;
 use tokio::sync::mpsc::{Receiver, Sender, unbounded_channel};
 use tokio::time::{Instant, MissedTickBehavior, interval, timeout, timeout_at};
 
+use crate::actions::audit;
 use crate::actions::devices::Login;
 use crate::actions::keychain::{Access, own_nanos};
 use crate::actions::own_commands;
-use crate::models::{Nano, OwnComputer, OwnComputerCode, OwnComputerKey, Person, Run, User};
+use crate::models::{About, Did, Nano, OwnComputer, OwnComputerCode, OwnComputerKey, Person, Run, User};
 use crate::services::feed::Feed;
 use crate::services::hidden;
 use crate::services::own_computers::Lines;
@@ -475,6 +476,11 @@ async fn pair(code: &OwnComputerCode, key: &str, hello: &Hello) -> laravel::Resu
             paused: hello.paused,
         })
         .await?;
+        let owner = User::find_or_fail(code.user_id).await?;
+        audit::by(&owner, Did::OwnComputerConnected)
+            .about(About::OwnComputer, computer.id)
+            .save()
+            .await?;
         tell(code.user_id).await?;
 
         Ok(Some(computer))

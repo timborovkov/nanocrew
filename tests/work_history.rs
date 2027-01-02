@@ -8,10 +8,10 @@ use app::actions::nanos::open_conversation;
 use app::actions::{chats, connections, history, nano_choices, routine_runs, runs, work_history};
 use app::ai::{Connections, NanoAgent};
 use app::models::{
-    ApprovalMode, HistoryService, McpServer, McpTool, Nano, PushMessage, Routine, Run, RunStatus, SignIn, ToolRule,
-    Trigger, User, WorkHistory,
+    ApprovalMode, Did, HistoryService, McpServer, McpTool, Nano, PushMessage, Routine, Run, RunStatus, SignIn,
+    ToolRule, Trigger, User, WorkHistory,
 };
-use app::testing::{login, owner, settle};
+use app::testing::{is_logged, login, owner, settle};
 use laravel::ai::{Agent, Reply};
 use laravel::model::update;
 use laravel::testing::TestResponse;
@@ -205,6 +205,7 @@ async fn it_only_reports_where_its_owner_wants_that(app: Application) -> laravel
     let _fake = NanoAgent::fake().reply(NOTHING);
     tick(&app, &quiet).await?;
     assert!(reports(&quiet).await?.is_empty());
+    assert!(is_logged(Did::HistoryChanged).await?);
 
     Ok(())
 }
@@ -382,6 +383,8 @@ async fn someone_connects_and_disconnects_it(app: Application) -> laravel::Resul
     app.delete(PAGE).acting_as(&user).await.assert_redirect_to(PAGE);
     assert_eq!(WorkHistory::query().count().await?, 0);
     assert_eq!(McpServer::query().count().await?, 0);
+    assert!(is_logged(Did::HistoryStarted).await?);
+    assert!(is_logged(Did::HistoryEnded).await?);
 
     Ok(())
 }

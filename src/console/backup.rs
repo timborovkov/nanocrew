@@ -4,7 +4,9 @@ use laravel::console::{Console, command};
 use laravel::container::Inject;
 use laravel::db::DatabaseManager;
 
+use crate::actions::audit;
 use crate::actions::backups::{self, megabytes};
+use crate::models::Did;
 
 /// Save everything Nanocrew has to one file. The server can keep running.
 #[command("backup")]
@@ -18,6 +20,11 @@ async fn backup(
     console: &mut Console,
 ) -> laravel::Result<()> {
     let backup = backups::create(folder, without_workspaces, &database).await?;
+
+    // The log has no table before an update's migrations ran, and the backup is there all the same...
+    if audit::by_server(Did::BackupMade).save().await.is_err() {
+        console.warn("The activity log doesn't say that this backup was made.");
+    }
 
     for warning in &backup.warnings {
         console.warn(warning);

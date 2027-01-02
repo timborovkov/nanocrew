@@ -7,10 +7,10 @@ use serde_json::{Value, json};
 use super::images::inline;
 use crate::actions::drawings;
 use crate::actions::{
-    self, artifact_comments, artifact_data, artifact_problems, guests, libraries, page_links, page_lists, page_nanos,
-    pages, spaces,
+    self, artifact_comments, artifact_data, artifact_problems, audit, guests, libraries, page_links, page_lists,
+    page_nanos, pages, spaces,
 };
-use crate::models::{Nano, Page, PageKind, PagePicture, PagePolicy, PageRevision, User};
+use crate::models::{Did, Nano, Page, PageKind, PagePicture, PagePolicy, PageRevision, User};
 
 #[laravel::input]
 #[validate(authorize(PagePolicy::view, route))]
@@ -177,6 +177,11 @@ pub async fn update(
         // The public reads it too, and it clears the mark of a title that was a stranger's words...
         user.authorize(PagePolicy::manage, &page).await?;
         pages::rename(&page, title).await?;
+        audit::by(&user, Did::ArtifactRenamed)
+            .about_page(&page)
+            .await?
+            .save()
+            .await?;
     }
 
     if let Some(pinned) = input.pinned.present() {
@@ -190,7 +195,10 @@ pub async fn destroy(Authenticated(user): Authenticated<User>, page: Page) -> la
     user.authorize(PagePolicy::manage, &page).await?;
 
     let nano_id = page.nano_id;
+    let entry = audit::by(&user, Did::ArtifactDeleted).about_page(&page).await?;
     pages::delete(page).await?;
+
+    entry.save().await?;
 
     Ok(Redirect::to(format!("/nanos/{nano_id}")))
 }

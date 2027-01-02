@@ -19,10 +19,10 @@ use crate::actions::artifact_data::{self, Change, Part, Refused};
 use crate::actions::delegation::Aftermath;
 use crate::actions::devices::Login;
 use crate::actions::invites::hash;
-use crate::actions::{guest_chats, page_links, pages, spaces};
+use crate::actions::{audit, guest_chats, page_links, pages, spaces};
 use crate::ai::ChosenModel;
 use crate::models::{
-    ArtifactComment, GuestLink, GuestRole, Nano, Page, PageGuest, PagePicture, PageRevision, Person, User,
+    About, ArtifactComment, Did, GuestLink, GuestRole, Nano, Page, PageGuest, PagePicture, PageRevision, Person, User,
 };
 use crate::services::feed::{Audience, Envelope, Feed, FeedEvent};
 
@@ -266,6 +266,12 @@ pub async fn leave(guest: &PageGuest) -> laravel::Result<()> {
     db::transaction(async |_tx| forget(guest).await)
         .await?
         .carry_out()
+        .await?;
+
+    audit::by_guest(guest, Did::GuestLeft)
+        .about_page(&Page::find_or_fail(guest.page_id).await?)
+        .await?
+        .save()
         .await?;
 
     announce(guest.page_id).await
@@ -574,7 +580,7 @@ pub async fn join(page_id: u64, token_hash: &str, name: &str) -> laravel::Result
             .filter(GuestLink::token_hash.eq(token_hash))
             .first_or_fail()
             .await?;
-        create!(PageGuest {
+        let guest = create!(PageGuest {
             page_id,
             link_id: link.id,
             let_in_by: link.guest_id,
@@ -585,6 +591,12 @@ pub async fn join(page_id: u64, token_hash: &str, name: &str) -> laravel::Result
             last_seen_at: now,
         })
         .await?;
+
+        audit::by_guest(&guest, Did::GuestJoined)
+            .about_page(&Page::find_or_fail(page_id).await?)
+            .await?
+            .save()
+            .await?;
 
         Ok(true)
     })
@@ -772,7 +784,18 @@ impl Visit {
     pub async fn invite(&self, terms: Terms) -> laravel::Result<Invited> {
         let made = self
             .while_may(GuestRole::may_manage, async |visit| {
-                add_link(visit.page.id, visit.decider(), terms).await
+                let made = add_link(visit.page.id, visit.decider(), terms).await?;
+
+                if matches!(made, Invited::Link(..)) {
+                    visit
+                        .did(Did::GuestLinkMade)
+                        .await?
+                        .detail(audit::guest_role(terms.role))
+                        .save()
+                        .await?;
+                }
+
+                Ok(made)
             })
             .await?;
 
@@ -785,7 +808,9 @@ impl Visit {
         self.while_may(GuestRole::may_manage, async |visit| {
             let link = GuestLink::find(id).await?.filter(|link| link.page_id == visit.page.id);
 
-            link.ok_or_else(|| laravel::abort(404))?.delete().await
+            link.ok_or_else(|| laravel::abort(404))?.delete().await?;
+
+            visit.did(Did::GuestLinkEnded).await?.save().await
         })
         .await?;
 
@@ -800,7 +825,16 @@ impl Visit {
             .while_may(GuestRole::may_manage, async |visit| {
                 let guest = visit.other(guest_id).await?;
 
-                give_role(guest.id, visit.decider(), role).await
+                let aftermath = give_role(guest.id, visit.decider(), role).await?;
+                visit
+                    .did(Did::GuestRoleChanged)
+                    .await?
+                    .about(About::Guest, guest.id)
+                    .detail(audit::guest_role(role))
+                    .save()
+                    .await?;
+
+                Ok(aftermath)
             })
             .await?;
         aftermath.carry_out().await?;
@@ -811,7 +845,15 @@ impl Visit {
     pub async fn remove(&self, guest_id: u64) -> laravel::Result<()> {
         let aftermath = self
             .while_may(GuestRole::may_manage, async |visit| {
-                take_out(&visit.other(guest_id).await?).await
+                let guest = visit.other(guest_id).await?;
+                visit
+                    .did(Did::GuestRemoved)
+                    .await?
+                    .about(About::Guest, guest.id)
+                    .save()
+                    .await?;
+
+                take_out(&guest).await
             })
             .await?;
         aftermath.carry_out().await?;
@@ -823,6 +865,7 @@ impl Visit {
     pub async fn delete(&self) -> laravel::Result<()> {
         let (page, aftermath) = self
             .while_may(GuestRole::may_manage, async |visit| {
+                visit.did(Did::ArtifactDeleted).await?.save().await?;
                 let page = visit.page.clone();
 
                 Ok((visit.page, pages::record_delete(page).await?))
@@ -830,6 +873,11 @@ impl Visit {
             .await?;
 
         pages::end_deleted(&page, aftermath).await
+    }
+
+    /// What this guest did, for the log of the space that the artifact is in.
+    async fn did(&self, did: Did) -> laravel::Result<audit::Record> {
+        audit::by_guest(&self.guest, did).about_page(&self.page).await
     }
 
     fn decider(&self) -> Decider {

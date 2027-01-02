@@ -4,9 +4,10 @@ use laravel::prelude::*;
 use laravel::session::Session;
 use laravel::validation::ValidRequest;
 
+use crate::actions::audit;
 use crate::actions::confirmations::{Confirmation, Purpose};
 use crate::http::handlers::devices;
-use crate::models::User;
+use crate::models::{Did, User};
 
 #[laravel::input]
 #[validate(authenticated)]
@@ -28,6 +29,8 @@ pub async fn update(
 
     let password = hash::make(&input.password).await?;
     devices::log_out_elsewhere(&user, &auth, &session, input.request(), &confirmation, Some(password)).await?;
+
+    audit::by(&user, Did::PasswordChanged).save().await?;
 
     Ok(Redirect::back())
 }

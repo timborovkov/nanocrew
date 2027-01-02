@@ -4,8 +4,8 @@ use laravel::session::Session;
 
 use super::memories::reply;
 use crate::actions::devices::Login;
-use crate::actions::{memories, spaces};
-use crate::models::{Space, SpacePolicy, User};
+use crate::actions::{audit, memories, spaces};
+use crate::models::{Did, Space, SpacePolicy, User};
 
 #[laravel::input]
 #[validate(authorize(SpacePolicy::view, route))]
@@ -33,9 +33,12 @@ pub async fn store(
     session: Session,
     Valid(input): Valid<NewSharedMemory>,
 ) -> laravel::Result<Redirect> {
-    reply(
+    let page = reply(
         Login::of(&session)
             .transaction(async || memories::save(space.id, None, &user, &input.text).await)
             .await?,
-    )
+    )?;
+    audit::by(&user, Did::MemoryAdded).in_space(space.id).save().await?;
+
+    Ok(page)
 }

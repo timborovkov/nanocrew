@@ -6,10 +6,11 @@ use std::time::Duration;
 use app::actions::nanos::open_conversation;
 use app::actions::{chats, connections, managed_apps};
 use app::ai::NanoAgent;
-use app::models::{ComposioSetting, McpServer, Nano, SignIn, User};
+use app::models::{ComposioSetting, Did, McpServer, Nano, SignIn, User};
 use app::services::composio::Composio;
 use app::services::mcp::Failure;
 use app::services::runner::Runner;
+use app::testing::is_logged;
 use laravel::ai::{Agent, Reply};
 use laravel::http::client::reqwest::Url;
 use laravel::testing::TestResponse;
@@ -165,6 +166,7 @@ async fn whoever_left_from_the_welcome_comes_back_to_it(app: Application) -> lar
             .assert_redirect_to("/welcome/apps");
         assert_eq!(McpServer::query().count().await?, count);
     }
+    assert!(is_logged(Did::AppConnected).await?);
 
     Ok(())
 }
@@ -207,6 +209,7 @@ async fn someone_connects_an_app_and_removes_it(app: Application) -> laravel::Re
         ]
     );
     assert_eq!(McpServer::query().count().await?, 0);
+    assert!(is_logged(Did::AppConnected).await?);
 
     Ok(())
 }
@@ -242,6 +245,7 @@ async fn it_is_off_and_private_until_someone_says_otherwise(app: Application) ->
         .await
         .assert_redirect();
     leave(&app, &other).await.assert_status(409);
+    assert!(is_logged(Did::ServiceSetUp).await?);
 
     Ok(())
 }

@@ -2,9 +2,10 @@ use laravel::prelude::*;
 use laravel::session::Session;
 use laravel::validation::invalid;
 
+use crate::actions::audit;
 use crate::actions::devices::Login;
 use crate::actions::tidying::{self, Restored};
-use crate::models::{Tidying, TidyingPolicy, User};
+use crate::models::{Did, Nano, Tidying, TidyingPolicy, User};
 
 /// Bring back what a nano remembered before a tidying.
 pub async fn store(
@@ -21,6 +22,11 @@ pub async fn store(
             invalid!(tidying => "Memory has no room for what was there before. Delete something first.");
         }
     }
+
+    audit::by(&user, Did::MemoriesRestored)
+        .on(&Nano::find_or_fail(tidying.nano_id).await?)
+        .save()
+        .await?;
 
     Ok(Redirect::back())
 }

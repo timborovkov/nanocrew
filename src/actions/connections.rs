@@ -6,13 +6,16 @@ use laravel::time::Timestamp;
 use serde::Serialize;
 use serde_json::Value;
 
+use crate::actions::audit;
 use crate::actions::devices::Login;
 use crate::actions::expiries::{self, End};
 use crate::actions::{
     apis, connection_names, github_access, managed_apps, registered_apps, sign_ins, spaces, tool_places, unread_tools,
 };
 use crate::config::services::Connections as Settings;
-use crate::models::{McpServer, McpTool, Nano, Person, Review, ServerKind, SignIn, ToolFacts, ToolRule, User};
+use crate::models::{
+    About, Did, McpServer, McpTool, Nano, Person, Review, ServerKind, SignIn, ToolFacts, ToolRule, User,
+};
 use crate::services::addresses::{Address, NEEDS_HTTPS, NOT_YOURS};
 use crate::services::approvals::Connected;
 use crate::services::apps;
@@ -540,6 +543,10 @@ pub async fn add(
             .await?;
             let nano_ids = own_nanos(user, &new.nano_ids.unwrap_or_default()).await?;
             server.nanos().sync(&nano_ids).await?;
+            audit::by(user, Did::AppConnected)
+                .about(About::Connection, server.id)
+                .save()
+                .await?;
 
             Ok(server)
         })

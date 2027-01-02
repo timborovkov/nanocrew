@@ -1,6 +1,8 @@
 use laravel::console::{Console, command};
 
+use crate::actions::audit;
 use crate::actions::sso;
+use crate::models::Did;
 
 /// Let people log in with their password again, for when the single sign-on provider doesn't work. The
 /// server can keep running.
@@ -13,6 +15,7 @@ async fn stop_requiring_sso(console: &mut Console) -> laravel::Result<()> {
     };
     let name = setting.name.clone();
     sso::set_required(setting, false).await?;
+    audit::by_server(Did::SsoNotRequired).save().await?;
 
     console.success("People can log in with their password or a passkey again.");
     console.info(format!(

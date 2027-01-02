@@ -14,8 +14,9 @@ use app::actions::webhooks::Sent;
 use app::actions::{approvals, chats, connections, expiries, github_access, groups, runs, tool_places, unread_tools};
 use app::ai::{NanoAgent, Reviewer};
 use app::models::{
-    ApprovalMode, ApprovalRule, Device, Effect, McpServer, McpTool, Nano, NanoChoice, OnBehalf, Person, Place, Review,
-    Routine, RuleKind, Run, RunStatus, SignIn, Space, SpaceInvite, SpaceMember, ToolRule, Trigger, User, When,
+    About, ApprovalMode, ApprovalRule, AuditEntry, Device, Did, Effect, McpServer, McpTool, Nano, NanoChoice, OnBehalf,
+    Person, Place, Review, Routine, RuleKind, Run, RunStatus, SignIn, Space, SpaceInvite, SpaceMember, ToolRule,
+    Trigger, User, When,
 };
 use app::services::addresses::Address;
 use app::services::apps;
@@ -23,7 +24,7 @@ use app::services::feed::{Audience, Feed, FeedEvent};
 use app::services::mcp::gmail::{self, Gmail};
 use app::services::mcp::{Credential, Failure, MAX_TOOLS, Session};
 use app::services::sandbox::{MAX_WRITE_BYTES, Sandbox};
-use app::testing::{login, owner, settle, space_of};
+use app::testing::{is_logged, login, owner, settle, space_of};
 use base64::prelude::{BASE64_STANDARD, BASE64_URL_SAFE, Engine};
 use laravel::ai::{self, Agent, Reply};
 use laravel::db;
@@ -312,6 +313,7 @@ async fn a_token_is_encrypted_and_only_goes_to_its_server(app: Application) -> l
         .await
         .assert_redirect();
     assert!(!saved().await?.needs_sign_in);
+    assert!(is_logged(Did::AppConnected).await?);
 
     Ok(())
 }
@@ -528,6 +530,7 @@ async fn the_rule_for_a_tool_decides(app: Application) -> laravel::Result<()> {
         assert_eq!(status(&nano).await?, ended, "{rule}");
         assert_eq!(server.calls("tools/call").len(), calls, "{rule}");
     }
+    assert!(is_logged(Did::AppToolsRuled).await?);
 
     Ok(())
 }
@@ -2184,6 +2187,7 @@ async fn a_sign_in_that_ended_asks_for_a_new_one(app: Application) -> laravel::R
     assert_eq!(server.requests("/register").len(), 1);
     assert_eq!(McpServer::query().count().await?, 1);
     assert!(!saved().await?.needs_sign_in);
+    assert!(is_logged(Did::AppSignedIn).await?);
 
     Ok(())
 }
@@ -2297,6 +2301,7 @@ async fn a_client_that_stopped_working_is_replaced(app: Application) -> laravel:
     let (away, _) = sign_in_again(&app, &user, &connected, pending(&away)).await;
     assert_eq!(registered(), 4);
     away.assert_dont_see("refresh-for");
+    assert!(is_logged(Did::AppConnected).await?);
 
     Ok(())
 }
@@ -2658,6 +2663,14 @@ async fn always_allow_sets_the_rule_of_that_servers_tool(app: Application) -> la
         [("search".to_owned(), ToolRule::Default)]
     );
     assert!(approvals::rules(&user).await?.is_empty());
+    let ruled = AuditEntry::query()
+        .filter(AuditEntry::did.eq(Did::AppToolsRuled))
+        .first_or_fail()
+        .await?;
+    assert_eq!(
+        (ruled.about, ruled.about_id, ruled.detail.as_deref()),
+        (Some(About::Connection), Some(notes.id), Some("always allow"))
+    );
 
     let fake = NanoAgent::fake().script([searches(), Reply::call("wiki__search", json!({ "query": "milk" }))]);
     send(&app, &user, &nano).await?;

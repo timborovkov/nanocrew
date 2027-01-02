@@ -3,11 +3,12 @@ use laravel::prelude::*;
 use laravel::session::Session;
 
 use super::skills::{refuse, saved};
+use crate::actions::audit;
 use crate::actions::devices::Login;
 use crate::actions::skill_imports::{self, Looked};
 use crate::actions::skills::{self, Author, Source};
 use crate::actions::spaces;
-use crate::models::User;
+use crate::models::{About, Did, User};
 
 const NOT_WHAT_YOU_SAW: &str = "This isn’t what you looked at. Look at it again first.";
 
@@ -97,6 +98,11 @@ pub async fn store(
             })
             .await?,
     )?;
+
+    audit::by(&user, Did::SkillAdded)
+        .about(About::Skill, skill.id)
+        .save()
+        .await?;
 
     Ok(Redirect::to(format!("/settings/skills/{}", skill.id)))
 }

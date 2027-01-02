@@ -4,9 +4,10 @@ use laravel::session::Session;
 use laravel::validation::InvalidInput;
 
 use super::computers::{computer_error, takes_work};
+use crate::actions::audit;
 use crate::actions::devices::Login;
 use crate::actions::tailnets;
-use crate::models::{Nano, NanoPolicy, User};
+use crate::models::{Did, Nano, NanoPolicy, User};
 use crate::services::feed::Feed;
 use crate::services::sandbox::Sandbox;
 
@@ -29,6 +30,9 @@ pub async fn update(
     takes_work(&nano).await?;
 
     let connected = tailnets::connect(&nano, &user, &Login::of(&session), &input.key, &sandbox).await;
+    if matches!(connected, Ok(Ok(()))) {
+        audit::by(&user, Did::TailnetJoined).on(&nano).save().await?;
+    }
     feed.changed(&nano);
 
     match connected {
@@ -49,6 +53,9 @@ pub async fn destroy(
     user.authorize(NanoPolicy::manage, &nano).await?;
 
     let ended = tailnets::disconnect(&nano, &sandbox).await;
+    if ended.is_ok() {
+        audit::by(&user, Did::TailnetLeft).on(&nano).save().await?;
+    }
     feed.changed(&nano);
 
     match ended {

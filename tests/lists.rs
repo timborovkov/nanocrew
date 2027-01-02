@@ -10,12 +10,12 @@ use app::actions::{approvals, chats, list_changes, list_files, members, pages, r
 use app::ai::chosen_model::server_model;
 use app::ai::{NanoAgent, Reviewer};
 use app::models::{
-    ApprovalMode, ApprovalRule, Effect, FieldKind, List, Nano, NewBlock, Page, Record, RuleKind, Run, RunStatus,
+    ApprovalMode, ApprovalRule, Did, Effect, FieldKind, List, Nano, NewBlock, Page, Record, RuleKind, Run, RunStatus,
     SpaceMember, Trigger, User,
 };
 use app::services::feed::{Feed, FeedEvent};
 use app::services::sandbox::Sandbox;
-use app::testing::{join, owner, settle, space_of};
+use app::testing::{is_logged, join, owner, settle, space_of};
 use laravel::ai::{self, Agent, AiFake, Reply};
 use laravel::http::client::Attachment;
 use laravel::model::{create, update};
@@ -1534,6 +1534,8 @@ async fn a_file_with_an_old_choice_comes_in_and_can_go_again(app: Application) -
     let deletion = lists::deleted(&list).await?.remove(0).deleted_in.expect("a key");
     lists::restore_all(&list, &deletion).await?.expect("it's fine");
     assert_eq!(lists::records(&list).await?.len(), 4);
+    assert!(is_logged(Did::RecordsImported).await?);
+    assert!(is_logged(Did::ImportUndone).await?);
 
     Ok(())
 }

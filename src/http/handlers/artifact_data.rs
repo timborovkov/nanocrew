@@ -3,7 +3,8 @@ use laravel::validation::InvalidInput;
 use serde::{Deserialize, Serialize};
 
 use crate::actions::artifact_data::{self, Change, Part, Refused};
-use crate::models::{Page, PagePolicy, User};
+use crate::actions::audit;
+use crate::models::{Did, Page, PagePolicy, User};
 
 /// There's no way to name another person here.
 #[derive(Clone, Copy, Debug, Serialize, Deserialize, Enum)]
@@ -52,6 +53,11 @@ pub async fn update(
 pub async fn destroy(Authenticated(user): Authenticated<User>, page: Page) -> laravel::Result<Redirect> {
     user.authorize(PagePolicy::manage, &page).await?;
     artifact_data::clear(&page, Part::Shared).await?;
+    audit::by(&user, Did::DataCleared)
+        .about_page(&page)
+        .await?
+        .save()
+        .await?;
 
     Ok(Redirect::back())
 }

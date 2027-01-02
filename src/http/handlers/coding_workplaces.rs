@@ -2,11 +2,12 @@ use laravel::prelude::*;
 use laravel::session::Session;
 use laravel::validation::invalid;
 
+use crate::actions::audit;
 use crate::actions::devices::Login;
 use crate::actions::keychain::Access;
 use crate::actions::workplaces::{self, BadWorkplace, Typed};
 use crate::http::handlers::coding_computers;
-use crate::models::{CodingAgent, CodingWorkplace, CodingWorkplacePolicy, User};
+use crate::models::{About, CodingAgent, CodingWorkplace, CodingWorkplacePolicy, Did, User};
 
 #[laravel::input]
 #[validate(authenticated)]
@@ -65,10 +66,14 @@ pub async fn store(
         asks: input.asks,
     };
 
-    saved(workplaces::add(&user, &Login::of(&session), &typed, &access).await?)
+    let page = saved(workplaces::add(&user, &Login::of(&session), &typed, &access).await?)?;
+    audit::by(&user, Did::WorkplaceAdded).save().await?;
+
+    Ok(page)
 }
 
 pub async fn update(
+    Authenticated(user): Authenticated<User>,
     coding_workplace: CodingWorkplace,
     session: Session,
     Valid(input): Valid<EditWorkplace>,
@@ -87,7 +92,13 @@ pub async fn update(
         asks: input.asks,
     };
 
-    saved(workplaces::change(&coding_workplace, &Login::of(&session), &typed, &access).await?)
+    let page = saved(workplaces::change(&coding_workplace, &Login::of(&session), &typed, &access).await?)?;
+    audit::by(&user, Did::WorkplaceChanged)
+        .about(About::Workplace, coding_workplace.id)
+        .save()
+        .await?;
+
+    Ok(page)
 }
 
 pub async fn destroy(
@@ -96,7 +107,13 @@ pub async fn destroy(
 ) -> laravel::Result<Redirect> {
     user.authorize(CodingWorkplacePolicy::manage, &coding_workplace).await?;
 
+    let id = coding_workplace.id;
     workplaces::remove(coding_workplace).await?;
+
+    audit::by(&user, Did::WorkplaceDeleted)
+        .about(About::Workplace, id)
+        .save()
+        .await?;
 
     Ok(redirect!(coding_computers::index))
 }

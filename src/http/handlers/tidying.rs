@@ -1,9 +1,10 @@
 use laravel::prelude::*;
 use laravel::session::Session;
 
+use crate::actions::audit;
 use crate::actions::devices::Login;
 use crate::actions::tidying;
-use crate::models::User;
+use crate::models::{Did, User};
 use crate::services::feed::Feed;
 
 #[laravel::input]
@@ -23,6 +24,11 @@ pub async fn update(
         .transaction(async || tidying::turn(&mut user, input.tidy).await)
         .await?;
     feed.person_changed(&user);
+
+    audit::by(&user, Did::SettingChanged)
+        .detail(if input.tidy { "tidying on" } else { "tidying off" })
+        .save()
+        .await?;
 
     Ok(Redirect::back())
 }

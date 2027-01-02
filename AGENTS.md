@@ -55,6 +55,7 @@ Each area has its rules in a file of its own in [docs/rules](docs/rules). A chan
 | Asking a model, limits on spending, voice, usage reports, errors and traces        | [Models, what they cost and what leaves an install](docs/rules/models.md)          |
 | Any request to an address, web pages, search, connected servers and APIs           | [The web, and other services](docs/rules/web-and-connections.md)                   |
 | Telegram, Slack, WhatsApp, Teams, Lark, SMS, mail, calls, notices                  | [Chat apps, mail and notices](docs/rules/messaging.md)                             |
+| Any tool or route that changes, sends or downloads something                       | [The activity log](docs/rules/activity-log.md)                                     |
 | Backups, restoring, saving anything in a new place                                 | [Backups and the server lock](docs/rules/backups.md)                               |
 | The sandbox, containers, places, files on a computer                               | [Computers and where they are](docs/rules/computers.md)                            |
 | The live screen, the browser, videos, the desktop, the terminal                    | [Screens, the browser and the terminal](docs/rules/screens.md)                     |

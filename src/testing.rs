@@ -6,8 +6,15 @@ use laravel::model::{create, update};
 
 use crate::actions::devices::Login;
 use crate::actions::{subagents, uploads};
-use crate::models::{Nano, Person, Role, Run, RunStatus, SpaceMember, Subagent, SubagentKind, Trigger, User};
+use crate::models::{
+    AuditEntry, Did, Nano, Person, Role, Run, RunStatus, SpaceMember, Subagent, SubagentKind, Trigger, User,
+};
 use crate::services::runner::Runner;
+
+/// Whether the activity log has an entry of this kind, whoever it's about.
+pub async fn is_logged(did: Did) -> laravel::Result<bool> {
+    AuditEntry::query().filter(AuditEntry::did.eq(did)).exists().await
+}
 
 /// How often to look whether a nano is done. A minute in all, which is far longer than it takes, because the machine
 /// may be busy.

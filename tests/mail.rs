@@ -8,15 +8,15 @@ use app::actions::runs::Answer;
 use app::actions::{approvals, chats, members, routine_runs, runs, subagents, uploads};
 use app::ai::NanoAgent;
 use app::models::{
-    ApprovalMode, FromOthers, IncomingMail, KeptMail, MailAccount, MailCode, MailInbox, Mailbox, MessageRequest, Nano,
-    OutgoingMail, Person, Proven, Routine, Run, RunStatus, Skill, Space, SpaceMember, SubagentKind, Trigger, User,
-    WaitingMail,
+    ApprovalMode, Did, FromOthers, IncomingMail, KeptMail, MailAccount, MailCode, MailInbox, Mailbox, MessageRequest,
+    Nano, OutgoingMail, Person, Proven, Routine, Run, RunStatus, Skill, Space, SpaceMember, SubagentKind, Trigger,
+    User, WaitingMail,
 };
 use app::services::mail::message::Mail;
 use app::services::mail::room::Mailroom;
 use app::services::runner::Runner;
 use app::services::sandbox::Sandbox;
-use app::testing::{join, login, owner, settle};
+use app::testing::{is_logged, join, login, owner, settle};
 use laravel::ai::{Agent, Reply};
 use laravel::db;
 use laravel::model::{create, update};
@@ -243,6 +243,7 @@ async fn an_address_is_linked_and_gets_an_answer(app: Application) -> laravel::R
     for never in ["SELECT", "STORE", "EXPUNGE", "COPY", "MOVE", "APPEND"] {
         assert!(!heard.contains(never), "{never}");
     }
+    assert!(is_logged(Did::ChatLinked).await?);
 
     Ok(())
 }
@@ -562,6 +563,7 @@ async fn a_mail_counts_once(app: Application) -> laravel::Result<()> {
     assert!(home.hear(&app, &sign(&FIELDS)).await?.is_empty());
     assert_eq!(count_runs().await?, 1);
     assert!(home.problem().await?.contains("three days"));
+    assert!(is_logged(Did::ServiceSetUp).await?);
 
     Ok(())
 }
@@ -1574,6 +1576,7 @@ async fn a_mail_in_doubt_waits_for_its_sender(app: Application) -> laravel::Resu
     accounts::unlink(account).await?;
     assert_eq!(WaitingMail::query().count().await?, 0);
     assert_eq!(count_runs().await?, 1);
+    assert!(is_logged(Did::MailPassedOn).await?);
 
     Ok(())
 }

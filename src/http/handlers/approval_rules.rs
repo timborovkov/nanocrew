@@ -4,8 +4,9 @@ use laravel::validation::invalid;
 
 use super::approval_settings::index;
 use crate::actions::approvals;
+use crate::actions::audit;
 use crate::actions::devices::Login;
-use crate::models::{ApprovalRule, ApprovalRulePolicy, Effect, Person, RuleKind, User};
+use crate::models::{ApprovalRule, ApprovalRulePolicy, Did, Effect, Person, RuleKind, User};
 use crate::services::approvals::{Declared, Reach, Site, is_connected};
 use crate::services::feed::Feed;
 
@@ -47,6 +48,11 @@ pub async fn store(
         .await?;
     feed.person_changed(&user);
 
+    audit::by(&user, Did::RuleMade)
+        .detail(audit::effect(input.effect))
+        .save()
+        .await?;
+
     Ok(redirect!(index))
 }
 
@@ -67,6 +73,11 @@ pub async fn update(
         .await?;
     feed.person_changed(person);
 
+    audit::by(person, Did::RuleChanged)
+        .detail(audit::effect(input.effect))
+        .save()
+        .await?;
+
     Ok(redirect!(index))
 }
 
@@ -77,8 +88,14 @@ pub async fn destroy(
 ) -> laravel::Result<Redirect> {
     user.authorize(ApprovalRulePolicy::manage, &approval_rule).await?;
 
+    let effect = approval_rule.effect;
     approval_rule.delete().await?;
     feed.person_changed(&user);
+
+    audit::by(&user, Did::RuleDeleted)
+        .detail(audit::effect(effect))
+        .save()
+        .await?;
 
     Ok(redirect!(index))
 }

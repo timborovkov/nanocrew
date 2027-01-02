@@ -3,8 +3,8 @@ use laravel::prelude::*;
 use serde_json::json;
 
 use crate::actions::page_lists::{self, Looks};
-use crate::actions::{lists, spaces};
-use crate::models::{List, ListPolicy, User};
+use crate::actions::{audit, lists, spaces};
+use crate::models::{About, Did, List, ListPolicy, User};
 
 #[laravel::query]
 pub struct Search {
@@ -39,7 +39,14 @@ pub async fn show(
 pub async fn destroy(Authenticated(user): Authenticated<User>, list: List) -> laravel::Result<Redirect> {
     user.authorize(ListPolicy::delete, &list).await?;
 
+    let (id, space_id) = (list.id, list.space_id);
     lists::delete(list).await?;
+
+    audit::by(&user, Did::ListDeleted)
+        .in_space(space_id)
+        .about(About::List, id)
+        .save()
+        .await?;
 
     Ok(Redirect::to("/"))
 }

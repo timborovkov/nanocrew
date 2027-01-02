@@ -8,11 +8,11 @@ use crate::actions::connections::{self, NewServer};
 use crate::actions::devices::Login;
 use crate::actions::sign_ins::{self, Origin, Purpose};
 use crate::actions::welcome::Step;
-use crate::actions::{apis, connection_names, expiries, managed_apps, registered_apps, spaces, work_history};
+use crate::actions::{apis, audit, connection_names, expiries, managed_apps, registered_apps, spaces, work_history};
 use crate::http::handlers::connection_sign_ins::{self, read_client, read_secret};
 use crate::http::handlers::model_connections::read_end;
 use crate::http::handlers::{history_tools, welcome, work_histories};
-use crate::models::{McpServer, McpServerPolicy, ServerKind, SignIn, User};
+use crate::models::{About, Did, McpServer, McpServerPolicy, ServerKind, SignIn, User};
 use crate::services::apps::{self, APPS, App, KeyApi};
 use crate::services::mcp::{Credential, Failure, read_header_name};
 use crate::services::registry;
@@ -295,6 +295,7 @@ pub async fn show(
 
 /// Rename a server, or choose who may use it. Only what changed is sent.
 pub async fn update(
+    Authenticated(user): Authenticated<User>,
     mcp_server: McpServer,
     session: Session,
     Valid(input): Valid<EditConnection>,
@@ -314,6 +315,11 @@ pub async fn update(
         connections::use_on_computers(&mcp_server, &Login::of(&session), *on_computers).await?;
     }
 
+    audit::by(&user, Did::AppChanged)
+        .about(About::Connection, mcp_server.id)
+        .save()
+        .await?;
+
     // The page for the work history changes this too...
     Ok(Redirect::back())
 }
@@ -321,7 +327,13 @@ pub async fn update(
 pub async fn destroy(Authenticated(user): Authenticated<User>, mcp_server: McpServer) -> laravel::Result<Redirect> {
     user.authorize(McpServerPolicy::manage, &mcp_server).await?;
 
+    let id = mcp_server.id;
     sign_ins::remove(mcp_server).await?;
+
+    audit::by(&user, Did::AppDisconnected)
+        .about(About::Connection, id)
+        .save()
+        .await?;
 
     Ok(redirect!(index))
 }

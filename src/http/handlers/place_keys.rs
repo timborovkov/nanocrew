@@ -2,10 +2,11 @@ use laravel::http::client::Client;
 use laravel::prelude::*;
 use laravel::session::Session;
 
+use crate::actions::audit;
 use crate::actions::devices::Login;
 use crate::actions::places::{self, KeyRefusal, Refusal};
 use crate::http::handlers::computer_places::{self, refused};
-use crate::models::{InstallPolicy, Place, User};
+use crate::models::{Did, InstallPolicy, Place, User};
 use crate::services::runner::Runner;
 use crate::services::sandbox::{Key, Sandbox};
 
@@ -55,6 +56,11 @@ pub async fn update(
         KeyRefusal::Account(refusal) => refused("account", refusal),
     })?;
 
+    audit::by(&user, Did::PlaceConnected)
+        .detail(place.label())
+        .save()
+        .await?;
+
     Ok(redirect!(computer_places::index))
 }
 
@@ -70,6 +76,11 @@ pub async fn destroy(
     places::disconnect(place, &sandbox, &client)
         .await?
         .map_err(|refusal| refused("place", refusal))?;
+
+    audit::by(&user, Did::PlaceDisconnected)
+        .detail(place.label())
+        .save()
+        .await?;
 
     Ok(redirect!(computer_places::index))
 }

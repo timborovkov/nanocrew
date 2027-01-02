@@ -8,10 +8,10 @@ use app::actions::tidying::{self, Restored};
 use app::actions::{members, nano_choices, runs, spending, usage};
 use app::ai::Tidier;
 use app::models::{
-    Memory, ModelConnection, Nano, Provider, Purpose, PushMessage, Run, RunStatus, SpaceMember, Tidying, Trigger,
+    Did, Memory, ModelConnection, Nano, Provider, Purpose, PushMessage, Run, RunStatus, SpaceMember, Tidying, Trigger,
     UsageRecord, User,
 };
-use app::testing::{join, login, settle};
+use app::testing::{is_logged, join, login, settle};
 use laravel::ai::Agent;
 use laravel::model::{create, update};
 use laravel::testing::prelude::*;
@@ -589,6 +589,7 @@ async fn everything_comes_back_as_it_was(app: Application) -> laravel::Result<()
     model.assert_prompted_times(1);
     let now = texts(&nano).await?;
     assert_eq!(now[..4], ["Fact 0.", "Fact 1.", "Fact 2.", "Facts 3 and 4."]);
+    assert!(is_logged(Did::MemoriesRestored).await?);
 
     Ok(())
 }

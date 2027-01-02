@@ -5,9 +5,9 @@ use laravel::validation::invalid;
 
 use super::images::inline;
 use crate::actions::devices::Login;
-use crate::actions::nanos;
 use crate::actions::pictures::{self, Redrawn};
-use crate::models::{Nano, NanoPicture, NanoPolicy, User};
+use crate::actions::{audit, nanos};
+use crate::models::{Did, Nano, NanoPicture, NanoPolicy, User};
 use crate::services::feed::Feed;
 
 /// Room for one picture of the largest size, and a profile.
@@ -21,6 +21,7 @@ pub struct NewPicture {
 }
 
 pub async fn store(
+    Authenticated(user): Authenticated<User>,
     nano: Nano,
     session: Session,
     feed: Inject<Feed>,
@@ -30,7 +31,11 @@ pub async fn store(
     let picture = read(&input.picture, "picture").await?;
 
     Login::of(&session)
-        .transaction(async || nanos::set_picture(&nano, picture).await)
+        .transaction(async || {
+            nanos::set_picture(&nano, picture).await?;
+
+            audit::by(&user, Did::NanoChanged).on(&nano).save().await
+        })
         .await?;
     feed.changed(&nano);
 

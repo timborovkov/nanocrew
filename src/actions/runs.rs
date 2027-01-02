@@ -1464,6 +1464,9 @@ async fn first_prompt(
         answer.restore(&kit.shown);
 
         let decisions = if run.expired {
+            let unanswered = pending.iter().map(|call| (call.tool.as_str(), &call.arguments));
+            kit.gate.log_unanswered(nano, unanswered).await?;
+
             Decisions::reject_all(NOBODY_ANSWERED)
         } else {
             let tools = kit.agent(with, run, progress).tools();
@@ -1498,7 +1501,12 @@ async fn settle(run: &Run, kit: &Kit) -> laravel::Result<Option<Decisions>> {
     let reviewed = match on_heap(|| approvals::settle(run, &kit.nano, &kit.gate, &kit.shown)).await? {
         Settled::Resume(decisions) => return Ok(Some(decisions)),
         // Nobody was there half an hour ago, so it doesn't hold up the queue again...
-        Settled::Waiting(_) if run.expired => return Ok(Some(Decisions::reject_all(NOBODY_ANSWERED))),
+        Settled::Waiting(reviewed) if run.expired => {
+            let unanswered = reviewed.iter().map(|item| (item.tool.as_str(), &item.arguments));
+            kit.gate.log_unanswered(&kit.nano, unanswered).await?;
+
+            return Ok(Some(Decisions::reject_all(NOBODY_ANSWERED)));
+        }
         Settled::Waiting(reviewed) => reviewed,
     };
     let step = Transcript::load(&kit.nano).await?.latest_reply();

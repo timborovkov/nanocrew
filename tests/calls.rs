@@ -9,12 +9,14 @@ use std::time::Duration;
 use app::actions::nanos::open_conversation;
 use app::actions::{chats, history, phone_calls, runs};
 use app::ai::NanoAgent;
-use app::models::{CallSetting, CallStatus, ModelConnection, Nano, PhoneCall, Provider, Run, Trigger, Upload, User};
+use app::models::{
+    CallSetting, CallStatus, Did, ModelConnection, Nano, PhoneCall, Provider, Run, Trigger, Upload, User,
+};
 use app::services::calls::line::{FromPhone, ToPhone};
 use app::services::calls::live::LiveCalls;
 use app::services::calls::talk::{Line, Order, Phone, Speaker};
 use app::services::sandbox::Sandbox;
-use app::testing::{join, settle};
+use app::testing::{is_logged, join, settle};
 use browser::Browser;
 use futures_util::{SinkExt, StreamExt};
 use laravel::ai::{Agent, Reply};
@@ -660,6 +662,7 @@ async fn calls_are_set_up_in_settings(app: Application) -> laravel::Result<()> {
 
     app.delete("/settings/calls").acting_as(&user).await.assert_status(302);
     assert_eq!(CallSetting::query().count().await?, 0);
+    assert!(is_logged(Did::ServiceSetUp).await?);
 
     Ok(())
 }

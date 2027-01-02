@@ -5,10 +5,11 @@ use laravel::inertia::{self, Page, props};
 use laravel::prelude::*;
 use laravel::validation::invalid;
 
+use crate::actions::audit;
 use crate::actions::devices::Login;
 use crate::actions::imports::{self, Outcome, Preview};
 use crate::actions::spaces;
-use crate::models::User;
+use crate::models::{Did, User};
 use crate::services::imports::{ASSISTANT_PROMPT, File, Found, Source, grok_bot};
 
 /// Room for the largest files, and what comes with them.
@@ -102,6 +103,8 @@ pub async fn store(
     }
 
     let outcome = imports::make(&user, Login::of(&session), input.space_id, found, chosen, input.key).await?;
+
+    audit::by(&user, Did::Imported).in_space(input.space_id).save().await?;
 
     Ok(Json(outcome))
 }

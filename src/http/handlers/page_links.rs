@@ -5,8 +5,8 @@ use laravel::session::Session;
 use super::pages::{can_show, serve};
 use crate::actions::devices::Login;
 use crate::actions::page_links::{self, Shared};
-use crate::actions::{libraries, pages};
-use crate::models::{Page, PagePolicy, User};
+use crate::actions::{audit, libraries, pages};
+use crate::models::{Did, Page, PagePolicy, User};
 
 #[laravel::input]
 #[validate(authorize(PagePolicy::manage, route))]
@@ -18,8 +18,19 @@ pub struct ShareInput {
 }
 
 /// Turn the link on, or change what it shows.
-pub async fn update(page: Page, session: Session, Valid(input): Valid<ShareInput>) -> laravel::Result<Redirect> {
+pub async fn update(
+    Authenticated(user): Authenticated<User>,
+    page: Page,
+    session: Session,
+    Valid(input): Valid<ShareInput>,
+) -> laravel::Result<Redirect> {
     page_links::share(&page, &Login::of(&session), input.revision, input.follows).await?;
+
+    audit::by(&user, Did::LinkShared)
+        .about_page(&page)
+        .await?
+        .save()
+        .await?;
 
     Ok(Redirect::back())
 }
@@ -28,6 +39,8 @@ pub async fn destroy(Authenticated(user): Authenticated<User>, page: Page) -> la
     user.authorize(PagePolicy::manage, &page).await?;
 
     page_links::stop(&page).await?;
+
+    audit::by(&user, Did::LinkEnded).about_page(&page).await?.save().await?;
 
     Ok(Redirect::back())
 }

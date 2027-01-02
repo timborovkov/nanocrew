@@ -8,13 +8,14 @@ use app::actions::nanos::open_conversation;
 use app::actions::runs;
 use app::ai::NanoAgent;
 use app::models::{
-    ChatAccount, ChatApp, ChatKind, ChatOutgoing, Nano, Question, QuestionStatus, Run, RunStatus, Skill, Trigger, User,
+    ChatAccount, ChatApp, ChatKind, ChatOutgoing, Did, Nano, Question, QuestionStatus, Run, RunStatus, Skill, Trigger,
+    User,
 };
 use app::services::chat_apps::Api;
 use app::services::sandbox::Sandbox;
 use app::services::slack::incoming;
 use app::services::slack::socket::Line;
-use app::testing::settle;
+use app::testing::{is_logged, settle};
 use futures_util::{SinkExt, StreamExt};
 use laravel::ai::{Agent, Reply};
 use laravel::crypt::encrypt_string;
@@ -356,6 +357,7 @@ async fn whoever_installed_it_sets_up_slack(app: Application) -> laravel::Result
         .await
         .assert_redirect_to("/settings/messaging");
     assert!(setup::current(ChatKind::Slack).await?.is_none());
+    assert!(is_logged(Did::ServiceSetUp).await?);
 
     Ok(())
 }
@@ -1395,6 +1397,7 @@ async fn whoever_set_it_up_turns_buttons_on(app: Application) -> laravel::Result
     );
     save().await;
     assert!(app_here().await?.buttons);
+    assert!(is_logged(Did::ServiceSetUp).await?);
 
     Ok(())
 }

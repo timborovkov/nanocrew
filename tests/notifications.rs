@@ -383,7 +383,7 @@ async fn nothing_is_sent_about_a_deleted_nano(app: Application) -> laravel::Resu
     long_work(&app, &nano).await?;
     assert_eq!(queued().await?.len(), 1);
 
-    nanos::retire(nano, &Sandbox::fake(), false).await?;
+    nanos::retire(nano, &Sandbox::fake(), false, None).await?;
     assert!(queued().await?.is_empty());
 
     Ok(())

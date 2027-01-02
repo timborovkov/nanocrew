@@ -8,8 +8,8 @@ use tokio::sync::OnceCell;
 use super::lazy;
 use crate::actions::group_chats::GroupChat;
 use crate::actions::opened_files::{self, Which};
-use crate::actions::{self, pull_requests, spaces};
-use crate::models::{Group, GroupPolicy, Nano, Person, User};
+use crate::actions::{self, audit, pull_requests, spaces};
+use crate::models::{About, Did, Group, GroupPolicy, Nano, Person, User};
 use crate::services::feed::Feed;
 
 #[laravel::input]
@@ -61,6 +61,12 @@ pub async fn store(
         Err(refusal) => invalid!("nanos" => refusal),
     };
     feed.space_changed(space.id);
+
+    audit::by(&user, Did::GroupMade)
+        .in_space(space.id)
+        .about(About::Group, group.id)
+        .save()
+        .await?;
 
     Ok(redirect!(show, &group))
 }
@@ -187,6 +193,12 @@ pub async fn update(
 
     feed.space_changed(group.space_id);
 
+    audit::by(&user, Did::GroupChanged)
+        .in_space(group.space_id)
+        .about(About::Group, group.id)
+        .save()
+        .await?;
+
     Ok(Redirect::back())
 }
 
@@ -197,6 +209,7 @@ pub async fn destroy(
 ) -> laravel::Result<Redirect> {
     user.authorize(GroupPolicy::delete, &group).await?;
 
+    let group_id = group.id;
     let space_id = group.space_id;
 
     if let Err(refusal) = actions::groups::disband(group, &user).await? {
@@ -204,6 +217,12 @@ pub async fn destroy(
     }
 
     feed.space_changed(space_id);
+
+    audit::by(&user, Did::GroupDeleted)
+        .in_space(space_id)
+        .about(About::Group, group_id)
+        .save()
+        .await?;
 
     Ok(redirect!(super::nanos::index))
 }

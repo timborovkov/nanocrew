@@ -4,10 +4,11 @@ use laravel::session::Session;
 use laravel::validation::invalid;
 use serde::Serialize;
 
+use crate::actions::audit;
 use crate::actions::confirmations::{self, Confirmation};
 use crate::actions::sso::{self, Purpose};
 use crate::http::handlers::sso_logins;
-use crate::models::{SsoSetting, User};
+use crate::models::{Did, SsoSetting, User};
 use crate::services::feed::Feed;
 
 /// What someone sees of their own single sign-on.
@@ -74,6 +75,8 @@ pub async fn destroy(
         })
         .await?;
     laravel::resolve::<Feed>().await?.person_changed(&user);
+
+    audit::by(&user, Did::SsoDisconnected).save().await?;
 
     Ok(Redirect::back())
 }

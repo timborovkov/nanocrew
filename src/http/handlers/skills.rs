@@ -3,11 +3,12 @@ use laravel::prelude::*;
 use laravel::session::Session;
 use laravel::validation::{InvalidInput, Sometimes};
 
+use crate::actions::audit;
 use crate::actions::devices::Login;
 use crate::actions::skills::{self, Author, Contents, File, Refusal, Saved};
 use crate::actions::spaces;
 use crate::actions::starter_skills;
-use crate::models::{Skill, SkillPolicy, User};
+use crate::models::{About, Did, Skill, SkillPolicy, User};
 
 #[laravel::input]
 #[validate(authenticated)]
@@ -93,6 +94,11 @@ pub async fn store(
             .await?,
     )?;
 
+    audit::by(&user, Did::SkillAdded)
+        .about(About::Skill, skill.id)
+        .save()
+        .await?;
+
     Ok(redirect!(show, &skill))
 }
 
@@ -113,7 +119,12 @@ pub async fn show(Authenticated(user): Authenticated<User>, skill: Skill) -> lar
 }
 
 /// Rewrite one of your own. One from GitHub stays what it is there.
-pub async fn update(skill: Skill, session: Session, Valid(input): Valid<EditSkill>) -> laravel::Result<Redirect> {
+pub async fn update(
+    Authenticated(user): Authenticated<User>,
+    skill: Skill,
+    session: Session,
+    Valid(input): Valid<EditSkill>,
+) -> laravel::Result<Redirect> {
     if skill.repository.is_some() {
         return Err(refuse(
             "steps",
@@ -129,13 +140,24 @@ pub async fn update(skill: Skill, session: Session, Valid(input): Valid<EditSkil
             .await?,
     )?;
 
+    audit::by(&user, Did::SkillChanged)
+        .about(About::Skill, skill.id)
+        .save()
+        .await?;
+
     Ok(redirect!(show, &skill))
 }
 
 pub async fn destroy(Authenticated(user): Authenticated<User>, skill: Skill) -> laravel::Result<Redirect> {
     user.authorize(SkillPolicy::manage, &skill).await?;
 
+    let id = skill.id;
     skills::remove(skill).await?;
+
+    audit::by(&user, Did::SkillDeleted)
+        .about(About::Skill, id)
+        .save()
+        .await?;
 
     Ok(redirect!(index))
 }

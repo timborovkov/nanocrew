@@ -2,8 +2,9 @@ use laravel::model::update;
 use laravel::prelude::*;
 use laravel::session::Session;
 
+use crate::actions::audit;
 use crate::actions::devices::Login;
-use crate::models::User;
+use crate::models::{Did, User};
 use crate::services::feed::Feed;
 
 #[laravel::input]
@@ -28,6 +29,11 @@ pub async fn update(
         })
         .await?;
     feed.person_changed(&user);
+
+    audit::by(&user, Did::SettingChanged)
+        .detail(if input.learn { "learning on" } else { "learning off" })
+        .save()
+        .await?;
 
     Ok(Redirect::back())
 }

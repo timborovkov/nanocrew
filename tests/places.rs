@@ -4,10 +4,10 @@ use std::time::Duration;
 
 use app::actions::places;
 use app::config::services::SandboxConfig;
-use app::models::{Computer, ComputerPlace, Nano, Place, User};
+use app::models::{Computer, ComputerPlace, Did, Nano, Place, User};
 use app::services::runner::Runner;
 use app::services::sandbox::Sandbox;
-use app::testing::join;
+use app::testing::{is_logged, join};
 use laravel::db;
 use laravel::http::client::{self, Client};
 use laravel::model::create;
@@ -136,6 +136,7 @@ async fn a_key_is_checked_encrypted_and_never_shown(app: Application) -> laravel
     page.assert_ok();
     assert!(!page.text().contains(KEY));
     assert!(!page.text().contains(&encrypted));
+    assert!(is_logged(Did::PlaceConnected).await?);
 
     Ok(())
 }
@@ -277,6 +278,7 @@ async fn old_computers_go_when_the_owner_says_so(app: Application) -> laravel::R
 
     choose_next(&app, &owner, "local").await.assert_redirect();
     assert!(sandbox.list_files(&nano.sandbox, "").await?.entries.is_empty());
+    assert!(is_logged(Did::PlaceCleared).await?);
 
     Ok(())
 }
@@ -547,6 +549,7 @@ async fn disconnecting_a_key_keeps_what_the_servers_own_still_reaches(app: Appli
     assert_eq!(also_server().await, Some(json!(false)));
     disconnect().await;
     assert!(places_of(&nano).await?.is_empty());
+    assert!(is_logged(Did::PlaceDisconnected).await?);
 
     Ok(())
 }
@@ -603,6 +606,7 @@ async fn an_install_in_use_can_leave_an_account_behind(app: Application) -> lara
     assert_eq!(sandbox.place(), Place::Railway);
     let saved = ComputerPlace::query().first_or_fail().await?;
     assert_eq!((saved.account.as_deref(), saved.chosen), (Some("two"), true));
+    assert!(is_logged(Did::PlaceChosen).await?);
 
     Ok(())
 }

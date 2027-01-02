@@ -4,10 +4,11 @@ use laravel::session::Session;
 use laravel::validation::invalid;
 use serde_json::json;
 
+use crate::actions::audit;
 use crate::actions::call_settings::{self, BadChoice, Choice, Field};
 use crate::actions::devices::Login;
 use crate::actions::incoming_calls;
-use crate::models::{Carrier, InstallPolicy, Person, User};
+use crate::models::{Carrier, Did, InstallPolicy, Person, User};
 use crate::services::voice::realtime;
 
 #[laravel::input]
@@ -68,7 +69,11 @@ pub async fn show(Authenticated(user): Authenticated<User>) -> laravel::Result<P
     ))
 }
 
-pub async fn update(session: Session, Valid(input): Valid<CallChoice>) -> laravel::Result<Redirect> {
+pub async fn update(
+    Authenticated(user): Authenticated<User>,
+    session: Session,
+    Valid(input): Valid<CallChoice>,
+) -> laravel::Result<Redirect> {
     let choice = Choice {
         carrier: input.carrier.unwrap_or_default(),
         account: input.account.as_deref().unwrap_or_default(),
@@ -95,6 +100,8 @@ pub async fn update(session: Session, Valid(input): Valid<CallChoice>) -> larave
         }
     }
 
+    audit::by(&user, Did::ServiceSetUp).detail("calls").save().await?;
+
     Ok(redirect!(show))
 }
 
@@ -102,6 +109,8 @@ pub async fn update(session: Session, Valid(input): Valid<CallChoice>) -> larave
 pub async fn destroy(Authenticated(user): Authenticated<User>) -> laravel::Result<Redirect> {
     user.authorize(InstallPolicy::manage, ()).await?;
     call_settings::turn_off().await?;
+
+    audit::by(&user, Did::ServiceRemoved).detail("calls").save().await?;
 
     Ok(redirect!(show))
 }

@@ -3,11 +3,12 @@ use laravel::model::{create, update};
 use laravel::time::{SignedDuration, Timestamp};
 
 use super::{mailbox, outbox};
+use crate::actions::audit;
 use crate::actions::devices::Login;
 use crate::actions::messaging::codes::{self, CODE_CHARS, hash};
 use crate::actions::messaging::tell;
 use crate::actions::spaces;
-use crate::models::{MailAccount, MailCode, Mailbox, Nano, OutgoingMail, Person, User};
+use crate::models::{About, Did, MailAccount, MailCode, Mailbox, Nano, OutgoingMail, Person, User};
 
 /// How long a code works. Mail can take a while, and there are two of them.
 const CODE_LASTS: SignedDuration = SignedDuration::from_mins(30);
@@ -194,6 +195,11 @@ pub async fn link(user: &User, login: &Login, typed: &str) -> laravel::Result<Li
                 nano_id: Some(code.nano_id),
             })
             .await?;
+            audit::by(user, Did::ChatLinked)
+                .detail("mail")
+                .about(About::Nano, code.nano_id)
+                .save()
+                .await?;
             code.delete().await?;
 
             Ok(Linked::Done)
@@ -209,6 +215,8 @@ pub async fn link(user: &User, login: &Login, typed: &str) -> laravel::Result<Li
 pub async fn unlink(account: MailAccount) -> laravel::Result<()> {
     let person = Person::from(&account);
     account.delete().await?;
+
+    audit::by(person, Did::ChatUnlinked).detail("mail").save().await?;
 
     tell(person).await
 }
@@ -246,6 +254,12 @@ pub async fn leave(person: Person, nanos: &[Nano]) -> laravel::Result<()> {
 /// Change who answers what's sent to the plain address.
 pub async fn switch(mut account: MailAccount, nano: &Nano) -> laravel::Result<()> {
     update!(account { nano_id: Some(nano.id) }).await?;
+
+    audit::by(&account, Did::ChatSwitched)
+        .detail("mail")
+        .about(About::Nano, nano.id)
+        .save()
+        .await?;
 
     tell(&account).await
 }

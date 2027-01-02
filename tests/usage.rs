@@ -491,7 +491,7 @@ async fn usage_outlives_the_nano(app: Application) -> laravel::Result<()> {
     used(&nano, Provider::OpenAi, "gpt-x", 10).await?;
 
     update!(nano { name: "Renamed" }).await?;
-    retire(nano, &Sandbox::fake(), false).await?;
+    retire(nano, &Sandbox::fake(), false, None).await?;
 
     app.get("/settings/usage")
         .acting_as(&user)

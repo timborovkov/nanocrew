@@ -14,10 +14,10 @@ use crate::actions::chats::Chat;
 use crate::actions::devices::Login;
 use crate::actions::nanos::{Edit, Profile};
 use crate::actions::opened_files::Which;
-use crate::actions::{self, opened_files, page_lists, pages, pull_requests, spaces};
+use crate::actions::{self, audit, opened_files, page_lists, pages, pull_requests, spaces};
 use crate::models::{
-    self, ApprovalMode, COLOR, CodingSession, Effort, FromOthers, Nano, NanoPolicy, Notify, PICTURES, PagePolicy,
-    PageRevision, Person, User,
+    self, About, ApprovalMode, COLOR, CodingSession, Did, Effort, FromOthers, Nano, NanoPolicy, Notify, PICTURES,
+    PagePolicy, PageRevision, Person, User,
 };
 use crate::services::feed::Feed;
 use crate::services::sandbox::Sandbox;
@@ -138,6 +138,7 @@ pub async fn store(
     let nano = Login::of(&session)
         .transaction(async || {
             let nano = actions::nanos::hire(&user, input.space_id, profile).await?;
+            audit::by(&user, Did::NanoHired).on(&nano).save().await?;
 
             if let Some(photo) = photo {
                 actions::nanos::set_picture(&nano, photo).await?;
@@ -407,6 +408,7 @@ pub async fn update(
 
     let saved = actions::devices::Login::of(&session)
         .transaction(async || {
+            let has_edits = edit.changes_anything();
             if !actions::nanos::edit(&nano, &user, &edit).await? {
                 return Ok(false);
             }
@@ -417,8 +419,16 @@ pub async fn update(
                 return Ok(false);
             }
 
+            if has_edits || input.looks_right.present().is_some() {
+                audit::by(&user, Did::NanoChanged).on(&nano).save().await?;
+            }
             if let Some(mode) = input.approval_mode.present() {
                 actions::nano_choices::set_mode(&nano, &user, *mode).await?;
+                audit::by(&user, Did::ModeChanged)
+                    .about(About::Nano, nano.id)
+                    .detail(audit::mode(*mode))
+                    .save()
+                    .await?;
             }
 
             if let Some(notify) = input.notify.present() {
@@ -431,6 +441,11 @@ pub async fn update(
 
             if let Some(mode) = input.mail.present() {
                 actions::mail::others::set(&nano, (&user).into(), *mode).await?;
+                audit::by(&user, Did::SettingChanged)
+                    .about(About::Nano, nano.id)
+                    .detail("who may write to it by mail")
+                    .save()
+                    .await?;
             }
 
             if let Some(voice) = input.voice.present() {
@@ -440,6 +455,10 @@ pub async fn update(
 
             if let Some(limit) = input.spending_limit.present() {
                 actions::spending::limit_nano(&nano, &user, *limit).await?;
+                audit::by(&user, Did::LimitChanged)
+                    .about(About::Nano, nano.id)
+                    .save()
+                    .await?;
             }
 
             if let Some(reads) = input.reads_aloud.present() {
@@ -489,7 +508,7 @@ pub async fn destroy(
         // Held until it's gone, so a late message can't start its container again...
         let _worker = worker;
 
-        actions::nanos::retire(nano, &sandbox, input.keep_memory.unwrap_or(false)).await?;
+        actions::nanos::retire(nano, &sandbox, input.keep_memory.unwrap_or(false), Some((&user).into())).await?;
         feed.changed(&gone);
 
         Ok::<_, laravel::Error>(())

@@ -3,10 +3,11 @@ use laravel::session::Session;
 use laravel::validation::invalid;
 use serde_json::{Value, json};
 
+use crate::actions::audit;
 use crate::actions::devices::Login;
 use crate::actions::mail::mailbox::{self, Settings};
 use crate::http::handlers::telegram_accounts;
-use crate::models::{InstallPolicy, Mailbox, User};
+use crate::models::{Did, InstallPolicy, Mailbox, User};
 use crate::services::mail::server::Server;
 
 #[laravel::input]
@@ -32,7 +33,11 @@ pub struct Typed {
     pub at_home: bool,
 }
 
-pub async fn update(session: Session, Valid(input): Valid<Typed>) -> laravel::Result<Redirect> {
+pub async fn update(
+    Authenticated(user): Authenticated<User>,
+    session: Session,
+    Valid(input): Valid<Typed>,
+) -> laravel::Result<Redirect> {
     let server = |host: &str, port: u32| -> laravel::Result<Server> {
         Ok(Server {
             host: host.trim().to_ascii_lowercase(),
@@ -52,6 +57,8 @@ pub async fn update(session: Session, Valid(input): Valid<Typed>) -> laravel::Re
         invalid!(wrong.field => wrong.why);
     }
 
+    audit::by(&user, Did::ServiceSetUp).detail("mail").save().await?;
+
     Ok(redirect!(telegram_accounts::index))
 }
 
@@ -59,6 +66,8 @@ pub async fn destroy(Authenticated(user): Authenticated<User>) -> laravel::Resul
     user.authorize(InstallPolicy::manage, ()).await?;
 
     mailbox::remove().await?;
+
+    audit::by(&user, Did::ServiceRemoved).detail("mail").save().await?;
 
     Ok(redirect!(telegram_accounts::index))
 }

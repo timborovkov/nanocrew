@@ -9,9 +9,10 @@ use laravel::{cache, db, task};
 use tokio::sync::{Mutex, OwnedMutexGuard, oneshot};
 
 use super::models;
+use crate::actions::audit;
 use crate::actions::devices::Login;
 use crate::actions::expiries;
-use crate::models::{ModelConnection, Provider, User};
+use crate::models::{About, Did, ModelConnection, Person, Provider, User};
 use crate::services::chatgpt::{Account, Attempt, Callback, ENDED, NotRefreshed};
 use crate::services::feed::Feed;
 use crate::services::providers::{Access, Connected, Refusal};
@@ -183,7 +184,29 @@ pub async fn finish(
     attempt: Attempt,
     callback: Callback,
 ) -> laravel::Result<Result<ModelConnection, Refusal>> {
-    outlive(move || connect(user.clone(), login.clone(), attempt.clone(), callback.clone())).await
+    outlive(move || {
+        let (user, login, attempt, callback) = (user.clone(), login.clone(), attempt.clone(), callback.clone());
+
+        async move {
+            let did = match attempt.connection_id {
+                Some(_) => Did::ModelConnectionChanged,
+                None => Did::ModelConnected,
+            };
+            let person = Person::from(&user);
+            let connected = connect(user, login, attempt, callback).await?;
+
+            if let Ok(connection) = &connected {
+                audit::by(person, did)
+                    .about(About::ModelConnection, connection.id)
+                    .detail(connection.provider.label())
+                    .save()
+                    .await?;
+            }
+
+            Ok(connected)
+        }
+    })
+    .await
 }
 
 async fn connect(

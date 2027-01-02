@@ -5,12 +5,13 @@ use laravel::session::Session;
 use laravel::validation::{ValidRequest, invalid};
 use serde_json::Value;
 
+use crate::actions::audit;
 use crate::actions::confirmations::{Confirmation, Purpose};
 use crate::actions::devices;
 use crate::actions::passkeys::{self, MAX, New, NotAdded};
 use crate::http::handlers::passkey_logins::here;
 use crate::http::handlers::sso_accounts;
-use crate::models::{Passkey, PasskeyPolicy, User};
+use crate::models::{Did, Passkey, PasskeyPolicy, User};
 use crate::services::feed::Feed;
 use crate::services::passkeys::Site;
 
@@ -82,6 +83,8 @@ pub async fn store(
         }
     }
 
+    audit::by(&user, Did::PasskeyAdded).save().await?;
+
     Ok(Redirect::back())
 }
 
@@ -114,6 +117,8 @@ pub async fn destroy(
     user.authorize(PasskeyPolicy::manage, &passkey).await?;
     passkeys::remove(passkey, &Confirmation::of(&user, &session, &request, Purpose::Login)).await?;
     feed.person_changed(&user);
+
+    audit::by(&user, Did::PasskeyRemoved).save().await?;
 
     Ok(Redirect::back())
 }

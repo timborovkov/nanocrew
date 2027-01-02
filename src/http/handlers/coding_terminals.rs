@@ -9,8 +9,8 @@ use tokio::sync::oneshot;
 use super::screens::{LOST, Viewer, is_from_here, limited};
 use super::terminals::{Page, Which, relay};
 use crate::actions::devices::{self, Login};
-use crate::actions::{coding, coding_agents};
-use crate::models::{CodingAgent, User};
+use crate::actions::{audit, coding, coding_agents};
+use crate::models::{CodingAgent, Did, User};
 use crate::services::open_terminals::OpenTerminals;
 use crate::services::sandbox::{Sandbox, Size};
 
@@ -100,6 +100,7 @@ pub async fn attend(
     let command = opening.sign_in.map(coding_agents::sign_in);
     let size = Size::new(opening.columns, opening.rows);
 
+    audit::by(user, Did::CodingTerminalOpened).save().await?;
     let used = async {
         let terminal = sandbox.terminal(&computer.sandbox, command.as_deref(), size).await?;
 

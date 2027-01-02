@@ -4,11 +4,12 @@ use std::time::Duration;
 use app::actions::chat_apps::{accounts, setup};
 use app::actions::nanos::open_conversation;
 use app::ai::NanoAgent;
-use app::models::{ChatAccount, ChatApp, ChatKind, ChatOutgoing, Nano, Run, User};
+use app::models::{ChatAccount, ChatApp, ChatKind, ChatOutgoing, Did, Nano, Run, User};
 use app::services::chat_apps::Keys;
 use app::services::runner::Runner;
 use app::services::sandbox::Sandbox;
 use app::services::whatsapp::Keys as WhatsappKeys;
+use app::testing::is_logged;
 use hmac::{Hmac, KeyInit, Mac};
 use laravel::ai::{Agent, Reply};
 use laravel::crypt::encrypt_string;
@@ -314,6 +315,7 @@ async fn whoever_installed_it_sets_up_whatsapp(app: Application) -> laravel::Res
     page.assert_dont_see(&after.greeting)
         .assert_inertia()
         .equals("whatsappApp.callback", Value::Null);
+    assert!(is_logged(Did::ServiceSetUp).await?);
 
     Ok(())
 }

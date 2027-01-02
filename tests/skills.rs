@@ -7,11 +7,11 @@ use app::actions::{approvals, chats, members, nano_choices, routine_runs, runs, 
 use app::ai::{NanoAgent, Reviewer};
 use app::config::services::SandboxConfig;
 use app::models::{
-    ApprovalMode, Effect, ModelConnection, Nano, RuleKind, Run, RunStatus, Skill, SkillFile, SpaceMember, Trigger,
+    ApprovalMode, Did, Effect, ModelConnection, Nano, RuleKind, Run, RunStatus, Skill, SkillFile, SpaceMember, Trigger,
     User, When,
 };
 use app::services::sandbox::Sandbox;
-use app::testing::{join, owner, settle};
+use app::testing::{is_logged, join, owner, settle};
 use laravel::ai::{self, Agent, Reply};
 use laravel::http::client::{self, HttpFake, Request};
 use laravel::model::{create, update};
@@ -234,6 +234,7 @@ async fn someone_writes_changes_and_deletes_a_skill(app: Application) -> laravel
 
     app.delete(&url).acting_as(&user).await.assert_redirect();
     assert!(the_skill(&user).await?.is_none());
+    assert!(is_logged(Did::SkillChanged).await?);
 
     Ok(())
 }
@@ -310,6 +311,7 @@ async fn a_starter_skill_is_only_added_by_hand(app: Application) -> laravel::Res
     app.delete(&theirs).acting_as(&user).await.assert_redirect();
     assert_eq!(offered().await?, names);
     assert!(the_skill(&user).await?.is_none());
+    assert!(is_logged(Did::SkillAdded).await?);
 
     Ok(())
 }
@@ -937,6 +939,7 @@ async fn without_the_owners_own_yes_a_skill_stays_marked(app: Application) -> la
             .assert_redirect();
         assert!(!the_skill(&user).await?.expect("a skill").unchecked);
     }
+    assert!(is_logged(Did::SkillApproved).await?);
 
     Ok(())
 }
@@ -1330,6 +1333,8 @@ async fn a_skill_from_github_is_added_as_its_owner_saw_it(app: Application) -> l
         (skill.steps.as_str(), skill.revision.as_deref()),
         ("New steps.", Some(NEW))
     );
+    assert!(is_logged(Did::SkillAdded).await?);
+    assert!(is_logged(Did::SkillChanged).await?);
 
     Ok(())
 }

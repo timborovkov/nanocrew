@@ -9,7 +9,7 @@ use app::actions::own_computers::{self, Wire};
 use app::actions::{approvals, chats, members, own_commands, runs, spaces};
 use app::ai::{NanoAgent, Reviewer};
 use app::models::{
-    ApprovalMode, Nano, OwnCommand, OwnCommandState, OwnComputer, OwnComputerCode, Run, RunStatus, SpaceMember,
+    ApprovalMode, Did, Nano, OwnCommand, OwnCommandState, OwnComputer, OwnComputerCode, Run, RunStatus, SpaceMember,
     Trigger, User,
 };
 use app::services::own_computers::Lines;
@@ -18,7 +18,7 @@ use app::services::own_computers::protocol::{
 };
 use app::services::sandbox::Sandbox;
 use app::services::strangers::Strangers;
-use app::testing::{ended_login, join, login, settle, space_of};
+use app::testing::{ended_login, is_logged, join, login, settle, space_of};
 use browser::Browser;
 use futures_util::{SinkExt, StreamExt};
 use laravel::ai::{self, Reply};
@@ -326,6 +326,7 @@ async fn a_computer_connects_and_works_at_the_real_address(app: Application) -> 
     let mut line = laptop.line_on(open_at_address(&app).await, "one").await?;
     assert!(matches!(line.hear().await?, ToComputer::Welcome { .. }));
     assert!(own_computers::is_connected(&computer(&user).await?).await);
+    assert!(is_logged(Did::OwnComputerConnected).await?);
 
     Ok(())
 }

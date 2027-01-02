@@ -5,7 +5,8 @@ use laravel::hash::Password;
 use laravel::model::{create, update};
 use serde::Serialize;
 
-use crate::models::{ApprovalMode, Nano, Person, Role, Space, SpaceInvite, SpaceMember, User};
+use crate::actions::audit;
+use crate::models::{ApprovalMode, Did, Nano, Person, Role, Space, SpaceInvite, SpaceMember, User};
 use crate::services::feed::{Feed, FeedEvent};
 
 /// What someone is in a space, or nothing if it's not theirs to see. Every check of whether someone
@@ -182,6 +183,8 @@ pub async fn create(name: &str, owner: &User) -> laravel::Result<Space> {
         })
         .await?;
 
+        audit::by(owner, Did::SpaceMade).in_space(space.id).save().await?;
+
         Ok(space)
     })
     .await
@@ -196,18 +199,24 @@ pub struct NewAccount<'a> {
 
 /// Create an account, and the space that's only that person's. Every account is made here.
 pub async fn create_account(account: NewAccount<'_>) -> laravel::Result<User> {
-    create!(User {
-        name: account.name,
-        email: account.email,
-        password: account.password,
-        // The database still says Ask, which accounts from before this keep...
-        approval_mode: ApprovalMode::Auto,
-        memberships: [SpaceMember {
-            space: Space {
-                name: own_name(account.name)
-            },
-            role: Role::Owner,
-        }],
+    db::transaction(async |_tx| {
+        let user = create!(User {
+            name: account.name,
+            email: account.email,
+            password: account.password,
+            // The database still says Ask, which accounts from before this keep...
+            approval_mode: ApprovalMode::Auto,
+            memberships: [SpaceMember {
+                space: Space {
+                    name: own_name(account.name)
+                },
+                role: Role::Owner,
+            }],
+        })
+        .await?;
+        audit::by(&user, Did::Registered).save().await?;
+
+        Ok(user)
     })
     .await
 }

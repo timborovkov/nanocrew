@@ -5,7 +5,7 @@ use laravel::session::StartSession;
 
 use crate::actions::{managed_apps as managed, sign_ins, sso};
 use crate::http::handlers::{
-    answers, apis, approval_queue, approval_rules, approval_settings, approvals, archives, artifact_comments,
+    activity, answers, apis, approval_queue, approval_rules, approval_settings, approvals, archives, artifact_comments,
     artifact_data, artifact_messages, artifact_problems, artifact_settings, backup_downloads, backups, call_settings,
     chat_accounts, chat_apps, chat_reads, chatgpt_sign_ins, coding_computers, coding_stops, coding_terminals,
     coding_workplaces, comment_requests, computer_places, computers, confirmations, connection_checks,
@@ -346,6 +346,9 @@ pub fn routes(route: &mut Router) {
             route.get("/settings/skills/{skill}/update", skill_updates::show);
             route.put("/settings/skills/{skill}/update", skill_updates::update);
         });
+        route.get("/settings/activity", activity::index);
+        route.put("/settings/activity", activity::update);
+        route.get("/settings/activity/file", activity::show);
         route.get("/settings/usage", usage::index);
         route.put("/settings/spending-limit", spending_limits::update);
         route.post("/settings/pause", pauses::store);

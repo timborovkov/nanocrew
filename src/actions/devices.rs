@@ -15,11 +15,12 @@ use serde::{Deserialize, Serialize};
 use tokio::sync::broadcast::error::RecvError;
 use tokio::time::timeout;
 
+use crate::actions::audit;
 use crate::actions::confirmations::Confirmation;
 use crate::actions::invites::hash;
 use crate::actions::sso;
 use crate::models::{
-    ChatCode, Device, MailCode, OwnComputerCode, Person, PushSubscription, SsoSetting, TelegramCode, User,
+    ChatCode, Device, Did, MailCode, OwnComputerCode, Person, PushSubscription, SsoSetting, TelegramCode, User,
 };
 use crate::services::feed::{Audience, Feed, FeedEvent};
 
@@ -245,6 +246,10 @@ pub async fn meet(
         session.put(HELD, device.id);
         see(device, browser).await?;
 
+        if came == Came::LoggingIn {
+            audit::by(user, Did::LoggedIn).save().await?;
+        }
+
         return Ok(Some(None));
     }
 
@@ -278,6 +283,10 @@ pub async fn meet(
             last_seen_at: now,
         })
         .await?;
+
+        if came == Came::LoggingIn {
+            audit::by(user, Did::LoggedIn).save().await?;
+        }
 
         Ok((Some((device, true)), pushed_out))
     })

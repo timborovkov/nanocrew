@@ -2,10 +2,11 @@ use laravel::db;
 use laravel::model::{create, update};
 use laravel::time::SignedDuration;
 
+use crate::actions::audit;
 use crate::actions::devices::Login;
 use crate::actions::messaging::codes::{self, Linked, Offered, hash};
 use crate::actions::messaging::tell;
-use crate::models::{Nano, Person, TelegramAccount, TelegramCode, TelegramOutgoing, User};
+use crate::models::{About, Did, Nano, Person, TelegramAccount, TelegramCode, TelegramOutgoing, User};
 
 /// How long a code works.
 const CODE_LASTS: SignedDuration = SignedDuration::from_mins(10);
@@ -90,6 +91,11 @@ pub async fn link(code: &str, telegram_id: i64, name: &str) -> laravel::Result<L
         notices: notices,
     })
     .await?;
+    audit::by(&user, Did::ChatLinked)
+        .detail("Telegram")
+        .about(About::Nano, nano.id)
+        .save()
+        .await?;
     code.delete().await?;
 
     Ok(Linked::Done(Box::new((user, nano))))
@@ -107,6 +113,8 @@ pub async fn unlink(account: TelegramAccount) -> laravel::Result<()> {
         account.delete().await
     })
     .await?;
+
+    audit::by(person, Did::ChatUnlinked).detail("Telegram").save().await?;
 
     tell(person).await
 }
@@ -144,6 +152,12 @@ pub async fn leave(person: Person, nanos: &[Nano]) -> laravel::Result<()> {
 /// Change who answers.
 pub async fn switch(mut account: TelegramAccount, nano: &Nano) -> laravel::Result<()> {
     update!(account { nano_id: Some(nano.id) }).await?;
+
+    audit::by(&account, Did::ChatSwitched)
+        .detail("Telegram")
+        .about(About::Nano, nano.id)
+        .save()
+        .await?;
 
     tell(&account).await
 }

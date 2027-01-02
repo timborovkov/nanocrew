@@ -6,10 +6,10 @@ use app::actions::nanos::open_conversation;
 use app::actions::{chats, models, nano_choices};
 use app::ai::chosen_model::{ChosenModel, server_model};
 use app::config::ai::reason_without_model;
-use app::models::{ModelConnection, Nano, Provider, Purpose, User};
+use app::models::{Did, ModelConnection, Nano, Provider, Purpose, User};
 use app::services::sandbox::Sandbox;
 use app::services::{addresses, providers};
-use app::testing::{owner, settle};
+use app::testing::{is_logged, owner, settle};
 use laravel::db;
 use laravel::http::client;
 use laravel::model::update;
@@ -157,6 +157,7 @@ async fn a_key_is_checked_encrypted_and_never_shown_again(app: Application) -> l
         .reload_only(&["modelGroups"])
         .await
         .equals("modelGroups.0.models.1.id", "claude-b");
+    assert!(is_logged(Did::ModelConnected).await?);
 
     Ok(())
 }
@@ -930,6 +931,7 @@ async fn an_unreadable_key_can_be_entered_again(app: Application) -> laravel::Re
         .json(json!({ "key": KEY }))
         .await
         .assert_redirect_to("/settings/models");
+    assert!(is_logged(Did::ModelConnectionChanged).await?);
 
     Ok(())
 }

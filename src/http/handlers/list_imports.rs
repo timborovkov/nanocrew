@@ -4,8 +4,8 @@ use laravel::prelude::*;
 use laravel::validation::invalid;
 
 use super::page_records::refusal;
-use crate::actions::{list_files, lists};
-use crate::models::{List, ListPolicy, User};
+use crate::actions::{audit, list_files, lists};
+use crate::models::{About, Did, List, ListPolicy, User};
 
 #[laravel::input]
 #[validate(authorize(ListPolicy::view, route))]
@@ -27,6 +27,12 @@ pub async fn store(
         Err(reason) => invalid!(file => reason),
     }
 
+    audit::by(&user, Did::RecordsImported)
+        .in_space(list.space_id)
+        .about(About::List, list.id)
+        .save()
+        .await?;
+
     Ok(Redirect::back())
 }
 
@@ -39,6 +45,12 @@ pub async fn destroy(
     user.authorize(ListPolicy::view, &list).await?;
 
     lists::undo_import(&list, &import).await?.map_err(refusal)?;
+
+    audit::by(&user, Did::ImportUndone)
+        .in_space(list.space_id)
+        .about(About::List, list.id)
+        .save()
+        .await?;
 
     Ok(Redirect::back())
 }

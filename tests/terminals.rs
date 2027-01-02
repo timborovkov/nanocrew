@@ -6,12 +6,12 @@ use std::time::Duration;
 use app::actions::members;
 use app::http::handlers::screens::{Viewer, close};
 use app::http::handlers::terminals::{Page, attend};
-use app::models::{Nano, Place, SpaceMember, User};
+use app::models::{Did, Nano, Place, SpaceMember, User};
 use app::services::feed::Feed;
 use app::services::open_terminals::{Back, Had, OpenTerminals, Whose};
 use app::services::runner::Runner;
 use app::services::sandbox::{Sandbox, Size};
-use app::testing::{join, space_of};
+use app::testing::{is_logged, join, space_of};
 use laravel::model::update;
 use laravel::task;
 use laravel::testing::prelude::*;
@@ -167,6 +167,7 @@ async fn a_terminal_turns_the_computer_on_and_the_nano_goes_on(app: Application)
 
     drop(page);
     assert_eq!(end(shown).await, Ok(1000));
+    assert!(is_logged(Did::TerminalOpened).await?);
 
     Ok(())
 }

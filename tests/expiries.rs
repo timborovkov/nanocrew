@@ -3,12 +3,12 @@
 use app::actions::nanos::open_conversation;
 use app::actions::{connections, expiries, nano_choices, runs};
 use app::models::{
-    McpServer, ModelConnection, Nano, Provider, PushMessage, Routine, Run, RunStatus, SignIn, Trigger, User,
+    Did, McpServer, ModelConnection, Nano, Provider, PushMessage, Routine, Run, RunStatus, SignIn, Trigger, User,
 };
 use app::services::mcp::{Failure, blames_the_key};
 use app::services::providers::{KeyTrouble, key_trouble, refuses_key};
 use app::services::sandbox::Sandbox;
-use app::testing::settle;
+use app::testing::{is_logged, settle};
 use laravel::http::client::{self, FakeResponse, Request};
 use laravel::model::update;
 use laravel::testing::prelude::*;
@@ -703,6 +703,7 @@ async fn a_day_typed_for_a_token_stays_when_github_says_nothing(app: Application
 
     let server = McpServer::find_or_fail(server.id).await?;
     assert!(server.expires_typed && server.expires_at > Some(in_days(10)));
+    assert!(is_logged(Did::AppChanged).await?);
 
     Ok(())
 }

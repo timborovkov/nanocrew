@@ -5,10 +5,11 @@ use app::actions::approvals;
 use app::actions::chat_apps::{accounts, replies, setup};
 use app::actions::nanos::open_conversation;
 use app::ai::NanoAgent;
-use app::models::{ApprovalMode, ChatAccount, ChatApp, ChatKind, ChatOutgoing, Nano, Run, Trigger, User};
+use app::models::{ApprovalMode, ChatAccount, ChatApp, ChatKind, ChatOutgoing, Did, Nano, Run, Trigger, User};
 use app::services::chat_apps::Keys;
 use app::services::runner::Runner;
 use app::services::twilio::Keys as TwilioKeys;
+use app::testing::is_logged;
 use laravel::ai::Agent;
 use laravel::crypt::encrypt_string;
 use laravel::http::client::{self, Request};
@@ -236,6 +237,7 @@ async fn whoever_installed_it_sets_up_a_number(app: Application) -> laravel::Res
     // Nobody could have written yet...
     app.tick("read-texts").await?;
     assert_eq!(*twilio.looked.lock().expect("lock"), 0);
+    assert!(is_logged(Did::ServiceSetUp).await?);
 
     Ok(())
 }

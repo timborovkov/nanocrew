@@ -5,8 +5,9 @@ mod authenticator;
 #[path = "support/browser.rs"]
 mod browser;
 
-use app::models::{Device, Passkey, User};
+use app::models::{Device, Did, Passkey, User};
 use app::services::passkeys::Site;
+use app::testing::is_logged;
 use authenticator::{Authenticator, Kind, TOUCHED, VERIFIED};
 use aws_lc_rs::rsa::KeySize;
 use base64::Engine;
@@ -83,6 +84,7 @@ async fn a_passkey_logs_its_owner_in(app: Application) -> laravel::Result<()> {
         assert!(answer.cookie("remember_web").is_some());
         browser.get("/settings/login").await.assert_ok();
     }
+    assert!(is_logged(Did::LoggedIn).await?);
 
     Ok(())
 }
@@ -156,6 +158,8 @@ async fn making_and_removing_one_asks_who_you_are(app: Application) -> laravel::
         .await
         .assert_invalid(&["passkey"])
         .assert_guest();
+    assert!(is_logged(Did::PasskeyAdded).await?);
+    assert!(is_logged(Did::PasskeyRemoved).await?);
 
     Ok(())
 }

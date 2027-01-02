@@ -265,7 +265,7 @@ async fn one_nano_can_have_a_limit_of_its_own(app: Application) -> laravel::Resu
     assert_eq!(say(&app, &user, &second, "Hi").await?.status, RunStatus::Completed);
 
     // What it used still counts for them once it's gone...
-    retire(nano, &Sandbox::fake(), false).await?;
+    retire(nano, &Sandbox::fake(), false, None).await?;
     assert_eq!(spending::spent(&user, None).await?, 2.0);
 
     Ok(())

@@ -14,8 +14,8 @@ use tokio::time::{Instant, interval, sleep_until};
 use super::screens::{
     ENDED, GONE_AFTER, LOST, PAUSED, PING_EVERY, Viewer, close, is_from_here, limited, reaches, why_it_stopped,
 };
-use crate::actions::{devices, spaces};
-use crate::models::{Nano, NanoPolicy, User};
+use crate::actions::{audit, devices, spaces};
+use crate::models::{Did, Nano, NanoPolicy, User};
 use crate::services::feed::Feed;
 use crate::services::open_terminals::{Back, Had, Kept, OpenTerminals, Whose};
 use crate::services::sandbox::{Said, Sandbox, Size, Terminal};
@@ -130,6 +130,7 @@ pub async fn attend(
         ));
     }
 
+    audit::by(user, Did::TerminalOpened).on(nano).save().await?;
     let used = async {
         let terminal = sandbox.terminal(&nano.sandbox, None, size).await?;
 

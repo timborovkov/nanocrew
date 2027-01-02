@@ -7,6 +7,7 @@ use laravel::validation::InvalidInput;
 use laravel::{Application, inertia, model, task};
 use serde_json::json;
 
+use crate::actions::audit;
 use crate::actions::chat_apps;
 use crate::actions::devices;
 use crate::actions::mail;
@@ -232,6 +233,11 @@ pub fn configure() -> ApplicationBuilder {
             ticks
                 .every(1.day(), lists::forget_deleted)
                 .name("forget-deleted-records")
+                .immediately()
+                .when(|host| host.is_server());
+            ticks
+                .every(1.day(), audit::forget_old)
+                .name("forget-old-audit-entries")
                 .immediately()
                 .when(|host| host.is_server());
             ticks
