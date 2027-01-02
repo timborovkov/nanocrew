@@ -33,23 +33,41 @@ A nano can't share an artifact, only people can. In a shared space, that's whoev
 
 Press **Create link** and send the link to whoever should join. You choose how many people it lets in and how long it works: one person within seven days, unless you pick something else. You see the link only once. Ending it keeps out whoever hasn't joined yet, and everyone who has stays.
 
-For an HTML artifact, you also choose what they may do. You can change that later for each guest:
+You also choose what they may do. You can change that later for each guest:
 
-| Guests who     | See it and what it saved for everyone | Change what it saves |
-| -------------- | ------------------------------------- | -------------------- |
-| **Can look**   | yes, and each change at once          | no                   |
-| **Can use it** | yes, and each change at once          | yes                  |
+| Guests who     | See it, and each change at once | Change what an HTML artifact saves | Write to the nano | Change the artifact and restore older versions |
+| -------------- | ------------------------------- | ---------------------------------- | ----------------- | ---------------------------------------------- |
+| **Can look**   | yes                             | no                                 | no                | no                                             |
+| **Can use it** | yes                             | yes                                | yes               | no                                             |
+| **Can edit**   | yes                             | yes                                | yes               | yes                                            |
+
+Only let someone edit whom you trust. What they have the nano write into an HTML artifact runs for everyone who opens it, you included, and can read and change what the artifact keeps for that person. It can't get to anything else in Nanocrew.
 
 - **What guests see** is this one artifact, always its newest version. Whatever its nano saves is there for them at once, before you look at it. They also see all it [remembers for everyone](using.md#what-an-artifact-remembers), also from before they joined. If the artifact shows people's names, they see those too.
-- **What they don't see:** your space, its people, your nanos and their chats, other artifacts, older versions, comments, what's in lists, and what an artifact keeps only for someone else. They can't write to the nano, and cost you nothing.
+- **What they don't see:** your space, its people, your nanos and their chats, other artifacts, comments, what's in lists, and what an artifact keeps only for someone else. Only those who can edit see older versions, back to the one you had when you invited someone while it had no guests and no links. Those who can write to the nano see what it's called, and your name.
+- **Who can only look costs you nothing.** [Messages to the nano](#when-guests-write-to-the-nano) do.
 - **Names are what people type.** Nobody checks them, so a guest can call themselves anything.
 - **Their browser stays signed in** to this artifact until you remove them, they leave, or they haven't opened it for 400 days. On another device they need a link again, and then count as someone else.
-- **Removing a guest works at once**, also if they have it open. What the artifact kept only for them is deleted, and what they changed for everyone stays. If the link they joined with still works, it ends too, so they can't come back with it. The same happens when you change someone from **Can use it** to **Can look**. Make a new link for whoever hasn't joined yet.
+- **Removing a guest works at once**, also if they have it open. What the artifact kept only for them is deleted, and what they changed for everyone stays. If the link they joined with still works, it ends too, so they can't come back with it. Work the nano was doing for them stops, and what they wrote to it is deleted. The link also ends when you take away something they may do. Make a new link for whoever hasn't joined yet.
 - An artifact has room for 100 guests, and 20 links at a time.
 
-Whoever leaves the space takes the links they made with them. Their guests stay, and whoever may share the artifact can remove them.
+Whoever leaves the space takes the links they made with them. Their guests stay, and whoever may share the artifact can remove them. They can't write to the nano until someone presses **Pay for them**.
 
 If an artifact hides something from some of its people, a guest who knows how can still read it, because their browser gets everything it saved for everyone. Don't keep anything there that a guest mustn't know.
+
+### When guests write to the nano
+
+Guests who can use or edit an artifact can write to the nano that made it, and an HTML artifact can [write to it](using.md#when-an-artifact-writes-to-its-nano) for them.
+
+- **You pay.** The nano answers with your model, and it counts towards your [limit on spending](costs.md#set-a-limit). "You" is whoever invited the guest, or let someone write who could only look before. Set a limit before you invite people.
+- **Each guest can write 30 times in 24 hours**, one message at a time, and all guests of an artifact together ten times as often. One message sets off a limited amount of work, and if something is left, the guest can write again. Change that under **Share**, or pick **None** and no guest can write. Whoever may share the artifact can change it, also for guests others pay for.
+- **The nano gets only this artifact.** It has no computer, memory, files, web, connected apps or saved logins there, and doesn't know its job or what it did for you. It can look at the artifact, change what it saves, and change the artifact itself for guests who can edit.
+- **Only you and the guest read what they write.** Each guest has a conversation of their own, and is told that you can read it. Press **Messages** beside their name. Nobody else in the space sees it, and it isn't in the nano's chat.
+- **You say yes or no**, never the guest. What they ask for goes ahead without asking, because it stays in this artifact, unless you have a rule that a tool asks first or is blocked. What waits for you is under Approvals, with the guest's name.
+- **A ChatGPT plan can't answer guests.** OpenAI doesn't allow one person's plan to be used for others. Use a model with an API key, or pick one as your backup.
+- When something fails, the guest only hears that it did. You see why.
+
+Artifacts you shared with guests before this was possible have **None** until you change it.
 
 ### A public link
 

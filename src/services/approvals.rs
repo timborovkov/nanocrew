@@ -640,6 +640,8 @@ pub struct Standing {
     pub others: bool,
     /// Whether what it says and gives goes to a group in a chat app, where people read it who can't use the nano.
     pub in_public: bool,
+    /// Whether it works for a guest, who may change what their artifact keeps without any nano.
+    pub for_guest: bool,
     /// The tools its connections have for it, by the name models use.
     pub connected: HashMap<String, Connected>,
     /// Where its owner opens Nanocrew.
@@ -905,6 +907,7 @@ impl Standing {
             (Reach::Codes(_), _) if !self.outside => Verdict::Allow,
             (Reach::Codes(_), ApprovalMode::Auto) => Verdict::Review,
             (Reach::Codes(_), ApprovalMode::Ask) => Verdict::Ask,
+            (Reach::Keeps, _) if self.for_guest && tool == "save_artifact_data" => Verdict::Allow,
             // Only the owner's own words are behind it...
             (Reach::Keeps, _) if !self.outside && !self.changes_many(tool, arguments) => Verdict::Allow,
             (Reach::Keeps, _) if self.is_covered(tool, arguments) => Verdict::Allow,
@@ -1106,6 +1109,7 @@ mod tests {
             outside,
             others: false,
             in_public: false,
+            for_guest: false,
             connected: HashMap::new(),
             own_sites: HashSet::new(),
             awaits_takeover: false,

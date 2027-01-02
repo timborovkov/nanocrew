@@ -15,10 +15,12 @@ use tokio::sync::broadcast::error::RecvError;
 use tokio::time::{Instant, timeout_at};
 
 use crate::actions::artifact_data::{self, Change, Part, Refused};
+use crate::actions::delegation::Aftermath;
 use crate::actions::devices::Login;
 use crate::actions::invites::hash;
-use crate::actions::{page_links, pages, spaces};
-use crate::models::{GuestLink, GuestRole, Nano, Page, PageGuest, PagePicture, PageRevision, Person};
+use crate::actions::{guest_chats, page_links, pages, spaces};
+use crate::ai::ChosenModel;
+use crate::models::{GuestLink, GuestRole, Nano, Page, PageGuest, PagePicture, PageRevision, Person, User};
 use crate::services::feed::{Audience, Envelope, Feed, FeedEvent};
 
 /// Where guests are. The id of the artifact comes after it, and everything they may ask for after that.
@@ -69,6 +71,24 @@ pub async fn invite(
                 return Ok(None);
             }
 
+            // What it said while nobody from outside could open it stays in the space...
+            let is_open = PageGuest::query()
+                .filter(PageGuest::page_id.eq(page.id))
+                .exists()
+                .await?
+                || GuestLink::query()
+                    .filter(GuestLink::page_id.eq(page.id))
+                    .exists()
+                    .await?;
+
+            if !is_open {
+                Page::query()
+                    .filter(Page::id.eq(page.id))
+                    .update()
+                    .guests_since(Some(Page::find_or_fail(page.id).await?.revision))
+                    .await?;
+            }
+
             let link = create!(GuestLink {
                 page_id: page.id,
                 invited_by: by.id(),
@@ -98,21 +118,45 @@ pub async fn end_link(link: GuestLink) -> laravel::Result<()> {
 
 /// What someone may do from now on, also where they have it open already. If that's less, the link they came by
 /// ends too, or they could join with it again as what they were.
-pub async fn change_role(guest: &PageGuest, login: &Login, role: GuestRole) -> laravel::Result<()> {
-    login
+///
+/// Whoever lets a guest write to the nano pays for that, also if someone else invited them to only look.
+pub async fn change_role(
+    guest: &PageGuest,
+    login: &Login,
+    by: impl Into<Person>,
+    role: GuestRole,
+) -> laravel::Result<()> {
+    let by = by.into();
+    let aftermath = login
         .transaction(async || {
+            let before = PageGuest::find(guest.id).await?.ok_or_else(|| laravel::abort(404))?;
             update!(PageGuest::query().filter(PageGuest::id.eq(guest.id)) { role }).await?;
 
-            if !role.may_change_data()
-                && let Some(link) = link_of(guest).await?
-                && link.role.may_change_data()
+            if let Some(link) = link_of(guest).await?
+                && link.role > role
             {
                 link.delete().await?;
             }
 
-            Ok(())
+            if role.may_write() && !before.role.may_write() && before.invited_by != Some(by.id()) {
+                PageGuest::query()
+                    .filter(PageGuest::id.eq(guest.id))
+                    .update()
+                    .invited_by(Some(by.id()))
+                    .await?;
+
+                return guest_chats::start_over(vec![guest.id]).await;
+            }
+
+            // What the nano is doing for them was asked for by someone who could do more...
+            if role < before.role {
+                return guest_chats::end(vec![guest.id]).await;
+            }
+
+            Ok(Aftermath::default())
         })
         .await?;
+    aftermath.carry_out().await?;
 
     announce(guest.page_id).await
 }
@@ -125,8 +169,10 @@ pub async fn remove(guest: &PageGuest) -> laravel::Result<()> {
             link.delete().await?;
         }
 
-        PageGuest::query().filter(PageGuest::id.eq(guest.id)).delete().await
+        forget(guest).await
     })
+    .await?
+    .carry_out()
     .await?;
 
     announce(guest.page_id).await
@@ -134,9 +180,34 @@ pub async fn remove(guest: &PageGuest) -> laravel::Result<()> {
 
 /// They go by themselves, which ends nothing for the others.
 pub async fn leave(guest: &PageGuest) -> laravel::Result<()> {
-    PageGuest::query().filter(PageGuest::id.eq(guest.id)).delete().await?;
+    db::transaction(async |_tx| forget(guest).await)
+        .await?
+        .carry_out()
+        .await?;
 
     announce(guest.page_id).await
+}
+
+/// End what the nano does for them, and delete them with what they said to each other.
+async fn forget(guest: &PageGuest) -> laravel::Result<Aftermath> {
+    let aftermath = guest_chats::end(vec![guest.id]).await?;
+    PageGuest::query().filter(PageGuest::id.eq(guest.id)).delete().await?;
+    guest_chats::sweep().await?;
+
+    Ok(aftermath)
+}
+
+/// The artifact is about to be deleted, in the same transaction, and its guests with it.
+pub async fn page_goes(page_id: u64) -> laravel::Result<Aftermath> {
+    guest_chats::end(of(page_id).await?).await
+}
+
+/// The ids of everyone who joined an artifact.
+async fn of(page_id: u64) -> laravel::Result<Vec<u64>> {
+    PageGuest::query()
+        .filter(PageGuest::page_id.eq(page_id))
+        .pluck(PageGuest::id)
+        .await
 }
 
 async fn link_of(guest: &PageGuest) -> laravel::Result<Option<GuestLink>> {
@@ -162,8 +233,9 @@ pub async fn shared_by(nano_id: u64) -> laravel::Result<Vec<u64>> {
     Ok(found.into_iter().map(|found| found.page_id).collect())
 }
 
-/// Someone left the space, in the same transaction. Their links end, and their guests stay.
-pub async fn inviter_leaves(person: Person, space_id: u64) -> laravel::Result<()> {
+/// Someone left the space, in the same transaction. Their links end, and their guests stay. Those can't write to a
+/// nano until someone else pays for it, and what they wrote before is gone, because only the two of them read it.
+pub async fn inviter_leaves(person: Person, space_id: u64) -> laravel::Result<Aftermath> {
     let id = person.id();
 
     db::query!(
@@ -173,15 +245,22 @@ pub async fn inviter_leaves(person: Person, space_id: u64) -> laravel::Result<()
     )
     .delete()
     .await?;
-    db::query!(
-        "UPDATE page_guests SET invited_by = NULL WHERE invited_by = {id} AND page_id IN (
-            SELECT pages.id FROM pages JOIN nanos ON nanos.id = pages.nano_id WHERE nanos.space_id = {space_id}
-        )"
-    )
-    .update()
-    .await?;
+    let theirs = PageGuest::query()
+        .filter(PageGuest::invited_by.eq(id))
+        .filter(db::raw!(
+            "page_id IN (
+                SELECT pages.id FROM pages JOIN nanos ON nanos.id = pages.nano_id WHERE nanos.space_id = {space_id}
+            )"
+        ))
+        .pluck(PageGuest::id)
+        .await?;
+    PageGuest::query()
+        .filter(PageGuest::id.is_in(theirs.clone()))
+        .update()
+        .invited_by(None::<u64>)
+        .await?;
 
-    Ok(())
+    guest_chats::start_over(theirs).await
 }
 
 /// Forget links that ended, and guests whose browsers forgot them too.
@@ -192,7 +271,7 @@ pub async fn forget_old() -> laravel::Result<()> {
         .delete()
         .await?;
 
-    Ok(())
+    guest_chats::sweep().await
 }
 
 async fn forget_ended_links(page_id: Option<u64>) -> laravel::Result<()> {
@@ -213,6 +292,19 @@ async fn forget_ended_links(page_id: Option<u64>) -> laravel::Result<()> {
 pub struct Shared {
     guests: Vec<GuestCard>,
     links: Vec<LinkCard>,
+    /// How often each guest may write to the nano in a day.
+    messages_a_day: u32,
+    /// What they should know before guests write at their cost.
+    costs: Costs,
+}
+
+/// What it means for whoever is looking when guests they invited write to the nano.
+#[derive(Serialize)]
+struct Costs {
+    /// Whether nothing stops what it can cost in a month.
+    has_no_limit: bool,
+    /// Whether the nano can answer guests with the model it uses for them.
+    can_answer: bool,
 }
 
 #[derive(Serialize, FromRow)]
@@ -223,6 +315,13 @@ struct GuestCard {
     last_seen_at: Timestamp,
     /// What they came by, if it's still there.
     link_id: Option<u64>,
+    /// Who pays for what they write to the nano, and reads it.
+    payer_id: Option<u64>,
+    payer: Option<String>,
+    /// Whether they wrote to it.
+    has_written: bool,
+    /// Another one whenever there's more to read, so an open page knows to read it again. Only for whoever pays.
+    latest: Option<String>,
 }
 
 /// A link that still works. It can't be shown again.
@@ -237,13 +336,24 @@ struct LinkCard {
     uses: u32,
 }
 
-pub async fn shared(page_id: u64) -> laravel::Result<Shared> {
-    let (now, oldest) = (laravel::now().timestamp(), oldest());
+pub async fn shared(page: &Page, viewer: &User) -> laravel::Result<Shared> {
+    let (page_id, now, oldest) = (page.id, laravel::now().timestamp(), oldest());
+    let viewer_id = viewer.id;
+    let nano = Nano::find_or_fail(page.nano_id).await?;
 
     Ok(Shared {
         guests: db::query!(
-            "SELECT id, name, role, last_seen_at, link_id FROM page_guests
-            WHERE page_id = {page_id} AND last_seen_at > {oldest} ORDER BY id"
+            "SELECT page_guests.id, page_guests.name, role, last_seen_at, link_id, invited_by AS payer_id,
+                users.name AS payer, page_guests.conversation_id IS NOT NULL AS has_written,
+                CASE WHEN invited_by = {viewer_id} THEN (
+                    SELECT runs.id || ' ' || status || ' ' || COALESCE((
+                        SELECT MAX(id) FROM agent_conversation_messages
+                        WHERE conversation_id = page_guests.conversation_id
+                    ), 0)
+                    FROM runs WHERE guest_id = page_guests.id ORDER BY runs.id DESC LIMIT 1
+                ) END AS latest
+            FROM page_guests LEFT JOIN users ON users.id = invited_by
+            WHERE page_id = {page_id} AND last_seen_at > {oldest} ORDER BY page_guests.id"
         )
         .select_as()
         .await?,
@@ -256,6 +366,11 @@ pub async fn shared(page_id: u64) -> laravel::Result<Shared> {
         )
         .select_as()
         .await?,
+        messages_a_day: page.guest_messages_a_day,
+        costs: Costs {
+            has_no_limit: viewer.spending_limit.is_none(),
+            can_answer: ChosenModel::may_serve_guests(&nano, viewer).await?,
+        },
     })
 }
 
@@ -421,9 +536,77 @@ impl Visit {
         Ok(revision)
     }
 
-    /// A picture that's in what they see. Older versions had others.
+    /// One of the versions they may go back to, or nothing if it's older than that or they may not.
+    pub async fn version(&self, number: u32) -> laravel::Result<Option<PageRevision>> {
+        if !self.may_open(number) {
+            return Ok(None);
+        }
+
+        let mut revision = pages::revision(&self.page, number).await?;
+        revision.iter_mut().for_each(page_links::hide_lists);
+
+        Ok(revision)
+    }
+
+    /// Those versions, the newest first. Only whoever may go back gets to know that there are any.
+    pub async fn versions(&self) -> laravel::Result<Vec<pages::Version>> {
+        let mut versions = match self.guest.role.may_edit() {
+            true => pages::versions(&self.page).await?,
+            false => Vec::new(),
+        };
+        versions.retain(|version| self.may_open(version.number));
+
+        Ok(versions)
+    }
+
+    fn may_open(&self, number: u32) -> bool {
+        // Without it, nobody knows what was there before...
+        let since = self.page.guests_since.unwrap_or(self.page.revision);
+
+        self.guest.role.may_edit() && number >= since
+    }
+
+    /// A picture that's in what they see, or in a version they may go back to. Older ones had others.
     pub async fn picture(&self, key: &str) -> laravel::Result<PagePicture> {
+        for version in self.versions().await? {
+            if let Some(revision) = self.version(version.number).await?
+                && let Ok(picture) = page_links::find_picture(&revision, key).await
+            {
+                return Ok(picture);
+            }
+        }
+
         page_links::find_picture(&self.shown().await?, key).await
+    }
+
+    /// Bring back an older version, as the newest one.
+    pub async fn restore(&self, number: u32) -> laravel::Result<()> {
+        self.edit(async |visit| {
+            laravel::abort_unless(visit.may_open(number), 404)?;
+
+            pages::restore(&visit.page, number).await
+        })
+        .await
+    }
+
+    /// Save the cells they changed in a spreadsheet.
+    pub async fn change_cells(&self, seen: u32, source: String) -> laravel::Result<()> {
+        self.edit(async |visit| pages::change_cells(&visit.page, seen, source, true).await)
+            .await
+    }
+
+    /// Change the artifact, if they still may. They may have been removed meanwhile.
+    pub async fn edit<T>(&self, change: impl AsyncFnOnce(Self) -> laravel::Result<T>) -> laravel::Result<T> {
+        db::transaction(async |_tx| {
+            let visit = visit_of(PageGuest::find(self.guest.id).await?)
+                .await?
+                .ok_or_else(|| laravel::abort(404))?;
+
+            laravel::abort_unless(visit.guest.role.may_edit(), 403)?;
+
+            Box::pin(change(visit)).await
+        })
+        .await
     }
 
     /// Save some of what the artifact remembers, if they still may. They may have been removed while what they sent
@@ -448,6 +631,7 @@ impl Visit {
 
         Ok(Following {
             guest: self.guest,
+            a_day: self.page.guest_messages_a_day,
             space_id,
             events,
             // At once, in case they were removed just before this listened...
@@ -460,6 +644,8 @@ impl Visit {
 pub struct Following {
     guest: PageGuest,
     space_id: u64,
+    /// How often they may write to the nano in a day.
+    a_day: u32,
     events: Receiver<Envelope>,
     look_at: Instant,
 }
@@ -491,7 +677,11 @@ impl Following {
                 return Ok(None);
             };
             let is_changed = guest.role != self.guest.role;
+            // Who pays for them, or how often they may write...
+            let has_other_chat = guest.role.may_write()
+                && (guest.invited_by, page.guest_messages_a_day) != (self.guest.invited_by, self.a_day);
             self.guest = guest;
+            self.a_day = page.guest_messages_a_day;
 
             if is_changed {
                 return Ok(Some(FeedEvent::GuestsChanged { page_id: page.id }));
@@ -499,6 +689,10 @@ impl Following {
 
             if event.is_some() {
                 return Ok(event);
+            }
+
+            if has_other_chat {
+                return Ok(Some(FeedEvent::GuestChatChanged { page_id: page.id }));
             }
         }
     }
@@ -510,6 +704,7 @@ impl Following {
             && match event {
                 FeedEvent::PageChanged { page_id }
                 | FeedEvent::ArtifactDataChanged { page_id }
+                | FeedEvent::GuestChatChanged { page_id }
                 | FeedEvent::GuestsChanged { page_id } => *page_id == self.guest.page_id,
                 FeedEvent::SharedChanged => true,
                 _ => false,
@@ -521,8 +716,29 @@ fn oldest() -> Timestamp {
     laravel::now().timestamp() - (REMEMBERED_DAYS * 24).hours()
 }
 
+/// A guest and whoever pays for them should look again at what they said to the nano.
+pub async fn announce_chat(guest: &PageGuest) -> laravel::Result<()> {
+    let payer = match guest.invited_by {
+        Some(id) => User::find(id).await?,
+        None => None,
+    };
+
+    if let Some(payer) = payer {
+        laravel::resolve::<Feed>()
+            .await?
+            .guest_chat_changed(guest.id, guest.page_id, (&payer).into());
+    }
+
+    Ok(())
+}
+
+/// The guest with this id, as someone who may be here.
+pub async fn find(guest_id: u64) -> laravel::Result<Option<Visit>> {
+    visit_of(PageGuest::find(guest_id).await?).await
+}
+
 /// Tell the open pages of those who decide, and of the guests themselves.
-async fn announce(page_id: u64) -> laravel::Result<()> {
+pub(super) async fn announce(page_id: u64) -> laravel::Result<()> {
     // It may have been deleted meanwhile...
     if let Some(page) = Page::find(page_id).await?
         && let Some(nano) = Nano::find(page.nano_id).await?

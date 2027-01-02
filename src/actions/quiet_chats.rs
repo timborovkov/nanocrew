@@ -97,7 +97,7 @@ async fn whose_turn(nano: &Nano, why: Trigger) -> laravel::Result<Option<Person>
     let latest = Run::query()
         .filter(Run::nano_id.eq(nano.id))
         .filter(Run::group_id.is_null())
-        .filter(Run::subagent_id.is_null())
+        .filter(Run::nanos_own())
         .filter(Run::trigger.ne(Trigger::Routine))
         .order_by(Run::id.desc())
         .limit(LATEST_RUNS)
@@ -113,7 +113,9 @@ async fn whose_turn(nano: &Nano, why: Trigger) -> laravel::Result<Option<Person>
         return Ok(None);
     }
 
-    let unfinished = runs::unfinished(vec![nano.id]).await?;
+    let mut unfinished = runs::unfinished(vec![nano.id]).await?;
+    // What guests have it do is beside its chat...
+    unfinished.retain(|run| run.guest_id.is_none());
 
     if unfinished.iter().any(|run| run.status != RunStatus::Waiting) {
         return Ok(None);
@@ -176,7 +178,7 @@ async fn messages_since(nano: &Nano, person: Person, run_id: u64) -> laravel::Re
     let count = db::query!(
         "SELECT COUNT(*) FROM (
             SELECT id FROM runs WHERE nano_id = {nano_id} AND id > {run_id} AND user_id = {user_id}
-            AND group_id IS NULL AND subagent_id IS NULL AND trigger NOT IN ('routine', 'learning', 'work_report')
+            AND group_id IS NULL AND subagent_id IS NULL AND guest_id IS NULL AND trigger NOT IN ('routine', 'learning', 'work_report')
             ORDER BY id DESC LIMIT {LATEST_RUNS}
         ) AS work CROSS JOIN agent_conversation_messages AS messages
         ON messages.conversation_id = {conversation_id} AND json_extract(messages.meta, '$.run_id') = +work.id"
@@ -198,7 +200,7 @@ pub fn make_way(nano: Nano) -> BoxFuture<'static, laravel::Result<()>> {
 async fn step_aside(nano: &Nano) -> laravel::Result<()> {
     let aftermath = db::transaction(async |_tx| {
         let mut own = runs::unfinished(vec![nano.id]).await?;
-        own.retain(|run| run.subagent_id.is_none());
+        own.retain(Run::is_nanos_own);
 
         let is_wanted = own
             .iter()

@@ -53,7 +53,7 @@ pub async fn open(user: &User, page: &Page, shown: &PageRevision) -> laravel::Re
         })
     });
     let from_outside = match may_manage {
-        true => Some(guests::shared(page.id).await?),
+        true => Some(guests::shared(page, user).await?),
         false => None,
     };
 

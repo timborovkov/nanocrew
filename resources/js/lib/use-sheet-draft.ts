@@ -48,7 +48,7 @@ export function useSheetDraft(editing: Editing | undefined) {
         const sent = draft;
         setSaving(true);
         router.put(
-            `/pages/${editing.page}/sheet`,
+            editing.address ?? `/pages/${editing.page}/sheet`,
             { revision: sent.revision, source: JSON.stringify(sent.book) },
             {
                 ...orSay(setProblem),

@@ -638,7 +638,7 @@ async fn hold_all(held: &mut HashMap<u64, (Nano, Worker)>, runner: &Runner) -> l
                 continue;
             }
 
-            let Some(worker) = runner.reserve(nano.id) else {
+            let Some(worker) = runner.reserve_computer(nano.id) else {
                 return Ok(Some(nano));
             };
             held.insert(nano.id, (nano, worker));

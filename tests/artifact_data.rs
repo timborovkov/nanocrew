@@ -407,7 +407,7 @@ async fn it_stays_with_a_new_version_and_goes_with_the_artifact(app: Application
 
     pages::change_source(
         &home.nano,
-        &Sandbox::fake(),
+        Some(&Sandbox::fake()),
         &home.page,
         1,
         None,

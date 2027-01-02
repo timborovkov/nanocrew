@@ -102,7 +102,7 @@ function openFeed(): () => void {
             return;
         }
 
-        if (event.type === 'guests_changed') {
+        if (event.type === 'guests_changed' || event.type === 'guest_chat_changed') {
             [...watches]
                 .filter(({ shared }) => shared === event.page_id)
                 .forEach(({ props }) => live.request(props));

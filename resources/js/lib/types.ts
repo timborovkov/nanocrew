@@ -1371,6 +1371,7 @@ export type FeedEvent =
     | { type: 'page_changed'; page_id: number }
     | { type: 'artifact_data_changed'; page_id: number }
     | { type: 'guests_changed'; page_id: number }
+    | { type: 'guest_chat_changed'; page_id: number }
     | { type: 'comments_changed'; page_id: number }
     | { type: 'tasks_changed'; space_id: number }
     | { type: 'moved' }

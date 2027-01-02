@@ -19,6 +19,7 @@ const approval = (messageId: number, change: Partial<Approval> = {}): Approval =
     group: null,
     space: null,
     routine: null,
+    guest: null,
     since: '2026-12-26T08:00:00Z',
     ...change,
 });

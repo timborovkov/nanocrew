@@ -9,7 +9,7 @@ use serde::Serialize;
 
 use super::pictures::{self, MAX_BYTES, Redrawn};
 use super::sources::{self, Rewrite, Source};
-use super::{artifact_problems, page_lists};
+use super::{artifact_problems, guest_chats, guests, page_lists};
 use crate::actions::invites::hash;
 use crate::models::{
     Block, Checked, Nano, NewBlock, Page, PageKind, PagePicture, PageRevision, PictureSource, Screenshot,
@@ -91,7 +91,7 @@ struct Kept {
 /// A revision, as the list of versions shows it.
 #[derive(FromRow, Serialize)]
 pub struct Version {
-    number: u32,
+    pub number: u32,
     restored_from: Option<u32>,
     #[serde(rename = "saved_at")]
     created_at: Timestamp,
@@ -199,7 +199,7 @@ pub async fn make(
     outside: bool,
 ) -> laravel::Result<Page> {
     let title = titled(title)?;
-    let drawn = draw(nano, sandbox, None, blocks).await?;
+    let drawn = draw(nano, Some(sandbox), None, blocks).await?;
     fit(&drawn)?;
 
     add(
@@ -229,7 +229,7 @@ pub async fn make_source(
     let source = sources::tidy(kind, text);
     sources::check(kind, &source).map_err(refused)?;
 
-    let drawn = draw_named(nano, sandbox, kind, &source).await?;
+    let drawn = draw_named(nano, Some(sandbox), kind, &source).await?;
 
     add(
         nano,
@@ -288,7 +288,7 @@ async fn add(
 /// it doesn't know about.
 pub async fn change(
     nano: &Nano,
-    sandbox: &Sandbox,
+    sandbox: Option<&Sandbox>,
     page: &Page,
     seen: u32,
     title: Option<&str>,
@@ -324,7 +324,7 @@ pub async fn change(
 /// Change anything that isn't a page. `seen` means the same as for one.
 pub async fn change_source(
     nano: &Nano,
-    sandbox: &Sandbox,
+    sandbox: Option<&Sandbox>,
     page: &Page,
     seen: u32,
     title: Option<&str>,
@@ -362,8 +362,8 @@ pub async fn change_source(
 }
 
 /// Save the cells that a person changed in a spreadsheet, as its newest revision. What stays was written by whoever
-/// wrote it, so it's from outside if it was before.
-pub async fn change_cells(page: &Page, seen: u32, source: String) -> laravel::Result<()> {
+/// wrote it, so it's from outside if it was before, and always if a guest changed it.
+pub async fn change_cells(page: &Page, seen: u32, source: String, outside: bool) -> laravel::Result<()> {
     let old = seen_last(page, seen).await?;
     let source = sources::tidy(page.kind, source);
     sources::check(page.kind, &source).map_err(refused)?;
@@ -372,8 +372,8 @@ pub async fn change_cells(page: &Page, seen: u32, source: String) -> laravel::Re
         page,
         seen,
         None,
-        Some((Body::Source(source, HashMap::new()), old.outside)),
-        false,
+        Some((Body::Source(source, HashMap::new()), old.outside || outside)),
+        outside,
     )
     .await?;
 
@@ -495,7 +495,15 @@ pub async fn delete(page: Page) -> laravel::Result<()> {
     let nano = Nano::find_or_fail(page.nano_id).await?;
 
     let id = page.id;
-    page.delete().await?;
+    let aftermath = db::transaction(async |_tx| {
+        let aftermath = guests::page_goes(id).await?;
+        page.delete().await?;
+        guest_chats::sweep().await?;
+
+        Ok(aftermath)
+    })
+    .await?;
+    aftermath.carry_out().await?;
     // Guests have it open too, and only hear about it itself...
     laravel::resolve::<Feed>().await?.guests_changed(nano.space_id, id);
 
@@ -559,10 +567,15 @@ async fn save(page: &mut Page, body: Body, outside: bool, restored_from: Option<
     prune(page).await
 }
 
+/// Said where its nano works for a guest, who gets nothing from its computer.
+fn no_files() -> laravel::Error {
+    refused("You have no computer here, so you can't put a picture from it in. Leave it out.".to_owned())
+}
+
 /// Read and draw the pictures that HTML names by where they are on its nano's computer.
 async fn draw_named(
     nano: &Nano,
-    sandbox: &Sandbox,
+    sandbox: Option<&Sandbox>,
     kind: PageKind,
     source: &str,
 ) -> laravel::Result<HashMap<String, Redrawn>> {
@@ -582,6 +595,7 @@ async fn draw_named(
     let mut drawn = HashMap::with_capacity(paths.len());
 
     for path in paths {
+        let sandbox = sandbox.ok_or_else(no_files)?;
         let bytes = sandbox
             .read_file(&nano.sandbox, sources::in_workspace(path), MAX_BYTES)
             .await?;
@@ -757,7 +771,7 @@ async fn prune(page: &Page) -> laravel::Result<()> {
 /// Check blocks and draw their pictures. This can take a while, so it's done before anything is locked.
 async fn draw(
     nano: &Nano,
-    sandbox: &Sandbox,
+    sandbox: Option<&Sandbox>,
     page: Option<&Page>,
     blocks: Vec<NewBlock>,
 ) -> laravel::Result<Vec<Drawn>> {
@@ -780,7 +794,12 @@ async fn draw(
             }
             Checked::Picture { source, alt, caption } => {
                 let bytes = match source {
-                    PictureSource::Workspace(path) => sandbox.read_file(&nano.sandbox, &path, MAX_BYTES).await?,
+                    PictureSource::Workspace(path) => {
+                        let sandbox = sandbox.ok_or_else(no_files)?;
+
+                        sandbox.read_file(&nano.sandbox, &path, MAX_BYTES).await?
+                    }
+                    PictureSource::Screenshot(_) if sandbox.is_none() => return Err(no_files()),
                     PictureSource::Screenshot(id) => {
                         let screenshot = Screenshot::find(id).await?;
 
@@ -831,7 +850,7 @@ async fn kept(page: Option<&Page>, key: &str) -> laravel::Result<Option<PagePict
 /// Every edit goes by the numbers the nano saw, so one doesn't move what the next one means.
 async fn edit(
     nano: &Nano,
-    sandbox: &Sandbox,
+    sandbox: Option<&Sandbox>,
     page: &Page,
     old: Vec<Block>,
     edits: Vec<Edit>,
@@ -957,10 +976,15 @@ fn refused(reason: String) -> laravel::Error {
 }
 
 pub(super) async fn announce(page: &Page) -> laravel::Result<()> {
-    let nano = Nano::find_or_fail(page.nano_id).await?;
-    laravel::resolve::<Feed>().await?.page_changed(nano.space_id, page.id);
+    let (nano, page_id) = (Nano::find_or_fail(page.nano_id).await?, page.id);
 
-    tell(&nano).await
+    // What a guest changes is one transaction with the look at whether they still may...
+    db::after_commit(async move || {
+        laravel::resolve::<Feed>().await?.page_changed(nano.space_id, page_id);
+
+        tell(&nano).await
+    })
+    .await
 }
 
 async fn tell(nano: &Nano) -> laravel::Result<()> {

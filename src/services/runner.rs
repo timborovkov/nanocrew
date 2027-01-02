@@ -11,11 +11,14 @@ use tokio::sync::Notify;
 use crate::actions::transcripts::Draft;
 use crate::actions::{message_queue, runs, usage};
 use crate::config::services::WorkConfig;
-use crate::models::{ChatId, Nano, Person, Run, RunStatus};
+use crate::models::{ChatId, Nano, PageGuest, Person, Run, RunStatus};
 use crate::services::feed::{Audience, Feed, FeedEvent};
 use crate::services::sandbox::Halt;
 
 const MAX_ATTEMPTS: u32 = 3;
+
+/// For how many guests a nano works at the same time. The others wait for their turn.
+const GUESTS_AT_ONCE: usize = 2;
 
 /// One line of a nano's work. In each, one run goes after the other, and the lines don't wait for
 /// each other.
@@ -24,11 +27,17 @@ pub enum Lane {
     /// What the nano does itself, in any chat.
     Nano,
     Subagent(u64),
+    /// What it does for one guest of an artifact, which never touches its computer.
+    Guest(u64),
 }
 
 impl From<&Run> for Lane {
     fn from(run: &Run) -> Self {
-        run.subagent_id.map_or(Self::Nano, Self::Subagent)
+        match (run.subagent_id, run.guest_id) {
+            (Some(id), _) => Self::Subagent(id),
+            (None, Some(id)) => Self::Guest(id),
+            (None, None) => Self::Nano,
+        }
     }
 }
 
@@ -59,7 +68,27 @@ impl Lanes {
 
     /// How many subagents are at work.
     fn subagents(&self) -> usize {
-        self.busy.keys().filter(|lane| **lane != Lane::Nano).count()
+        let is_one = |lane: &&Lane| matches!(lane, Lane::Subagent(_));
+
+        self.busy.keys().filter(is_one).count()
+    }
+
+    fn guests(&self) -> usize {
+        self.busy.keys().filter(|lane| matches!(lane, Lane::Guest(_))).count()
+    }
+
+    /// Whether the nano or one of its subagents is at work.
+    fn has_own(&self) -> bool {
+        self.busy.keys().any(|lane| !matches!(lane, Lane::Guest(_)))
+    }
+
+    /// Whether nothing else uses the computer.
+    fn has_only(&self, own: Lane) -> bool {
+        !self.closed
+            && self
+                .busy
+                .keys()
+                .all(|lane| *lane == own || matches!(lane, Lane::Guest(_)))
     }
 }
 
@@ -98,6 +127,8 @@ pub struct Progress {
     lane: Lane,
     run_id: u64,
     group_id: Option<u64>,
+    /// The guest it's for and their artifact, which is all anyone hears of it.
+    guest: Option<(u64, u64)>,
     /// Who the run is for.
     person: Person,
 }
@@ -134,7 +165,7 @@ impl Runner {
         Ok(())
     }
 
-    /// Start on what's queued for a nano's subagents. Boxed, because the work it starts does this too.
+    /// Start on what's queued for a nano's subagents and guests. Boxed, because the work it starts does this too.
     pub fn wake_subagents(&self, nano_id: u64) -> BoxFuture<'_, laravel::Result<()>> {
         self.start_subagents(nano_id).boxed()
     }
@@ -143,7 +174,7 @@ impl Runner {
         let queued = Run::query()
             .filter(Run::nano_id.eq(nano_id))
             .filter(Run::status.eq(RunStatus::Queued))
-            .filter(Run::subagent_id.is_not_null())
+            .filter(Run::subagent_id.is_not_null() | Run::guest_id.is_not_null())
             .order_by(Run::id.asc())
             .get()
             .await?;
@@ -173,6 +204,17 @@ impl Runner {
         .then(|| self.worker(nano_id, None))
     }
 
+    /// The same for what only needs its computer. Work for guests never uses that, so it goes on.
+    pub fn reserve_computer(&self, nano_id: u64) -> Option<Worker> {
+        self.with(nano_id, |lanes| {
+            let is_free = !lanes.held && !lanes.has_own();
+            lanes.held |= is_free;
+
+            is_free
+        })
+        .then(|| self.worker(nano_id, None))
+    }
+
     /// Keep a nano from doing anything itself, while its subagents go on.
     pub fn reserve_nano(&self, nano_id: u64) -> Option<Worker> {
         self.reserve_lane(nano_id, Lane::Nano)
@@ -192,7 +234,13 @@ impl Runner {
             }
 
             // The next one starts once one of these is done...
-            if lanes.closed || lane != Lane::Nano && lanes.subagents() >= at_once {
+            let has_room = match lane {
+                Lane::Nano => !lanes.closed,
+                Lane::Subagent(_) => !lanes.closed && lanes.subagents() < at_once,
+                Lane::Guest(_) => lanes.guests() < GUESTS_AT_ONCE,
+            };
+
+            if !has_room {
                 return false;
             }
 
@@ -215,7 +263,7 @@ impl Runner {
     /// Keep the other lanes from starting, if none of them is at work.
     fn close(&self, nano_id: u64, lane: Lane) -> Option<Closed> {
         self.with(nano_id, |lanes| {
-            let is_alone = !lanes.closed && lanes.busy.keys().all(|busy| *busy == lane);
+            let is_alone = lanes.has_only(lane);
             lanes.closed |= is_alone;
 
             is_alone
@@ -238,7 +286,13 @@ impl Runner {
         });
     }
 
-    /// Whether the nano or any of its subagents is at work, or something holds it.
+    /// Whether the nano or any of its subagents is at work, or something holds it. What it does for guests doesn't
+    /// count, because that keeps nothing else from starting.
+    pub fn is_occupied(&self, nano_id: u64) -> bool {
+        self.with(nano_id, |lanes| lanes.held || lanes.has_own())
+    }
+
+    /// Whether anything at all goes on with it.
     pub fn is_active(&self, nano_id: u64) -> bool {
         self.with(nano_id, |lanes| !lanes.is_free())
     }
@@ -264,6 +318,7 @@ impl Runner {
         let lane = match chat {
             ChatId::Nano(_) | ChatId::Group(_) => Lane::Nano,
             ChatId::Subagent(id) => Lane::Subagent(id),
+            ChatId::Guest(id) => Lane::Guest(id),
         };
 
         self.with(nano_id, |lanes| {
@@ -328,10 +383,16 @@ impl Runner {
         let Some(nano) = Nano::find(nano_id).await?.filter(|_| !cut_off.is_empty()) else {
             return Ok(());
         };
-        let ids: Vec<_> = cut_off.iter().map(|run| run.id).collect();
+        let ids: Vec<_> = cut_off
+            .iter()
+            .filter(|run| run.guest_id.is_none())
+            .map(|run| run.id)
+            .collect();
 
         // The commands they were on may have outlived the server...
-        runs::interrupt_commands(&nano.sandbox, &ids, is_alone, Halt::ForNow).await;
+        if !ids.is_empty() {
+            runs::interrupt_commands(&nano.sandbox, &ids, is_alone, Halt::ForNow).await;
+        }
 
         for run in cut_off {
             let retry = run.attempts < MAX_ATTEMPTS;
@@ -355,17 +416,17 @@ impl Runner {
 }
 
 impl Worker {
-    /// Hold all of the nano's other lanes too, unless one of them is at work.
+    /// Hold all of the nano's other lanes too, unless one of them is at work. Guests don't need its computer.
     pub fn take_all(&mut self) -> bool {
         let Some(lane) = self.lane else {
             return true;
         };
 
         let is_alone = self.runner.with(self.nano_id, |lanes| {
-            let is_alone = !lanes.closed && lanes.busy.keys().all(|busy| *busy == lane);
+            let is_alone = lanes.has_only(lane);
 
             if is_alone {
-                lanes.busy.clear();
+                lanes.busy.remove(&lane);
                 lanes.held = true;
             }
 
@@ -410,6 +471,10 @@ impl Worker {
                     lane,
                     run_id: run.id,
                     group_id: run.group_id,
+                    guest: match run.guest_id {
+                        Some(id) => PageGuest::find(id).await?.map(|guest| (guest.id, guest.page_id)),
+                        None => None,
+                    },
                     person: (&run).into(),
                 };
 
@@ -465,14 +530,23 @@ impl Drop for Worker {
 
 impl Progress {
     pub fn changed(&self) {
-        self.feed.changed(&self.nano);
+        self.announcer()();
     }
 
     /// `changed`, for a callback that outlives this borrow.
     pub fn announcer(&self) -> impl Fn() + Clone + Send + Sync + 'static {
-        let (feed, nano) = (self.feed.clone(), self.nano.clone());
+        let (feed, nano, lane) = (self.feed.clone(), self.nano.clone(), self.lane);
+        let (guest, person) = (self.guest, self.person);
 
-        move || feed.changed(&nano)
+        move || match (lane, guest) {
+            (Lane::Guest(_), Some((id, page_id))) => {
+                feed.guest_chat_changed(id, page_id, person);
+                // It may wait for them now, or not any more...
+                feed.changed_for(&nano, person);
+            }
+            (Lane::Guest(_), None) => {}
+            _ => feed.changed(&nano),
+        }
     }
 
     pub fn publish_draft(&self, draft: Draft) {
@@ -482,6 +556,11 @@ impl Progress {
             ..draft
         };
 
+        // What it's in the middle of saying to a guest is nobody's in its space...
+        if matches!(self.lane, Lane::Guest(_)) {
+            return;
+        }
+
         self.save_draft(draft.clone());
 
         self.feed.publish(
@@ -490,7 +569,7 @@ impl Progress {
                 nano_id: self.nano.id,
                 group_id: self.group_id,
                 subagent_id: match self.lane {
-                    Lane::Nano => None,
+                    Lane::Nano | Lane::Guest(_) => None,
                     Lane::Subagent(id) => Some(id),
                 },
                 draft,
@@ -551,8 +630,9 @@ async fn claim_next(nano_id: u64, lane: Lane) -> laravel::Result<Option<Run>> {
             .filter(Run::status.eq(RunStatus::Queued))
             .order_by(Run::id.asc());
         let queued = match lane {
-            Lane::Nano => queued.filter(Run::subagent_id.is_null()),
+            Lane::Nano => queued.filter(Run::nanos_own()),
             Lane::Subagent(id) => queued.filter(Run::subagent_id.eq(id)),
+            Lane::Guest(id) => queued.filter(Run::guest_id.eq(id)),
         };
 
         let Some(mut run) = queued.first().await? else {
@@ -574,4 +654,19 @@ async fn claim_next(nano_id: u64, lane: Lane) -> laravel::Result<Option<Run>> {
 #[singleton]
 async fn runner() -> laravel::Result<Runner> {
     Ok(Runner::default())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn work_for_guests_leaves_the_computer_to_others() {
+        let mut lanes = Lanes::default();
+        lanes.busy.insert(Lane::Guest(1), Active::default());
+        assert!(!lanes.is_free() && !lanes.has_own() && lanes.has_only(Lane::Nano));
+
+        lanes.busy.insert(Lane::Subagent(1), Active::default());
+        assert!(lanes.has_own() && !lanes.has_only(Lane::Nano));
+    }
 }

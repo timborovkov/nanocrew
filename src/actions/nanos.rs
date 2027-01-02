@@ -8,8 +8,8 @@ use laravel::time::Timestamp;
 use crate::actions::delegation::Aftermath;
 use crate::actions::pictures::Redrawn;
 use crate::actions::{
-    delegation, groups, guests, message_queue, pull_requests, routine_runs, routines, runs, steering, subagents, tasks,
-    uploads, waiting,
+    delegation, groups, guest_chats, guests, message_queue, pull_requests, routine_runs, routines, runs, steering,
+    subagents, tasks, uploads, waiting,
 };
 use crate::models::{ChatId, Computer, Memory, Nano, NanoPicture, Pause, Person, Run, RunStatus, UsageRecord, User};
 use crate::services::feed::Feed;
@@ -349,6 +349,7 @@ pub async fn retire(nano: Nano, sandbox: &Sandbox, keep_memory: bool) -> laravel
         subagents::forget(&nano, None).await?;
         groups::forget_conversation(&nano.conversation_id).await?;
         nano.delete().await?;
+        guest_chats::sweep().await?;
 
         Ok(aftermath)
     })

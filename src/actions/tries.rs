@@ -74,7 +74,7 @@ impl Tries {
             return Err(error);
         }
 
-        let Some(backup) = ChosenModel::backup_for(nano, run).await? else {
+        let Some(backup) = ChosenModel::backup_for_run(nano, run).await? else {
             return Err(error);
         };
         laravel::report(error);
@@ -94,7 +94,7 @@ impl Tries {
         self.start_over();
 
         // One that can't be used either doesn't matter, because what went wrong first says more...
-        let backup = match ChosenModel::backup_for(nano, run).await {
+        let backup = match ChosenModel::backup_for_run(nano, run).await {
             Ok(backup) => backup,
             Err(error) => {
                 laravel::report(error);

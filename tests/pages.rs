@@ -92,7 +92,7 @@ async fn change(page: &Page, nano: &Nano, words: &str) -> laravel::Result<Page> 
     let page = fresh(page).await?;
     let content = pages::Content::Whole(blocks(json!([text(words)])));
 
-    pages::change(nano, &Sandbox::fake(), &page, page.revision, None, content, false).await
+    pages::change(nano, Some(&Sandbox::fake()), &page, page.revision, None, content, false).await
 }
 
 /// Turn the link on the way the page does, and get where it leads.
@@ -247,7 +247,7 @@ async fn a_nano_never_writes_over_what_it_has_not_seen(app: Application) -> lara
         ..fresh(&page).await?
     };
     let content = pages::Content::Whole(blocks(json!([text("Mine")])));
-    let refused = pages::change(&nano, &Sandbox::fake(), &late, 1, Some("Mine"), content, false)
+    let refused = pages::change(&nano, Some(&Sandbox::fake()), &late, 1, Some("Mine"), content, false)
         .await
         .expect_err("it's too late");
     assert!(refused.to_string().contains("changed since you looked"), "{refused}");
@@ -319,7 +319,7 @@ async fn a_page_made_from_outside_content_carries_it_to_whoever_reads_it(app: Ap
     let edit = pages::Edit::InsertAfter(1, blocks(json!([text("Mine")])));
     pages::change(
         &nano,
-        &sandbox,
+        Some(&sandbox),
         &page,
         1,
         None,
@@ -492,7 +492,16 @@ async fn a_title_from_outside_counts_on_a_page_that_is_clean(app: Application) -
     let sandbox = app.swap(Sandbox::fake());
     let (user, nano) = nano(true).await?;
     let page = page(&nano, "Mine").await?;
-    let page = pages::change(&nano, &sandbox, &page, 1, Some("Theirs"), pages::Content::Same, true).await?;
+    let page = pages::change(
+        &nano,
+        Some(&sandbox),
+        &page,
+        1,
+        Some("Theirs"),
+        pages::Content::Same,
+        true,
+    )
+    .await?;
     assert!(page.titled_after_outside && !pages::latest(&page).await?.outside);
 
     for (tool, arguments) in [("look_at_page", json!({ "id": page.id })), ("list_pages", json!({}))] {
@@ -990,7 +999,7 @@ async fn only_so_many_pictures_are_kept(app: Application) -> laravel::Result<()>
         }
 
         let content = pages::Content::Whole(blocks(json!(parts)));
-        page = pages::change(&nano, &sandbox, &page, page.revision, None, content, false).await?;
+        page = pages::change(&nano, Some(&sandbox), &page, page.revision, None, content, false).await?;
         let kept = PagePicture::query().count().await?;
         assert_eq!(kept, 20 * (u64::from(version) + 1).min(3));
     }

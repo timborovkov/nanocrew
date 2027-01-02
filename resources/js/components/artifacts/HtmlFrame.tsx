@@ -9,6 +9,7 @@ import { createSaves, putAsGuest } from '@/lib/artifact-data';
 import type { Memory } from '@/lib/artifact-data';
 import { sendOffer } from '@/lib/artifact-messages';
 import type { Offer } from '@/lib/artifact-messages';
+import { writeAsGuest } from '@/lib/guest-chat';
 import { nameOf } from '@/lib/comments';
 import type { Spot } from '@/lib/comments';
 import { createFound, createReports } from '@/lib/artifact-problems';
@@ -187,13 +188,17 @@ function Running({ id, source, title, memory, onPick }: Props) {
         nanoName,
         ...sent
     }: Offer & { nanoName: string }): Promise<string | undefined> {
-        const problem = await sendOffer(page, sent);
+        const problem = await (isGuest
+            ? writeAsGuest(page, sent.text, true)
+            : sendOffer(page, sent));
 
         if (!problem) {
             settle(sent, 'sent');
 
-            // Beside it, the chat shows it already...
-            if (coversChat()) {
+            if (isGuest) {
+                memory?.onSent?.();
+            } else if (coversChat()) {
+                // Beside it, the chat shows it already...
                 say({ text: `Sent to ${nanoName}` });
             }
         }

@@ -32,10 +32,7 @@ pub async fn wait(nano: &Nano, run_id: Option<u64>, command: &str, what: &str) -
         let run = shared_files::still_running(run_id.ok_or_else(elsewhere)?).await?;
 
         // Elsewhere someone expects its answer from this very turn...
-        if run.group_id.is_some()
-            || run.subagent_id.is_some()
-            || run.exchange_id.is_some()
-            || run.trigger == Trigger::Routine
+        if run.group_id.is_some() || !run.is_nanos_own() || run.exchange_id.is_some() || run.trigger == Trigger::Routine
         {
             return Err(elsewhere());
         }
@@ -217,7 +214,7 @@ async fn look(awaited: AwaitedCommand) -> laravel::Result<()> {
     let outcome = outcome(&nano, &awaited.command).await;
 
     // It may look by itself, and then there's no need to tell it...
-    if laravel::resolve::<Runner>().await?.is_active(nano.id) {
+    if laravel::resolve::<Runner>().await?.is_occupied(nano.id) {
         return outcome.map(drop);
     }
 

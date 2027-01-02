@@ -16,7 +16,10 @@ export function useGuestFeed(address: string): void {
     useEffect(() => {
         const line = createLine(() => new EventSource(`${address}/feed`));
         const data = createReloader(() => ({ only: ['artifactData'] }));
-        const all = createReloader(() => ({ only: ['page', 'shown', 'guest', 'artifactData'] }));
+        const chat = createReloader(() => ({ only: ['guestChat'] }));
+        const all = createReloader(() => ({
+            only: ['page', 'shown', 'versions', 'guest', 'guestChat', 'artifactData'],
+        }));
         // Whoever types something mustn't be able to hold this off, and it mustn't end a save that's on its way...
         const lookAgain = () =>
             router.visit(address, { replace: true, preserveState: true, async: true });
@@ -26,6 +29,8 @@ export function useGuestFeed(address: string): void {
                 lookAgain();
             } else if (type === 'artifact_data_changed') {
                 data.request();
+            } else if (type === 'guest_chat_changed') {
+                chat.request();
             } else {
                 all.request();
             }
@@ -56,6 +61,7 @@ export function useGuestFeed(address: string): void {
             document.removeEventListener('visibilitychange', follow);
             line.leave(listener);
             data.stop();
+            chat.stop();
             all.stop();
         };
     }, [address]);

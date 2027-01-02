@@ -18,7 +18,7 @@ OpenRouter tells Nanocrew what's left on a key, which you see in Settings, under
 
 ## Set a limit
 
-In Settings, under Usage, press **Set a limit** to choose the most your nanos may spend in a month. You can also give one nano a limit of its own, in its profile. Neither is on by itself. In a shared space, they only count what nanos do for you.
+In Settings, under Usage, press **Set a limit** to choose the most your nanos may spend in a month. You can also give one nano a limit of its own, in its profile. Neither is on by itself. In a shared space, they only count what nanos do for you. That includes what they do for [guests you invited](sharing.md#when-guests-write-to-the-nano).
 
 At the limit, your nanos stop, also in the middle of something. They tell you why when you write to them. Routines skip their turns. A reminder waits, and so does what a nano [keeps at](using.md). You hear about it once, where you have [notifications](notifications.md) on. Raise the limit to go on right away, or wait for the next month, which starts at midnight UTC.
 

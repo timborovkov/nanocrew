@@ -150,7 +150,7 @@ pub async fn set(nano: &Nano, person: Person, mode: FromOthers) -> laravel::Resu
 
 /// The inbox a nano can read in a run: that of the person it works for, and only where nobody else reads along.
 pub async fn for_run(run: &Run) -> laravel::Result<Option<MailInbox>> {
-    if run.group_id.is_some() || run.subagent_id.is_some() {
+    if run.group_id.is_some() || !run.is_nanos_own() {
         return Ok(None);
     }
 

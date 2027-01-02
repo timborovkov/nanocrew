@@ -4,6 +4,7 @@ pub mod chatgpt;
 pub mod checker;
 pub mod chosen_model;
 pub mod connections;
+pub mod guest;
 pub(crate) mod memory;
 pub mod nano_agent;
 pub mod page_pictures;

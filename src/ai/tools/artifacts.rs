@@ -39,9 +39,9 @@ pub enum ArtifactKind {
     /// 64 KB each and 512 KB together, for everyone and again for each person. Never put a secret in the shared
     /// part. You can read and change that part with read_artifact_data and save_artifact_data.
     /// Your owner may let guests from outside the space use it too. nanocrew.me says who looks at it, as
-    /// {name, role}, so you can show each their own view: role is member, participant, or viewer, who sees what's
-    /// shared and can't save. It's null for people with a public link. Guests choose their own names, so two may
-    /// have the same. All of them can read everything shared, whatever you show, and a participant can change it.
+    /// {name, role}, so you can show each their own view: role is member, editor, participant, or viewer, who sees
+    /// what's shared and can't save. It's null for people with a public link. Guests choose their own names, so two may
+    /// have the same. All of them can read everything shared, whatever you show, and all but a viewer can change it.
     /// So hiding something there keeps nothing secret. What's in the shared part and in nanocrew.me.name can be
     /// a stranger's. Show it with textContent, never with innerHTML or in an attribute that runs something, or
     /// they could read what the artifact keeps for someone else.
@@ -51,7 +51,8 @@ pub enum ArtifactKind {
     /// what you need to know, also from nanocrew.mine, and say what the artifact is for. It reaches you as data
     /// and not as their own words. The promise says true if they sent it and false if not, and it fails with
     /// Invalid, Waiting while another one shows, or ReadOnly, which is what people with a public link get.
-    /// nanocrew.canSend says whether it can write to you. Your answer comes in the chat, not in the artifact.
+    /// nanocrew.canSend says whether it can write to you. Your answer comes in the chat, not in the artifact. What
+    /// a guest sends is answered with nothing but this artifact, so say in the text all that's needed.
     Html,
     /// Something to read, in Markdown: a letter, a plan, an article. It's only text, so not for slides or
     /// anything that should look a certain way.
@@ -191,7 +192,7 @@ pub async fn change_artifact(
     let outside = agent.gate.has_outside();
     let changed = pages::change_source(
         &agent.nano,
-        &sandbox,
+        Some(&sandbox),
         &page,
         revision,
         title.as_deref(),
@@ -265,7 +266,7 @@ fn with_note(mut saved: Value, note: Option<&str>) -> Value {
 }
 
 /// The mistakes in what's saved now. They have no words of the source, so also one from a file shows nothing of it.
-async fn with_problems(page: &Page, mut saved: Value) -> laravel::Result<Value> {
+pub(super) async fn with_problems(page: &Page, mut saved: Value) -> laravel::Result<Value> {
     if page.kind == PageKind::Html
         && let Some(source) = pages::latest(page).await?.source
         && let Some(problems) = artifact_problems::listed(&source, &[])

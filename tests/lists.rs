@@ -509,7 +509,7 @@ async fn an_older_copy_of_a_page_is_only_to_look_at(app: Application) -> laravel
     let old = page(&nano, &list, &["What", "Amount", "Note"], &["add", "change", "delete"]).await?;
     let part = json!({ "list": list.id, "fields": ["What"], "can": [], "view": "table" });
     let content = pages::Content::Whole(blocks(json!([{ "kind": "records", "records": part }])));
-    let new = pages::change(&nano, &Sandbox::fake(), &old, 1, None, content, false).await?;
+    let new = pages::change(&nano, Some(&Sandbox::fake()), &old, 1, None, content, false).await?;
 
     // A copy that was open before knows an older version, and one could claim the newest...
     let visit = Visit {

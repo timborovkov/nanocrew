@@ -12,8 +12,13 @@ pub struct EditGuest {
 }
 
 /// Decide what a guest may do from now on.
-pub async fn update(guest: PageGuest, session: Session, Valid(input): Valid<EditGuest>) -> laravel::Result<Redirect> {
-    guests::change_role(&guest, &Login::of(&session), input.role).await?;
+pub async fn update(
+    Authenticated(user): Authenticated<User>,
+    guest: PageGuest,
+    session: Session,
+    Valid(input): Valid<EditGuest>,
+) -> laravel::Result<Redirect> {
+    guests::change_role(&guest, &Login::of(&session), &user, input.role).await?;
 
     Ok(Redirect::back())
 }

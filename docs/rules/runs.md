@@ -15,6 +15,7 @@ paths:
 - So is a `ChatRead`: until when someone has read a chat. Only a page that's in front of them moves it: an open `/watch` tells it of news, and it answers (`chat_reads::read`). The connection alone says nothing, because one that broke off can look open for minutes. What a run leaves without words, a failure for example, is in `runs.news_at`. What a nano says while it's still at it isn't unread yet, and neither is what it does when it looks back.
 - What was asked in a group of a chat app (`runs.among_others`) never joins a run, and nothing joins it. Or others would read the answer to private work. `runs::add` passes it on to what the nano goes on with in that chain, and such a run leaves private messages that weren't read yet to the next private one.
 - A message never joins a run for someone else. If it was held, only its writer's next run reads it.
+- A run with a `guest_id` is for whoever pays for that guest, and only the guest and that person see any of it. It's in no chat, history, search or unread mark of the nano, and never joins another run. A new query over `runs` or messages that means the nano's own work has to leave it out.
 - Work keeps its person through every nano it's handed to: `delegation` saves them with the `Exchange`, and all runs of one `chain` are for them.
 - Only a run's own person is its owner. `actions::people` says who wrote what. Whatever anyone else in the space wrote, in the chat, a memory, a routine or the nano's description, is marked for the model and counts as outside content.
 - A file has no such mark. So once a nano's space has had a second person (`Standing::others`), connected tools ask in every mode, unless the tool's own rule is "Always allow".
@@ -27,7 +28,7 @@ paths:
 
 ## Runs
 
-- Anything that must not overlap with a nano's work, like deleting it, holds `Runner::reserve` while it happens. That's only possible while none of its lanes is at work, and keeps all of them. What only needs the nano itself, like its owner using its browser, holds `Runner::reserve_nano`.
+- Anything that must not overlap with a nano's work, like deleting it, holds `Runner::reserve` while it happens. That's only possible while none of its lanes is at work, and keeps all of them. What only needs its computer holds `Runner::reserve_computer`, which goes by everything but work for guests. What only needs the nano itself, like its owner using its browser, holds `Runner::reserve_nano`.
 - A run without a `group_id` isn't always in the nano's own chat: a subagent's isn't. So compare `Run::conversation`, or check `subagent_id` too.
 - How a subagent's run ends is never sent as the nano's answer.
 - End a run with `finish` in `actions::runs`, so messages it never replied to are released.
