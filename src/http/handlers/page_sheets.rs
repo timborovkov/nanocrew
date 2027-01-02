@@ -16,18 +16,23 @@ pub struct ChangedSheet {
 }
 
 pub async fn update(page: Page, Valid(input): Valid<ChangedSheet>) -> laravel::Result<Redirect> {
+    check(&page, input.revision, &input.source)?;
+    pages::change_cells(&page, input.revision, input.source, false).await?;
+
+    Ok(Redirect::back())
+}
+
+/// Say what's wrong with what they typed beside it, so they can still do something about it.
+pub(super) fn check(page: &Page, seen: u32, source: &str) -> laravel::Result<()> {
     laravel::abort_unless(page.kind == PageKind::Sheet, 404)?;
 
     let refused = |reason: String| laravel::Error::from(InvalidInput::new().with("source", reason));
 
-    if input.revision != page.revision {
+    if seen != page.revision {
         return Err(refused(
             "It changed while you worked on it, so this can’t be saved.".to_owned(),
         ));
     }
 
-    sources::check(page.kind, &input.source).map_err(refused)?;
-    pages::change_cells(&page, input.revision, input.source).await?;
-
-    Ok(Redirect::back())
+    sources::check(page.kind, source).map_err(refused)
 }

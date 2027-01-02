@@ -54,6 +54,16 @@ pub struct Page {
     pub shared_revision: Option<u32>,
     /// The title they see with that revision.
     pub shared_title: Option<String>,
+    /// How often each guest may write to the nano in a day. None of them can if it's 0.
+    #[default]
+    #[serde(skip)]
+    pub guest_messages_a_day: u32,
+    /// The newest revision when it was first shared with a guest. They never get to older ones.
+    #[serde(skip)]
+    pub guests_since: Option<u32>,
+    /// The latest comment from before that. They never get to those up to it either.
+    #[serde(skip)]
+    pub comments_since: Option<u64>,
     /// The start of its newest revision, for a card in the chat. If it isn't a page, that's a single text:
     /// how its source starts, or all of a small drawing.
     pub preview: Json<Vec<Block>>,
@@ -102,6 +112,30 @@ pub struct PagePicture {
     pub image: Vec<u8>,
     pub created_at: Timestamp,
     pub updated_at: Timestamp,
+}
+
+/// What a nano may do with an artifact that another one made. All in the space may look, so that's what it is
+/// without one of these.
+#[model]
+pub struct PageNano {
+    pub id: u64,
+    pub page_id: u64,
+    pub nano_id: u64,
+    pub role: NanoRole,
+    pub created_at: Timestamp,
+    pub updated_at: Timestamp,
+}
+
+/// Each may do what the ones before it may.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, Enum)]
+#[serde(rename_all = "snake_case")]
+pub enum NanoRole {
+    /// Looks at it, with what it remembers and what's said about it.
+    Viewer,
+    /// Also changes what it remembers, and answers comments.
+    Participant,
+    /// Also changes the artifact.
+    Editor,
 }
 
 pub struct PagePolicy;

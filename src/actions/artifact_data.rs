@@ -1,4 +1,4 @@
-//! What HTML artifacts remember: a part that everyone in the space shares, and one for each person that nobody
+//! What HTML artifacts remember: a part that everyone in the space and its guests share, and one for each person that nobody
 //! else gets to see. It belongs to the artifact and not to one of its versions, so it outlives those.
 
 use std::collections::{BTreeMap, HashMap, HashSet};
@@ -8,7 +8,7 @@ use laravel::model::{create, update};
 use serde::Serialize;
 use serde::de::IgnoredAny;
 
-use crate::models::{ArtifactEntry, Nano, Page, PageKind, Person};
+use crate::models::{ArtifactEntry, Nano, Page, PageGuest, PageKind, Person, User};
 use crate::services::feed::{Audience, Feed, FeedEvent};
 
 /// How long a key may be, and what one value may take.
@@ -24,8 +24,35 @@ pub const MAX_CHANGES: usize = 100;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Part {
     Shared,
-    /// Only ever for someone signed in, about themselves.
-    Own(Person),
+    /// Only ever for someone about themselves.
+    Own(Owner),
+}
+
+/// Who has a part of their own: someone signed in, or a guest whose browser holds their token. Never anyone
+/// that a request, a run or a nano names.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Owner {
+    Person(Person),
+    /// The id of a `PageGuest`.
+    Guest(u64),
+}
+
+impl From<Person> for Owner {
+    fn from(person: Person) -> Self {
+        Self::Person(person)
+    }
+}
+
+impl From<&User> for Owner {
+    fn from(user: &User) -> Self {
+        Self::Person(user.into())
+    }
+}
+
+impl From<&PageGuest> for Owner {
+    fn from(guest: &PageGuest) -> Self {
+        Self::Guest(guest.id)
+    }
 }
 
 /// What to do with one entry.
@@ -92,7 +119,7 @@ pub struct Data {
 }
 
 /// Only HTML has any.
-pub async fn load(page: &Page, person: impl Into<Person>) -> laravel::Result<Option<Data>> {
+pub async fn load(page: &Page, owner: impl Into<Owner>) -> laravel::Result<Option<Data>> {
     if page.kind != PageKind::Html {
         return Ok(None);
     }
@@ -102,7 +129,7 @@ pub async fn load(page: &Page, person: impl Into<Person>) -> laravel::Result<Opt
     Ok(Some(Data {
         page: page.id,
         shared: entries(page, Part::Shared).await?,
-        mine: entries(page, Part::Own(person.into())).await?,
+        mine: entries(page, Part::Own(owner.into())).await?,
         as_of,
     }))
 }
@@ -178,11 +205,12 @@ pub async fn save(page: &Page, part: Part, changes: Vec<Change>) -> laravel::Res
                     version
                 }
                 (None, Some(value)) => {
-                    let user_id = part.user_id();
+                    let (user_id, guest_id) = part.ids();
                     // Above any it had before it was deleted...
                     create!(ArtifactEntry {
                         page_id: page.id,
                         user_id,
+                        guest_id,
                         key,
                         value,
                         version: now,
@@ -242,10 +270,12 @@ pub async fn forget(person: Person, space_id: u64) -> laravel::Result<()> {
 }
 
 impl Part {
-    fn user_id(self) -> Option<u64> {
+    /// The user and the guest it's for.
+    fn ids(self) -> (Option<u64>, Option<u64>) {
         match self {
-            Self::Shared => None,
-            Self::Own(person) => Some(person.id()),
+            Self::Shared => (None, None),
+            Self::Own(Owner::Person(person)) => (Some(person.id()), None),
+            Self::Own(Owner::Guest(id)) => (None, Some(id)),
         }
     }
 }
@@ -254,8 +284,11 @@ fn query(page: &Page, part: Part) -> db::Builder<ArtifactEntry> {
     let query = ArtifactEntry::query().filter(ArtifactEntry::page_id.eq(page.id));
 
     match part {
-        Part::Shared => query.filter(ArtifactEntry::user_id.is_null()),
-        Part::Own(person) => query.filter(ArtifactEntry::user_id.eq(person.id())),
+        Part::Shared => query
+            .filter(ArtifactEntry::user_id.is_null())
+            .filter(ArtifactEntry::guest_id.is_null()),
+        Part::Own(Owner::Person(person)) => query.filter(ArtifactEntry::user_id.eq(person.id())),
+        Part::Own(Owner::Guest(id)) => query.filter(ArtifactEntry::guest_id.eq(id)),
     }
 }
 
@@ -309,12 +342,19 @@ const fn size(key: &str, value: &str) -> usize {
 async fn announce(page: &Page, part: Part) -> laravel::Result<()> {
     let audience = match part {
         Part::Shared => Audience::Space(Nano::find_or_fail(page.nano_id).await?.space_id),
-        Part::Own(person) => Audience::Person(person),
+        Part::Own(Owner::Person(person)) => Audience::Person(person),
+        Part::Own(Owner::Guest(id)) => Audience::Guest(id),
     };
 
-    laravel::resolve::<Feed>()
-        .await?
-        .publish(audience, FeedEvent::ArtifactDataChanged { page_id: page.id });
+    let page_id = page.id;
 
-    Ok(())
+    // A guest's change is part of a longer transaction...
+    db::after_commit(async move || {
+        laravel::resolve::<Feed>()
+            .await?
+            .publish(audience, FeedEvent::ArtifactDataChanged { page_id });
+
+        Ok(())
+    })
+    .await
 }

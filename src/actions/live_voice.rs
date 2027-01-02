@@ -706,7 +706,7 @@ impl Desk {
             .filter(Run::id.ge(work.id))
             .filter(Run::exchange_id.is_null())
             .filter(Run::group_id.is_null())
-            .filter(Run::subagent_id.is_null())
+            .filter(Run::nanos_own())
             .order_by(Run::id.asc())
             .get()
             .await?;

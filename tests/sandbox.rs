@@ -1773,6 +1773,8 @@ perl /tmp/pages.pl >/dev/null 2>&1 &"#;
         computers: Default::default(),
         awaits_takeover: false,
         offline: false,
+        for_guest: false,
+        with_guests: Default::default(),
     };
 
     sandbox.run(&name, PAGES).await?;

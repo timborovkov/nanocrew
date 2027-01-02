@@ -396,6 +396,21 @@ async function openMemory(data?: ArtifactData, canSave = data !== undefined) {
     };
 }
 
+test('an artifact knows who looks at it, and only that', async () => {
+    type Window = { nanocrew: { me: unknown } };
+    const mia = { name: 'Mia', role: 'participant', id: 7 };
+    const frame = await openFrame({ me: mia });
+    const { nanocrew } = frame.window as unknown as Window;
+    expect(nanocrew.me).toEqual({ name: 'Mia', role: 'participant' });
+
+    frame.tell({ me: { name: 'Mia', role: 'viewer' } });
+    expect(nanocrew.me).toEqual({ name: 'Mia', role: 'viewer' });
+
+    // With a public link, nobody is known...
+    const open = await openFrame();
+    expect((open.window as unknown as Window).nanocrew.me).toBeNull();
+});
+
 /** What a promise was refused with, by name. */
 const refusal = (promise: Promise<unknown>) =>
     promise.then(

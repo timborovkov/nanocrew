@@ -7,7 +7,8 @@ use serde_json::{Value, json};
 use super::images::inline;
 use crate::actions::drawings;
 use crate::actions::{
-    self, artifact_comments, artifact_data, artifact_problems, libraries, page_links, page_lists, pages, spaces,
+    self, artifact_comments, artifact_data, artifact_problems, guests, libraries, page_links, page_lists, page_nanos,
+    pages, spaces,
 };
 use crate::models::{Nano, Page, PageKind, PagePicture, PagePolicy, PageRevision, User};
 
@@ -52,6 +53,15 @@ pub async fn open(user: &User, page: &Page, shown: &PageRevision) -> laravel::Re
             "revision": page.shared_revision,
         })
     });
+    let from_outside = match may_manage {
+        true => Some(guests::shared(page, user).await?),
+        false => None,
+    };
+
+    let nanos = match may_manage {
+        true => Some(page_nanos::cards(page).await?),
+        false => None,
+    };
 
     Ok(Opened {
         page: json!({
@@ -62,19 +72,29 @@ pub async fn open(user: &User, page: &Page, shown: &PageRevision) -> laravel::Re
             "pinned": page.pinned,
             "revision": page.revision,
             "link": link,
+            "has_guests": guests::has_any(page.id).await?,
+            "from_outside": from_outside,
+            // Whether what someone says about it now is for people outside too...
+            "guests_read": guests::is_open(page.id).await?,
+            "nanos": nanos,
         }),
-        shown: json!({
-            "number": shown.number,
-            "saved_at": shown.created_at,
-            "blocks": shown.blocks.0,
-            "source": shown.source,
-            "inlined": pages::inlined(shown).await?,
-            "misses_libraries": libraries::are_missing(page.kind, shown).await?,
-            "can_show": can_show(page.kind, shown),
-        }),
+        shown: content(page, shown).await?,
         versions: pages::versions(page).await?,
         may_manage,
     })
+}
+
+/// What there is to see of one version.
+pub async fn content(page: &Page, shown: &PageRevision) -> laravel::Result<Value> {
+    Ok(json!({
+        "number": shown.number,
+        "saved_at": shown.created_at,
+        "blocks": shown.blocks.0,
+        "source": shown.source,
+        "inlined": pages::inlined(shown).await?,
+        "misses_libraries": libraries::are_missing(page.kind, shown).await?,
+        "can_show": can_show(page.kind, shown),
+    }))
 }
 
 /// Whether a browser can show it. Some drawings would freeze it.
@@ -143,7 +163,7 @@ pub async fn show(
             mayManage => may_manage,
             isShared => spaces::is_shared(nano.space_id).await?,
             skills => actions::skills::choices(std::slice::from_ref(&nano), &user).await?,
-            pages => pages::list(nano.id, &carded).await?,
+            pages => pages::list(&nano, &carded).await?,
         },
     ))
 }

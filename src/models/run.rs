@@ -57,6 +57,9 @@ pub struct Run {
     pub group_id: Option<u64>,
     /// The nano's subagent that does this, or None for the nano itself.
     pub subagent_id: Option<u64>,
+    /// The `PageGuest` who wrote to the nano, or None for everyone else. It's in a conversation of theirs, and
+    /// the run is for whoever invited them. See `actions::guest_chats`.
+    pub guest_id: Option<u64>,
     /// The message in the group that asked for it.
     pub group_message_id: Option<u64>,
     /// Whether the nano may answer that it has nothing to say: it can leave a group's message to the others,
@@ -227,7 +230,33 @@ impl Run {
 
     /// Where people see it. What a subagent does shows in the chat it was started in.
     pub fn chat(&self) -> ChatId {
-        ChatId::shared(self.nano_id, self.group_id)
+        self.guest_id
+            .map_or_else(|| ChatId::shared(self.nano_id, self.group_id), ChatId::Guest)
+    }
+
+    /// Whether the nano itself does it, for the people of its space: no subagent, and nothing for a guest.
+    pub fn is_nanos_own(&self) -> bool {
+        self.subagent_id.is_none() && self.guest_id.is_none()
+    }
+
+    /// The same, for all runs in a query.
+    pub fn nanos_own() -> db::Condition {
+        Self::subagent_id.is_null() & Self::guest_id.is_null()
+    }
+
+    /// Whether it's in the nano's own chat.
+    pub fn is_in_own_chat(&self) -> bool {
+        self.conversation() == ChatId::Nano(self.nano_id)
+    }
+
+    /// The runs of one conversation of a nano. Filter by the nano too.
+    pub fn in_conversation(chat: ChatId) -> db::Condition {
+        match chat {
+            ChatId::Nano(_) => Self::group_id.is_null() & Self::nanos_own(),
+            ChatId::Group(id) => Self::group_id.eq(id) & Self::nanos_own(),
+            ChatId::Subagent(id) => Self::subagent_id.eq(id),
+            ChatId::Guest(id) => Self::guest_id.eq(id),
+        }
     }
 
     /// Whose conversation it's in. Only what the nano does itself is in the chat's.
@@ -257,12 +286,14 @@ pub enum Wait {
     Late,
 }
 
-/// Where a run's words are: the nano's own chat, its part in a group, or one of its subagents.
+/// Where a run's words are: the nano's own chat, its part in a group, one of its subagents, or what it says to a
+/// guest.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum ChatId {
     Nano(u64),
     Group(u64),
     Subagent(u64),
+    Guest(u64),
 }
 
 impl ChatId {
@@ -278,6 +309,8 @@ impl ChatId {
             Self::Nano(id) => format!("/nanos/{id}"),
             Self::Group(id) => format!("/groups/{id}"),
             Self::Subagent(_) => "/".to_owned(),
+            // For whoever invited them...
+            Self::Guest(id) => format!("/guests/{id}"),
         }
     }
 }
@@ -302,6 +335,9 @@ pub enum Trigger {
     Sms,
     /// Someone sent what an HTML artifact had put together. They saw it and pressed Send, but the artifact wrote it.
     Artifact,
+    /// A guest from outside the space wrote to the nano about the one artifact they have. It's in a conversation
+    /// of its own, where the nano has nothing but that artifact. See `actions::guest_chats`.
+    Guest,
     /// Another nano asked for something.
     Request,
     /// Another nano answered.
@@ -360,6 +396,7 @@ impl Trigger {
             | Self::Inbox
             | Self::Sms
             | Self::Artifact
+            | Self::Guest
             | Self::Mention
             | Self::Request
             | Self::Answer
@@ -379,7 +416,14 @@ impl Trigger {
     /// depends on who sent it, say so with `marks::give` instead.
     pub fn brings_outside(self) -> bool {
         match self {
-            Self::Mail | Self::Inbox | Self::Sms | Self::Artifact | Self::Meeting | Self::Call | Self::Command => true,
+            Self::Mail
+            | Self::Inbox
+            | Self::Sms
+            | Self::Artifact
+            | Self::Guest
+            | Self::Meeting
+            | Self::Call
+            | Self::Command => true,
             Self::Message
             | Self::Recovery
             | Self::Group

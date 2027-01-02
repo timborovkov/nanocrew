@@ -35,7 +35,7 @@ export default function ApprovalItem({ approval, services }: Props) {
                     <h2 id={`${id}-title`} className="text-body font-medium">
                         <Link
                             href={chatOf(approval)}
-                            aria-label={`${nano.name}, open the chat`}
+                            aria-label={`${nano.name}, open the ${approval.guest ? 'artifact' : 'chat'}`}
                             className="rounded-sm outline-none wrap-anywhere hover:underline focus-visible:ring-2 focus-visible:ring-ring"
                         >
                             {nano.name}

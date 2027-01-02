@@ -157,7 +157,7 @@ pub async fn hear(run: &mut Run, nano: &Nano, goal: &Goal) -> laravel::Result<()
 
 /// Whether a run is part of what goes on between a nano and its person in its own chat.
 fn is_theirs(run: &Run) -> bool {
-    run.conversation() == ChatId::Nano(run.nano_id)
+    run.is_in_own_chat()
         && run.exchange_id.is_none()
         && !matches!(
             run.trigger,

@@ -67,7 +67,7 @@ impl QueuedMessagePolicy {
         let space_id = match message.chat() {
             Some(ChatId::Nano(id)) => Nano::find_or_fail(id).await?.space_id,
             Some(ChatId::Group(id)) => Group::find_or_fail(id).await?.space_id,
-            Some(ChatId::Subagent(_)) | None => return Ok(Access::deny_as_not_found()),
+            Some(ChatId::Subagent(_) | ChatId::Guest(_)) | None => return Ok(Access::deny_as_not_found()),
         };
 
         for_members(user, space_id).await

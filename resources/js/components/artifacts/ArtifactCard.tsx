@@ -83,6 +83,7 @@ export default function ArtifactCard({ id, made }: Props) {
                         <ArtifactLink
                             {...opens}
                             id={id}
+                            isOthers={page.is_others}
                             aria-label={`Open ${title}`}
                             className="rounded-sm text-link underline underline-offset-3 outline-none hover:decoration-2 focus-visible:ring-2 focus-visible:ring-ring"
                         >
@@ -103,6 +104,7 @@ export default function ArtifactCard({ id, made }: Props) {
                     <ArtifactLink
                         {...opens}
                         id={id}
+                        isOthers={page.is_others}
                         aria-label={`Open ${title}`}
                         className={buttonVariants({ variant: 'secondary', size: 'sm' })}
                     >

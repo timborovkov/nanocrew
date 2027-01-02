@@ -9,19 +9,19 @@ use app::actions::{groups, invites, lists, members, readings, spaces, tasks, voi
 use app::ai::nano_agent::NanoAgent;
 use app::models::{
     ApprovalRule, Block, CallStatus, Can, ChatAccount, ChatApp, ChatKind, Choice, CodingSession, CodingWorkplace,
-    Effect, FieldKind, Goal, GroupMessage, IncomingMail, MailAccount, McpServer, Meeting, MeetingService,
-    MeetingStatus, Memory, ModelConnection, Nano, NanoPicture, OwnComputer, Page, PagePicture, PageRevision, Passkey,
-    Pause, PaymentCard, PhoneCall, Platform, Provider, PushSubscription, Question, QueuedMessage, Recording,
-    RecordsPart, RecordsView, RegisteredApp, Routine, RuleKind, Run, SavedLogin, Screenshot, SharedFile, Skill,
-    SpaceInvite, SpaceMember, SsoAccount, SsoSetting, Subagent, TaskChange, TaskPart, TaskStatus, TelegramAccount,
-    Tidying, Trigger, Upload, User, WaitingMail,
+    Effect, FieldKind, Goal, GroupMessage, GuestLink, GuestRole, IncomingMail, MailAccount, McpServer, Meeting,
+    MeetingService, MeetingStatus, Memory, ModelConnection, Nano, NanoPicture, OwnComputer, Page, PageGuest, PageKind,
+    PagePicture, PageRevision, Passkey, Pause, PaymentCard, PhoneCall, Platform, Provider, PushSubscription, Question,
+    QueuedMessage, Recording, RecordsPart, RecordsView, RegisteredApp, Routine, RuleKind, Run, SavedLogin, Screenshot,
+    SharedFile, Skill, SpaceInvite, SpaceMember, SsoAccount, SsoSetting, Subagent, TaskChange, TaskPart, TaskStatus,
+    TelegramAccount, Tidying, Trigger, Upload, User, WaitingMail,
 };
 use app::services::calls::talk::Line;
 use app::services::sandbox::{Sandbox, ScreenOf};
 use app::testing::join;
 use laravel::ai::Agent;
 use laravel::db::Json;
-use laravel::model::create;
+use laravel::model::{create, update};
 use laravel::storage;
 use laravel::testing::TestResponse;
 use laravel::testing::prelude::*;
@@ -29,7 +29,7 @@ use serde_json::Value;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Who {
-    /// Not about anyone's things: a guest may come too.
+    /// Not about anyone's things: whoever isn't signed in may come too.
     Anyone,
     /// Someone's own page or their own new thing, so it names nobody else's.
     SignedIn,
@@ -47,6 +47,14 @@ enum Who {
     TheirsInSight,
     /// The one it's about and the owners.
     TheirsOrOwners,
+    /// People without an account who joined this artifact. Nobody else, not even its space's owners.
+    Guests,
+    /// Those of them who may use it, and not only look.
+    Participants,
+    /// Those of them who may also change what it is.
+    Editors,
+    /// Those of them who decide about the others too.
+    Admins,
 }
 use Who::*;
 
@@ -204,6 +212,36 @@ const ROUTES: &[(&str, Who)] = &[
     ("PUT /pages/{page}/sheet", MakerOrOwners),
     ("PUT /pages/{page}/link", MakerOrOwners),
     ("DELETE /pages/{page}/link", MakerOrOwners),
+    ("POST /pages/{page}/guest-links", MakerOrOwners),
+    ("DELETE /guest-links/{guest_link}", MakerOrOwners),
+    ("PUT /pages/{page}/guest-limit", MakerOrOwners),
+    ("PUT /pages/{page}/nanos/{other}", MakerOrOwners),
+    ("PATCH /guests/{page_guest}", MakerOrOwners),
+    ("DELETE /guests/{page_guest}", MakerOrOwners),
+    ("GET /guests/{page_guest}/chat", Theirs),
+    ("POST /guests/{page_guest}/chat", MakerOrOwners),
+    ("DELETE /guests/{page_guest}/chat", Theirs),
+    ("GET /guest/{page}/join", Anyone),
+    ("POST /guest/{page}/join", Anyone),
+    ("POST /guest/{page}", Anyone),
+    ("GET /guest/{page}", Guests),
+    ("DELETE /guest/{page}", Guests),
+    ("GET /guest/{page}/pictures/{picture}", Guests),
+    ("GET /guest/{page}/feed", Guests),
+    ("PUT /guest/{page}/data", Participants),
+    ("POST /guest/{page}/messages", Participants),
+    ("DELETE /guest/{page}/messages", Participants),
+    ("POST /guest/{page}/versions", Editors),
+    ("PUT /guest/{page}/sheet", Editors),
+    ("POST /guest/{page}/comments", Participants),
+    ("PATCH /guest/{page}/comments/{comment}", Participants),
+    ("DELETE /guest/{page}/comments/{comment}", Participants),
+    ("POST /guest/{page}/comment-requests", Editors),
+    ("POST /guest/{page}/links", Admins),
+    ("DELETE /guest/{page}/links/{link}", Admins),
+    ("PATCH /guest/{page}/guests/{guest}", Admins),
+    ("DELETE /guest/{page}/guests/{guest}", Admins),
+    ("DELETE /guest/{page}/artifact", Admins),
     ("GET /p/frame", Anyone),
     ("GET /p/{key}", Anyone),
     ("GET /p/{key}/pictures/{picture}", Anyone),
@@ -415,7 +453,16 @@ const ROUTES: &[(&str, Who)] = &[
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Visitor {
-    Guest,
+    /// Isn't signed in.
+    Stranger,
+    /// Isn't signed in either, and joined the artifact as a guest who can only look.
+    Viewer,
+    /// The same, and may use it.
+    Participant,
+    /// The same, and may also have it changed.
+    Editor,
+    /// The same, and may also decide about the other guests.
+    Admin,
     Outsider,
     /// Was in the space, and was removed.
     Former,
@@ -425,8 +472,29 @@ enum Visitor {
     Owner,
 }
 
-const VISITORS: [Visitor; 6] = [
-    Visitor::Guest,
+impl Visitor {
+    /// What they may do as a guest, if they are one.
+    fn role(self) -> Option<GuestRole> {
+        match self {
+            Self::Viewer => Some(GuestRole::Viewer),
+            Self::Participant => Some(GuestRole::Participant),
+            Self::Editor => Some(GuestRole::Editor),
+            Self::Admin => Some(GuestRole::Admin),
+            _ => None,
+        }
+    }
+
+    fn has_account(self) -> bool {
+        self != Self::Stranger && self.role().is_none()
+    }
+}
+
+const VISITORS: [Visitor; 10] = [
+    Visitor::Stranger,
+    Visitor::Viewer,
+    Visitor::Participant,
+    Visitor::Editor,
+    Visitor::Admin,
     Visitor::Outsider,
     Visitor::Former,
     Visitor::Member,
@@ -456,6 +524,8 @@ struct World {
     reading: String,
     /// A file that the nano gave in its own chat.
     given: u64,
+    /// What each guest said about the artifact, if they could.
+    remarks: Vec<(GuestRole, u64)>,
     ids: Vec<(&'static str, u64)>,
 }
 
@@ -651,7 +721,7 @@ impl World {
             values: [("f1".to_owned(), "Private tea".to_owned())].into(),
         };
         let records = lists::save(&list, &holder, vec![entry]).await?.expect("a record");
-        let page = create!(Page {
+        let mut page = create!(Page {
             nano: &nano,
             title: "Sales",
             revision: 1,
@@ -687,6 +757,40 @@ impl World {
             image: vec![1_u8],
         })
         .await?;
+        let guest_link = create!(GuestLink {
+            page_id: page.id,
+            invited_by: holder.id,
+            role: GuestRole::Viewer,
+            token_hash: invites::hash(format!("link {}", page.id)),
+        })
+        .await?;
+        let mut viewer = guest(&page, GuestRole::Viewer).await?;
+        update!(viewer {
+            invited_by: Some(holder.id)
+        })
+        .await?;
+        // They only ever see what's said from then on...
+        update!(page {
+            comments_since: Some(0)
+        })
+        .await?;
+        let mut remarks = Vec::new();
+
+        for role in [GuestRole::Participant, GuestRole::Editor, GuestRole::Admin] {
+            let mut writer = guest(&page, role).await?;
+            // Or an admin could let nobody write...
+            update!(writer {
+                invited_by: Some(holder.id)
+            })
+            .await?;
+            let said = Said {
+                text: "A remark for guests",
+                revision: 1,
+                ..Said::default()
+            };
+            let remark = artifact_comments::add(&page, &writer, said).await?.expect("a comment");
+            remarks.push((role, remark.id));
+        }
         let task = tasks::add(space.id, &holder, "Private task", TaskStatus::Todo, None, None)
             .await?
             .expect("a task");
@@ -921,6 +1025,7 @@ impl World {
             picture: format!("{PICTURE}{}", page.id),
             reading,
             given: given_file.id,
+            remarks,
             ids: vec![
                 ("{nano}", nano.id),
                 ("{group}", group.id),
@@ -936,6 +1041,11 @@ impl World {
                 ("{screenshot}", screenshot.id),
                 ("{recording}", recording.id),
                 ("{page}", page.id),
+                ("{guest_link}", guest_link.id),
+                ("{page_guest}", viewer.id),
+                ("{link}", guest_link.id),
+                ("{guest}", viewer.id),
+                ("{other}", other.id),
                 ("{list}", list.id),
                 ("{record}", records[0].id),
                 ("{task}", task.id),
@@ -967,7 +1077,7 @@ impl World {
 
     async fn visit(&self, app: &Application, route: &str, visitor: Visitor) -> TestResponse {
         let person = match visitor {
-            Visitor::Guest => None,
+            Visitor::Stranger | Visitor::Viewer | Visitor::Participant | Visitor::Editor | Visitor::Admin => None,
             Visitor::Outsider => Some(&self.outsider),
             Visitor::Former => Some(&self.former),
             Visitor::Member => Some(&self.member),
@@ -975,12 +1085,21 @@ impl World {
             Visitor::Owner => Some(&self.owner),
         };
 
-        self.ask(app, route, person).await
+        self.ask(app, route, person, visitor.role()).await
     }
 
-    async fn ask(&self, app: &Application, route: &str, person: Option<&User>) -> TestResponse {
+    async fn ask(
+        &self,
+        app: &Application,
+        route: &str,
+        person: Option<&User>,
+        guest: Option<GuestRole>,
+    ) -> TestResponse {
         let (method, path) = route.split_once(' ').expect("a method and a path");
         let path = path.replace("given/{shared_file}", &format!("given/{}", self.given));
+        // Each of them only takes away their own...
+        let own = self.remarks.iter().find(|(role, _)| Some(*role) == guest);
+        let path = path.replace("{comment}", &own.unwrap_or(&self.remarks[0]).1.to_string());
         let path = self
             .ids
             .iter()
@@ -1010,6 +1129,11 @@ impl World {
             Some(person) => request.acting_as(person),
             None => request,
         };
+        let page = self.ids.iter().find(|(name, _)| *name == "{page}").expect("a page").1;
+        let request = match guest {
+            Some(role) => request.cookie("guest", token(page, role)),
+            None => request,
+        };
 
         match route {
             // Only our own pages may open one. This still isn't a WebSocket, so it ends there...
@@ -1023,6 +1147,31 @@ impl World {
 
                 request.json(record).await
             }
+            "PATCH /guests/{page_guest}" => request.json(json!({ "role": "viewer" })).await,
+            "PUT /guest/{page}/data" => {
+                let change = json!({ "key": "votes", "value": "1" });
+
+                request.json(json!({ "scope": "mine", "changes": [change] })).await
+            }
+            "PUT /pages/{page}/nanos/{other}" | "POST /guest/{page}/links" | "PATCH /guest/{page}/guests/{guest}" => {
+                request.json(json!({ "role": "participant" })).await
+            }
+            "POST /guest/{page}/comments" => request.json(json!({ "text": "Hi" })).await,
+            "PATCH /guest/{page}/comments/{comment}" => request.json(json!({ "done": true })).await,
+            "PUT /pages/{page}/guest-limit" => request.json(json!({ "messages_a_day": 5 })).await,
+            "POST /guest/{page}/messages" => request.json(json!({ "text": "Hi" })).await,
+            "POST /guest/{page}/versions" => request.json(json!({ "revision": 1 })).await,
+            "PUT /guest/{page}/sheet" => {
+                // The one they share is HTML, which has no cells...
+                Page::query()
+                    .filter(Page::id.eq(page))
+                    .update()
+                    .kind(PageKind::Sheet)
+                    .await
+                    .expect("a sheet");
+
+                request.json(json!({ "revision": 1, "source": "a,b" })).await
+            }
             _ if path.starts_with("/tasks/") => request.json(json!({ "version": 1 })).await,
             _ if method == "GET" => request.await,
             _ => request.json(json!({})).await,
@@ -1030,11 +1179,31 @@ impl World {
     }
 }
 
+/// What the browser of a guest holds.
+fn token(page_id: u64, role: GuestRole) -> String {
+    format!("{role:?} of {page_id}")
+}
+
+async fn guest(page: &Page, role: GuestRole) -> laravel::Result<PageGuest> {
+    create!(PageGuest {
+        page_id: page.id,
+        name: "Mia",
+        role: role,
+        token_hash: invites::hash(token(page.id, role)),
+        last_seen_at: laravel::now(),
+    })
+    .await
+}
+
 /// Whether a route lets a visitor in, and if not, whether it may say what's there.
 fn may(who: Who, visitor: Visitor) -> bool {
     match (who, visitor) {
         (Anyone, _) => true,
-        (_, Visitor::Guest) => false,
+        (Guests, visitor) => visitor.role().is_some(),
+        (Participants, visitor) => visitor.role() >= Some(GuestRole::Participant),
+        (Editors, visitor) => visitor.role() >= Some(GuestRole::Editor),
+        (Admins, visitor) => visitor.role() == Some(GuestRole::Admin),
+        (_, visitor) if !visitor.has_account() => false,
         (SignedIn, _) => true,
         (_, Visitor::Outsider | Visitor::Former) => false,
         (Members, _) => true,
@@ -1102,9 +1271,11 @@ async fn try_routes(app: &Application, part: usize) -> laravel::Result<()> {
         for visitor in VISITORS {
             let inside = may(*who, visitor);
 
-            // These don't end for someone who gets in. What they do is tested in `spaces.rs` and
-            // `notifications.rs`...
-            if *route == "GET /feed" && visitor != Visitor::Guest || route.ends_with("/watch") && inside {
+            // These don't end for someone who gets in. What they do is tested in `spaces.rs`,
+            // `notifications.rs` and `guests.rs`...
+            if *route == "GET /feed" && visitor.has_account()
+                || (route.ends_with("/watch") || *route == "GET /guest/{page}/feed") && inside
+            {
                 continue;
             }
 
@@ -1117,7 +1288,12 @@ async fn try_routes(app: &Application, part: usize) -> laravel::Result<()> {
                 // Closed, or without what it takes. That's for everyone alike...
                 _ if *who == Anyone => status != 500,
                 _ if inside => !matches!(status, 401 | 403 | 404 | 500),
-                Visitor::Guest => status == 401 || answer.header("location").is_some_and(|to| to.ends_with("/login")),
+                visitor if matches!(who, Guests | Participants | Editors | Admins) => {
+                    status == if visitor.role().is_some() { 403 } else { 404 }
+                }
+                visitor if !visitor.has_account() => {
+                    status == 401 || answer.header("location").is_some_and(|to| to.ends_with("/login"))
+                }
                 Visitor::Member | Visitor::Owner if matches!(who, TheirsInSight | MakerOrOwners) => status == 403,
                 _ => status == 404,
             };
@@ -1153,7 +1329,7 @@ async fn whoever_runs_the_install_gets_in(app: Application) -> laravel::Result<(
     let mut wrong = Vec::new();
 
     for (route, _) in ROUTES.iter().filter(|(_, who)| *who == Installer) {
-        let status = world.ask(&app, route, Some(&first)).await.status().as_u16();
+        let status = world.ask(&app, route, Some(&first), None).await.status().as_u16();
 
         // Some lack what it takes, such as a key, but nobody was turned away...
         if !matches!(status, 200 | 302 | 303 | 422) {

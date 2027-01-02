@@ -18,7 +18,7 @@ use crate::actions::skills::{self, Contents, read_name};
 use crate::actions::transcripts::{self, Transcript};
 use crate::actions::waiting::{self, Elsewhere, Moved};
 use crate::actions::{
-    coding_sessions, connections, delegation, edited_calls, keychain, list_changes, managing, nano_choices,
+    coding_sessions, connections, delegation, edited_calls, guests, keychain, list_changes, managing, nano_choices,
     own_commands, pages, payments, people, questions, spaces, tailnets, unread_tools, uploads, web_pages, web_search,
     workplaces,
 };
@@ -596,6 +596,8 @@ async fn standing(nano: &Nano, person: Person, run_id: Option<u64>) -> laravel::
         outside: others || has_outside_content_in(&nano, &transcript).await?,
         others: others || spaces::has_been_shared(nano.space_id).await?,
         in_public: run.as_ref().is_some_and(|run| run.among_others),
+        for_guest: run.as_ref().is_some_and(|run| run.guest_id.is_some()),
+        with_guests: guests::open_in(nano.space_id).await?,
         connected: connected_tools(&nano, person, run.as_ref()).await?,
         // Its browser is everyone's here, so it could be signed in as any of them...
         own_sites: own_sites::of(&spaces::member_ids(nano.space_id).await?),
@@ -799,8 +801,8 @@ pub fn runs_in_sight(nano: &Nano, transcript: &Transcript, until: Option<Timesta
     let group_id = match transcript.chat() {
         ChatId::Nano(_) => None,
         ChatId::Group(id) => Some(id),
-        ChatId::Subagent(id) => {
-            return runs.filter(Run::subagent_id.eq(id)).filter(db::raw!(
+        chat @ (ChatId::Subagent(_) | ChatId::Guest(_)) => {
+            return runs.filter(Run::in_conversation(chat)).filter(db::raw!(
                 "(status IN ('running', 'waiting') OR prompt_saved AND updated_at >= {oldest})"
             ));
         }
@@ -808,12 +810,12 @@ pub fn runs_in_sight(nano: &Nano, transcript: &Transcript, until: Option<Timesta
 
     // A routine's run counts for as long as the nano sees it, which `shows_outside` knows. Written as
     // two lists, because each has an index and a nano can have a very long past...
-    runs.filter(Run::subagent_id.is_null()).filter(db::raw!(
+    runs.filter(Run::nanos_own()).filter(db::raw!(
         "runs.id IN (
-            SELECT id FROM runs WHERE nano_id = {nano_id} AND group_id IS {group_id}
+            SELECT id FROM runs WHERE nano_id = {nano_id} AND group_id IS {group_id} AND guest_id IS NULL
             AND status IN ('running', 'waiting')
             UNION ALL
-            SELECT id FROM runs WHERE nano_id = {nano_id} AND group_id IS {group_id}
+            SELECT id FROM runs WHERE nano_id = {nano_id} AND group_id IS {group_id} AND guest_id IS NULL
             AND trigger <> 'routine' AND prompt_saved AND updated_at >= {oldest}
         )"
     ))
@@ -1118,6 +1120,11 @@ fn needs_owner(item: &Reviewed) -> bool {
 }
 
 async fn check(run: &Run, nano: &Nano, action: &Action<'_>, elsewhere: &[Elsewhere]) -> laravel::Result<Finding> {
+    // What a guest asks for is no reason for it, and nobody else wrote anything...
+    if run.guest_id.is_some() {
+        return Ok(Finding::Asked(None));
+    }
+
     let words = OwnerWords {
         described_by_others: !nano.is_in_words_of(run.into()),
         unanswered: elsewhere
@@ -1178,15 +1185,10 @@ async fn backup(run: &Run, nano: &Nano, silent: Option<&ChosenModel>) -> Option<
 /// from before. For work that a routine or another nano started, also what else there is to know about
 /// where it comes from.
 async fn owner_words(run: &Run) -> laravel::Result<OwnerWords> {
-    let here = match run.conversation() {
-        ChatId::Nano(_) => Run::group_id.is_null() & Run::subagent_id.is_null(),
-        ChatId::Group(id) => Run::group_id.eq(id) & Run::subagent_id.is_null(),
-        ChatId::Subagent(id) => Run::subagent_id.eq(id),
-    };
     // Only what they may have written, so whatever else goes on there doesn't push it out...
     let recent = Run::query()
         .filter(Run::nano_id.eq(run.nano_id))
-        .filter(here)
+        .filter(Run::in_conversation(run.conversation()))
         .filter(Run::trigger.is_in([Trigger::Message, Trigger::Group]))
         // What anyone else wrote is no reason to do something for this person...
         .filter(Run::user_id.eq(run.user_id))
@@ -2159,6 +2161,8 @@ mod tests {
                 outside: false,
                 others: false,
                 in_public: false,
+                for_guest: false,
+                with_guests: HashSet::new(),
                 connected: HashMap::new(),
                 own_sites: HashSet::new(),
                 awaits_takeover: false,

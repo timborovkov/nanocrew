@@ -265,7 +265,7 @@ async fn a_change_that_does_not_fit_saves_nothing(app: Application) -> laravel::
         (
             "change_artifact",
             json!({ "id": someone_elses.id, "revision": 1, "source": "x" }),
-            "only change what you made",
+            "you can only look at it",
         ),
         (
             "make_artifact",
@@ -333,7 +333,7 @@ async fn an_older_version_comes_back_where_it_was_open(app: Application) -> lara
     let wider = CUP.replace("h9", "h5");
     pages::change_source(
         &nano,
-        &Sandbox::fake(),
+        Some(&Sandbox::fake()),
         &page,
         1,
         None,
@@ -394,7 +394,7 @@ async fn what_came_from_outside_stays_marked(app: Application) -> laravel::Resul
     // What stays is still theirs. Only a whole new one isn't, until the old one comes back...
     pages::change_source(
         &nano,
-        &Sandbox::fake(),
+        Some(&Sandbox::fake()),
         &page,
         1,
         None,
@@ -406,7 +406,7 @@ async fn what_came_from_outside_stays_marked(app: Application) -> laravel::Resul
     let page = Page::find_or_fail(page.id).await?;
     pages::change_source(
         &nano,
-        &Sandbox::fake(),
+        Some(&Sandbox::fake()),
         &page,
         2,
         None,
@@ -589,7 +589,7 @@ async fn a_link_shows_only_what_was_shared(app: Application) -> laravel::Result<
     let link = share(&app, &user, &page, false).await?;
     let newer = pages::change_source(
         &nano,
-        &Sandbox::fake(),
+        Some(&Sandbox::fake()),
         &page,
         1,
         Some("New"),
@@ -1018,7 +1018,7 @@ async fn a_drawing_that_would_freeze_a_browser_is_never_shown(app: Application) 
     assert!(source(&cup).await?.starts_with("<?xml"));
     let more = [("</svg>", "<g id=\"b\"><use href=\"#b\"/></g></svg>")];
     assert!(
-        pages::change_source(&nano, &Sandbox::fake(), &cup, 1, None, edits(&more), false)
+        pages::change_source(&nano, Some(&Sandbox::fake()), &cup, 1, None, edits(&more), false)
             .await
             .is_err()
     );
@@ -1042,7 +1042,7 @@ async fn a_drawing_that_would_freeze_a_browser_is_never_shown(app: Application) 
     // One from a backup or from before wasn't counted when it was saved...
     pages::change_source(
         &nano,
-        &Sandbox::fake(),
+        Some(&Sandbox::fake()),
         &page,
         1,
         None,
@@ -1087,7 +1087,7 @@ async fn sources_take_up_only_so_much_room(app: Application) -> laravel::Result<
     for version in 1..30 {
         page = pages::change_source(
             &nano,
-            &Sandbox::fake(),
+            Some(&Sandbox::fake()),
             &page,
             page.revision,
             None,

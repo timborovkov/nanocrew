@@ -4,13 +4,13 @@ import type { FormEvent, KeyboardEvent } from 'react';
 import Problem from '@/components/Problem';
 import { Button } from '@/components/ui/button';
 import { addComment, keepDraft, MAX_COMMENT, readDraft } from '@/lib/comments';
-import type { Spot } from '@/lib/comments';
+import type { Place, Spot } from '@/lib/comments';
 import { cn } from '@/lib/utils';
 
 interface Props {
-    page: number;
-    /** The version on screen. */
-    revision: number;
+    place: Place;
+    /** The version on screen, for whoever may know. */
+    revision?: number;
     spot?: Spot;
     /** The comment it answers. */
     answers?: number;
@@ -24,7 +24,8 @@ interface Props {
 
 /** Where a comment or an answer is written. */
 export default function CommentForm(props: Props) {
-    const { page, revision, spot, answers, label, action, started = 0, onSaved } = props;
+    const { place, revision, spot, answers, label, action, started = 0, onSaved } = props;
+    const { page } = place;
     const [draft, setDraft] = useState(() => readDraft(page, answers));
     const [problem, setProblem] = useState<string>();
     const [isSaving, setSaving] = useState(false);
@@ -51,7 +52,7 @@ export default function CommentForm(props: Props) {
 
         setSaving(true);
         addComment(
-            page,
+            place,
             { ...draft, revision, spot, answers },
             {
                 onProblem: setProblem,

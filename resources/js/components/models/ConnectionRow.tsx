@@ -27,6 +27,33 @@ const EDIT: Partial<Record<Provider, string>> = {
     chat_gpt: 'Sign in again',
 };
 
+/** What it's called, and how its key is. */
+function About({ connection }: { connection: Connection }) {
+    return (
+        <>
+            <p className="flex items-center gap-2 text-body font-medium">
+                <span className="truncate">{connection.label}</span>
+                {connection.ended && <Badge variant="destructive">Stopped working</Badge>}
+            </p>
+            <p className="text-body-sm text-muted-foreground">
+                {keyText(connection)}
+                {connection.failing && !connection.ended && (
+                    <>
+                        {' · '}
+                        <span className="text-warning">Keeps failing</span>
+                    </>
+                )}
+                {connection.end && !connection.ended && (
+                    <>
+                        {' · '}
+                        <EndNote end={connection.end} />
+                    </>
+                )}
+            </p>
+        </>
+    );
+}
+
 /** One connected provider, with what you can do to it. */
 export default function ConnectionRow({ connection }: { connection: Connection }) {
     const [editing, setEditing] = useState(false);
@@ -61,25 +88,7 @@ export default function ConnectionRow({ connection }: { connection: Connection }
     return (
         <li className="flex flex-wrap items-center gap-x-4 gap-y-2 rounded-xl border p-3 pl-4">
             <div className="min-w-40 flex-1">
-                <p className="flex items-center gap-2 text-body font-medium">
-                    <span className="truncate">{connection.label}</span>
-                    {connection.ended && <Badge variant="destructive">Stopped working</Badge>}
-                </p>
-                <p className="text-body-sm text-muted-foreground">
-                    {keyText(connection)}
-                    {connection.failing && !connection.ended && (
-                        <>
-                            {' · '}
-                            <span className="text-warning">Keeps failing</span>
-                        </>
-                    )}
-                    {connection.end && !connection.ended && (
-                        <>
-                            {' · '}
-                            <EndNote end={connection.end} />
-                        </>
-                    )}
-                </p>
+                <About connection={connection} />
             </div>
             <div className="flex flex-wrap gap-1 max-sm:-ml-2.5">
                 {isChatGpt && (

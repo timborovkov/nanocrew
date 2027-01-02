@@ -34,7 +34,7 @@ pub async fn unread_nanos(space_id: u64, person: impl Into<Person>) -> laravel::
             ), '') > COALESCE(chat_reads.read_at, space_members.created_at)
             OR EXISTS (
                 SELECT 1 FROM runs
-                WHERE runs.user_id = {user_id} AND runs.nano_id = nanos.id AND runs.group_id IS NULL
+                WHERE runs.user_id = {user_id} AND runs.nano_id = nanos.id AND runs.group_id IS NULL AND runs.guest_id IS NULL
                     AND runs.news_at > COALESCE(chat_reads.read_at, space_members.created_at)
             )
         )"
@@ -74,7 +74,7 @@ pub async fn unread_groups(space_id: u64, person: impl Into<Person>) -> laravel:
 /// Whether a run ends with something for its person that no message says: it failed, or it left a question, a page or
 /// a picture without a word. Call it in the transaction that ends the run.
 pub async fn has_news(run: &Run, nano: &Nano, status: RunStatus, said: &str) -> laravel::Result<bool> {
-    if run.subagent_id.is_some() || run.trigger.looks_back() {
+    if !run.is_nanos_own() || run.trigger.looks_back() {
         return Ok(false);
     }
 
@@ -132,7 +132,7 @@ pub async fn read(chat: ChatId, space_id: u64, person: impl Into<Person>) -> lar
                 feed.person_changed(person);
             }
         }
-        ChatId::Subagent(_) => {}
+        ChatId::Subagent(_) | ChatId::Guest(_) => {}
     }
 
     Ok(())

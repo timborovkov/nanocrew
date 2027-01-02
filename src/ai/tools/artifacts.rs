@@ -4,11 +4,11 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use super::files::read_text;
-use super::pages::{find_own, saved};
+use super::pages::{find_for, saved};
 use crate::actions::sources::{self, Replacement, Rewrite, Source};
 use crate::actions::{artifact_problems, libraries, pages};
 use crate::ai::NanoAgent;
-use crate::models::{Page, PageKind};
+use crate::models::{NanoRole, Page, PageKind};
 use crate::services::sandbox::Sandbox;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Enum, ai::Schema)]
@@ -29,7 +29,7 @@ pub enum ArtifactKind {
     /// beside a chat, about 600 px wide.
     /// It can remember things, also after you change it. localStorage keeps text for each person alone, so use
     /// that for settings, a draft or a score of their own. nanocrew.mine keeps JSON for one person, and
-    /// nanocrew.shared for everyone in the space, such as votes or a list you all tick off. Both are there before
+    /// nanocrew.shared for everyone who has it, such as votes or a list you all tick off. Both are there before
     /// your scripts run: get(key) and all() answer at once, and set(key, value), remove(key) and
     /// update(key, old => new) return a promise. With several people, give each thing a key of its own, like
     /// task:12, instead of one big value, and change it with update, which starts again when someone else was
@@ -38,13 +38,21 @@ pub enum ArtifactKind {
     /// see nothing that's saved. nanocrew.canSave says whether it can save. There's room for 1,000 entries,
     /// 64 KB each and 512 KB together, for everyone and again for each person. Never put a secret in the shared
     /// part. You can read and change that part with read_artifact_data and save_artifact_data.
+    /// Your owner may let guests from outside the space use it too. nanocrew.me says who looks at it, as
+    /// {name, role}, so you can show each their own view: role is member, admin, editor, participant, or viewer, who sees
+    /// what's shared and can't save. It's null for people with a public link. Guests choose their own names, so two may
+    /// have the same. All of them can read everything shared, whatever you show, and all but a viewer can change it.
+    /// So hiding something there keeps nothing secret. What's in the shared part and in nanocrew.me.name can be
+    /// a stranger's. Show it with textContent, never with innerHTML or in an attribute that runs something, or
+    /// they could read what the artifact keeps for someone else.
     /// It can write to you too, for work that needs you, such as a button that asks you to plan the week they
     /// put together. nanocrew.send(text) shows them the text, and it only goes if they press Send there. Call it
     /// when they press something, never by itself. The text is all you get, up to 4,000 characters, so put in
     /// what you need to know, also from nanocrew.mine, and say what the artifact is for. It reaches you as data
     /// and not as their own words. The promise says true if they sent it and false if not, and it fails with
     /// Invalid, Waiting while another one shows, or ReadOnly, which is what people with a public link get.
-    /// nanocrew.canSend says whether it can write to you. Your answer comes in the chat, not in the artifact.
+    /// nanocrew.canSend says whether it can write to you. Your answer comes in the chat, not in the artifact. What
+    /// a guest sends is answered with nothing but this artifact, so say in the text all that's needed.
     Html,
     /// Something to read, in Markdown: a letter, a plan, an article. It's only text, so not for slides or
     /// anything that should look a certain way.
@@ -132,7 +140,7 @@ pub async fn make_artifact(
     with_problems(&page, with_note(saved(&page), note)).await
 }
 
-/// Change HTML, a document, a spreadsheet, code or a drawing of yours. Look at it first with look_at_page, unless you give a whole new one. The last
+/// Change HTML, a document, a spreadsheet, code or a drawing of yours, or one you may change. Look at it first with look_at_page, unless you give a whole new one. The last
 /// versions are kept, up to 50 of them or 5 MB, so your owner can go back. A picture that's saved with HTML
 /// is picture: and a key in its source. Leave that as it is to keep the picture, or write the path of another.
 #[ai::tool(sequential)]
@@ -156,9 +164,11 @@ pub async fn change_artifact(
     #[validate(min_length = 1, max_length = 1024)]
     file: Option<String>,
 ) -> laravel::Result<Value> {
-    agent.check(&call, "change_artifact", json!({ "file": file })).await?;
+    agent
+        .check(&call, "change_artifact", json!({ "id": id, "file": file }))
+        .await?;
 
-    let page = find_own(agent, id).await?;
+    let page = find_for(agent, id, NanoRole::Editor).await?;
 
     if page.kind == PageKind::Page {
         return Err(laravel::abort_with(422, "That's a page. Change it with change_page."));
@@ -184,7 +194,7 @@ pub async fn change_artifact(
     let outside = agent.gate.has_outside();
     let changed = pages::change_source(
         &agent.nano,
-        &sandbox,
+        Some(&sandbox),
         &page,
         revision,
         title.as_deref(),
@@ -258,7 +268,7 @@ fn with_note(mut saved: Value, note: Option<&str>) -> Value {
 }
 
 /// The mistakes in what's saved now. They have no words of the source, so also one from a file shows nothing of it.
-async fn with_problems(page: &Page, mut saved: Value) -> laravel::Result<Value> {
+pub(super) async fn with_problems(page: &Page, mut saved: Value) -> laravel::Result<Value> {
     if page.kind == PageKind::Html
         && let Some(source) = pages::latest(page).await?.source
         && let Some(problems) = artifact_problems::listed(&source, &[])

@@ -210,6 +210,42 @@ What people say about an artifact is in `artifact_comments`, each with the versi
 
 A nano hears of comments when it looks at the artifact, or when someone presses **Send to** it. That writes an ordinary message, which only has the artifact's number: a message counts as its sender's own words, and comments can be anyone's. `look_at_page` has the comments, and they count as outside content unless all are by the person the run is for. What's been shown to the artifact's own nano is marked as seen, so the button only offers what's new.
 
+Who wrote a comment is its `Author`: a `Byline` for someone inside or a nano, or a guest's number and name. What guests get is in `artifact_comments::for_guests`, for their page and for what the nano tells them alike. `pages.comments_since`, which an invite sets together with `guests_since`, says after which comment that starts, and an answer counts as what it's about. It leaves out the words a comment is about when guests can't have seen those: in a version from before, or in a list. It also leaves out what's around them in anything but a document or code, because whoever picked them doesn't see that it goes along. Guests don't hear whom a nano worked for when it answered, and those who can only look don't hear its name. Known limit: a comment from after the first invite keeps its words for all guests, also for one who joined later and can't open that version.
+
+### Guests
+
+People without an account can join one artifact (`actions::guests`). A guest is a `PageGuest` and never a `Person`: no policy lets one in. What they may do is their `GuestRole`.
+
+- A link is `/guest/{page}/join#{token}`. The page sends the token, so no log or referrer has it, and only hashes are saved. Until they say their name, the session keeps the hash. `join` counts the use in the same statement that checks whether the link still works, so two people can't take its last one.
+- Joining makes a new secret, in a cookie whose path is that one artifact. So whoever sent the link doesn't know it, and a guest of one artifact is a stranger to the next.
+- `know_guest` is the only way into everything under `/guest/{page}` but joining. It finds the guest by the cookie, and hands over a `Visit`. That's all those handlers work with, so they can't name another artifact or someone else's data. Anything else is a 404. Being signed in changes nothing there.
+- `Visit::save` reads the guest again in the transaction that saves, because they may have been removed or got another role while it was on its way.
+- A guest's page listens at `/guest/{page}/feed`, only while it can be seen. `guests::Following` lets through what's about their artifact and nothing else, and looks in the database as soon as guests changed, and every few seconds besides. So access ends at once, also when a deleted artifact or space took the guest with it. The page then asks again, and gets the 404.
+- A guest has up to five open lines (`services::guest_lines`), and a sixth ends the oldest. An event that something was saved goes on without a look in the database, because it only has the page ask again.
+- Removing someone ends the link they came by, and so does taking away what they may change. Otherwise it would let them in again as what they were.
+- An editor can open only versions from `pages.guests_since` on, which an invite sets while there are no guests and no links. So what it said while nobody from outside could open it stays in the space. `Visit::may_open` is the one place that says so, for what's shown, its pictures and what can be restored.
+- An admin works with a `Visit` too. Whatever they decide goes through `Visit::while_may`, which looks at their role in the same transaction. Both they and the space end in `add_link`, `give_role` and `take_out`, and a `Decider` says who pays: the member, or the admin's own payer. No link has the role, and only a member gives it. Links made by an admin have their `guest_id`, so they go with them.
+- An admin's page hears whenever guests changed, and everyone else's only when their own role did.
+- Another nano of the space looks at an artifact without asking anyone. What more it may do is its `NanoRole` in `page_nanos`, which only people set. Every tool that changes an artifact finds it with `find_for`, and names the role that takes.
+- Known limit: an artifact that puts shared data into its page as HTML runs what a guest wrote, for everyone who opens it. The frame keeps that from the app, but not from the other person's own part of the same artifact. Nothing can check a script for it, so nanos are told to use `textContent`.
+- Known limit: what a guest's browser already has can't be taken back.
+- Known limit: who someone is rests on the cookie. Whoever copies it is them, until they're removed.
+
+#### What guests write to the nano
+
+`actions::guest_chats` has what a guest and the nano say to each other. Each message is a run with `Trigger::Guest` and `runs.guest_id`, for the `Person` in `page_guests.invited_by`. So the model, the key, the limit on spending and the approvals are that person's, and the guest is only who it's about.
+
+- Such a run is made apart from all others. `Kit::for_guest` reads no memory, skills, history, groups, connections or files, and `NanoAgent::for_guest` has its own instructions (`ai::guest`) and its own tools (`ai::tools::guest`). None of them takes an ID, so none can be about another artifact. Each looks the guest up again, in the transaction that changes something.
+- A guest has a conversation of their own, in `page_guests.conversation_id`. Everything that means "the nano's own chat" leaves out runs with a `guest_id`.
+- It works in a `Lane::Guest` of its own, which never starts the computer, so guests don't hold up what the nano does for people of its space, nor what someone does with its computer (`Runner::reserve_computer`). At most two guests of one nano are answered at a time.
+- All of it counts as outside content from the start, and so do the versions it makes. The checking model never decides about a guest's run: what the rules let through goes ahead, and the rest waits for the payer. Changing the shared data or the artifact doesn't ask by itself, because the guest could do as much by hand or take it back.
+- How often someone may write is counted in `guest_messages` and not by runs, because those can be deleted. `send` checks the role, the payer, the model and both limits in the transaction that saves the run. Besides each guest's own limit, all guests of an artifact together get ten times as much, because one link can let in many.
+- A message of a guest takes up to 30 steps (`Repeats::for_guest`), because the limits only count messages.
+- OpenAI's terms don't let a ChatGPT plan answer anyone but its owner. `ChosenModel::may_answer_guests` leaves out its provider, and looks at the backup instead.
+- Whatever ends a guest or takes their rights away also ends their runs (`guest_chats::end`). `sweep` deletes conversations that no guest has any more, after the row that held them is gone.
+- When someone else begins to pay, the conversation starts over, so they never read what was written for the one before.
+- Known limit: the payer can read the names of tools and their results in a card that waits, which has what the guest wrote. That's who the guest was told reads it.
+
 ### HTML
 
 A nano may have read something from a stranger before it wrote HTML, so its scripts count as a stranger's, and may know private things. What they mustn't do is act as the person who looks, or send anything out.
@@ -219,7 +255,7 @@ A nano may have read something from a stranger before it wrote HTML, so its scri
 - That policy can't keep a frame from going to another address, which could carry anything in it. `frame-src 'self'` on the page around it does, so every page of the app has that.
 - For the same reason, a link in it doesn't open. The page around it shows the whole address, and the person decides.
 - A script can go on for ever, and in some browsers that freezes the tab. So HTML only runs once someone opens it, never in the chat. If a tab never got to say that it stopped, it asks before it runs that again (`lib/frames.ts`).
-- It can remember things (`artifact_entries`), and the frame gets no closer to the server for that. Its own script gives the HTML `nanocrew` and a `localStorage` before anything of a nano's runs, and asks the page around it with `postMessage`. That page saves with an ordinary visit, as the person who's signed in. There's no way to name anyone else, and `actions::artifact_data` is the only place that reads these. What one person has there never gets to a nano, because its model may be another person's.
+- It can remember things (`artifact_entries`), and the frame gets no closer to the server for that. Its own script gives the HTML `nanocrew` and a `localStorage` before anything of a nano's runs, and asks the page around it with `postMessage`. That page saves with an ordinary visit, as the person who's signed in or as the guest whose cookie it has. There's no way to name anyone else, and `actions::artifact_data` is the only place that reads these. What one person has there never gets to a nano, because its model may be another person's.
 - Entries are saved one by one, each with a version. A change to what everyone shares has to name the version it goes by, so the second of two people hears `Conflict` and `update` starts again from what the first one saved. For what's only theirs, the last one counts, because `localStorage` has no versions. A version goes by the clock, so a key that was deleted and made again isn't taken for the old one.
 - The feed says only that an artifact saved something, to the space or to just that person. The open page then reads `artifactData` again and hands it to the frame, which goes on running. An answer that was overtaken is told by `as_of`, and one about another artifact by `page`.
 - The page around the frame sends one request at a time (`lib/artifact-data.ts`), with all that came meanwhile. After a few in a row it waits half a second between two. A request saves all or nothing, so one that's refused is split until only what's wrong is left out.

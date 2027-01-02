@@ -13,8 +13,8 @@ use crate::actions::mail;
 use crate::actions::telegram::{inbox, outbox};
 use crate::actions::{
     awaited_commands, backup_schedules, bringing, coding_sessions, coding_steps, expiries, github_deliveries, goals,
-    lists, meetings, members, nanos, own_commands, phone_calls, places, pull_requests, push, quiet_chats, routine_runs,
-    spending, subagents, tasks, telemetry, tidying, uploads, usage,
+    guests, lists, meetings, members, nanos, own_commands, phone_calls, places, pull_requests, push, quiet_chats,
+    routine_runs, spending, subagents, tasks, telemetry, tidying, uploads, usage,
 };
 use crate::config::services::{Proxies, RailwayConfig, Sentry, TrustedProxies};
 use crate::http::middleware::{
@@ -232,6 +232,11 @@ pub fn configure() -> ApplicationBuilder {
             ticks
                 .every(1.day(), lists::forget_deleted)
                 .name("forget-deleted-records")
+                .immediately()
+                .when(|host| host.is_server());
+            ticks
+                .every(1.day(), guests::forget_old)
+                .name("forget-old-guests")
                 .immediately()
                 .when(|host| host.is_server());
             ticks

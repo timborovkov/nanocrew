@@ -10,24 +10,27 @@ use crate::http::handlers::{
     chat_accounts, chat_apps, chat_reads, chatgpt_sign_ins, coding_computers, coding_stops, coding_terminals,
     coding_workplaces, comment_requests, computer_places, computers, confirmations, connection_checks,
     connection_sign_ins, connection_tests, connection_tools, connections, devices, dictations, feed, files,
-    given_files, given_logins, goals, group_files, group_messages, group_stops, groups, history_tools, images, imports,
-    incoming_calls, invited_accounts, invites, joins, learning, list_exports, list_imports, lists, live_voice,
-    mail_accounts, mail_codes, mailboxes, managed_apps, meeting_settings, meetings, memories, messages, model_choices,
-    model_connections, model_tests, nano_files, nano_pictures, nanos, notifications, old_files, open_spaces,
-    own_computer_codes, own_computers, page_frames, page_links, page_records, page_sheets, page_versions, pages,
-    passkey_logins, passkeys, passwords, pauses, payment_cards, payment_confirmations, payments, phone_calls,
-    pin_places, pins, place_computers, place_files, place_keys, place_tests, privacy_notices, privacy_settings,
-    push_subscriptions, queued_messages, queued_places, queues, readings, recordings, registered_apps, registrations,
-    restored_memories, restored_records, restored_tasks, routine_github, routine_owners, routine_runs,
-    routine_webhooks, routines, saved_logins, screens, screenshots, search_settings, sent_messages, sessions, settings,
-    setups, shared_memories, shares, skill_imports, skill_settings, skill_updates, skill_vouches, skills,
-    space_invites, space_members, spaces, spending_limits, sso_accounts, sso_confirmations, sso_logins, sso_settings,
-    starter_skills, stops, subagent_stops, tailnets, task_comments, task_moves, tasks, telegram_accounts,
-    telegram_bots, telegram_codes, terminals, tidying, timezones, uploads, usage, videos, voice_settings, vouches,
-    waiting_mails, watches, welcome, work_histories,
+    given_files, given_logins, goals, group_files, group_messages, group_stops, groups, guest_artifacts, guest_chats,
+    guest_comment_requests, guest_comments, guest_companions, guest_data, guest_feed, guest_invites, guest_limits,
+    guest_links, guest_made_links, guest_messages, guest_pages, guest_sheets, guest_versions, guests, history_tools,
+    images, imports, incoming_calls, invited_accounts, invites, joins, learning, list_exports, list_imports, lists,
+    live_voice, mail_accounts, mail_codes, mailboxes, managed_apps, meeting_settings, meetings, memories, messages,
+    model_choices, model_connections, model_tests, nano_files, nano_pictures, nanos, notifications, old_files,
+    open_spaces, own_computer_codes, own_computers, page_frames, page_links, page_nanos, page_records, page_sheets,
+    page_versions, pages, passkey_logins, passkeys, passwords, pauses, payment_cards, payment_confirmations, payments,
+    phone_calls, pin_places, pins, place_computers, place_files, place_keys, place_tests, privacy_notices,
+    privacy_settings, push_subscriptions, queued_messages, queued_places, queues, readings, recordings,
+    registered_apps, registrations, restored_memories, restored_records, restored_tasks, routine_github,
+    routine_owners, routine_runs, routine_webhooks, routines, saved_logins, screens, screenshots, search_settings,
+    sent_messages, sessions, settings, setups, shared_memories, shares, skill_imports, skill_settings, skill_updates,
+    skill_vouches, skills, space_invites, space_members, spaces, spending_limits, sso_accounts, sso_confirmations,
+    sso_logins, sso_settings, starter_skills, stops, subagent_stops, tailnets, task_comments, task_moves, tasks,
+    telegram_accounts, telegram_bots, telegram_codes, terminals, tidying, timezones, uploads, usage, videos,
+    voice_settings, vouches, waiting_mails, watches, welcome, work_histories,
 };
 use crate::http::middleware::{
-    limit_challenges, limit_confirmations, limit_pictures, limit_visits, refuse_nanos_browser,
+    know_guest, limit_challenges, limit_confirmations, limit_joins, limit_pictures, limit_visits, refuse_nanos_browser,
+    skip_joining,
 };
 use crate::services::chatgpt::CALLBACK_PATH;
 use crate::services::voice::listen::MAX_MEGABYTES;
@@ -233,6 +236,17 @@ pub fn routes(route: &mut Router) {
         route.put("/pages/{page}/sheet", page_sheets::update);
         route.put("/pages/{page}/link", page_links::update);
         route.delete("/pages/{page}/link", page_links::destroy);
+        route
+            .post("/pages/{page}/guest-links", guest_links::store)
+            .middleware(Throttle::per_hour(60).bucket("new-guest-links"));
+        route.delete("/guest-links/{guest_link}", guest_links::destroy);
+        route.put("/pages/{page}/guest-limit", guest_limits::update);
+        route.patch("/guests/{page_guest}", guests::update);
+        route.delete("/guests/{page_guest}", guests::destroy);
+        route.put("/pages/{page}/nanos/{other}", page_nanos::update);
+        route.get("/guests/{page_guest}/chat", guest_chats::show);
+        route.post("/guests/{page_guest}/chat", guest_chats::store);
+        route.delete("/guests/{page_guest}/chat", guest_chats::destroy);
 
         // Enough for someone who types fast, and an end to anything that doesn't stop...
         route
@@ -556,6 +570,40 @@ pub fn routes(route: &mut Router) {
                 .get("/p/{key}/pictures/{picture}", page_links::picture)
                 .middleware(limit_pictures);
         });
+
+    // For someone who joined by a link, without an account. They have a session, but it says nothing about them:
+    // `know_guest` goes by the cookie of this one artifact, and everyone else gets a 404...
+    route.middleware(skip_joining).group(|route| {
+        route
+            .get("/guest/{page}/join", guest_invites::show)
+            .middleware(limit_visits);
+        route.middleware(limit_joins).group(|route| {
+            route.post("/guest/{page}/join", guest_invites::store);
+            route.post("/guest/{page}", guest_pages::store);
+        });
+    });
+    route.middleware(know_guest).group(|route| {
+        route.get("/guest/{page}", guest_pages::show);
+        route.delete("/guest/{page}", guest_pages::destroy);
+        route.get("/guest/{page}/pictures/{picture}", guest_pages::picture);
+        route.get("/guest/{page}/feed", guest_feed::show);
+        route.put("/guest/{page}/data", guest_data::update);
+        route.post("/guest/{page}/messages", guest_messages::store);
+        route.delete("/guest/{page}/messages", guest_messages::destroy);
+        route.post("/guest/{page}/versions", guest_versions::store);
+        route.put("/guest/{page}/sheet", guest_sheets::update);
+        route.post("/guest/{page}/comments", guest_comments::store);
+        route.patch("/guest/{page}/comments/{comment}", guest_comments::update);
+        route.delete("/guest/{page}/comments/{comment}", guest_comments::destroy);
+        route.post("/guest/{page}/comment-requests", guest_comment_requests::store);
+        route
+            .post("/guest/{page}/links", guest_made_links::store)
+            .middleware(Throttle::per_hour(60).bucket("links-by-guests"));
+        route.delete("/guest/{page}/links/{link}", guest_made_links::destroy);
+        route.patch("/guest/{page}/guests/{guest}", guest_companions::update);
+        route.delete("/guest/{page}/guests/{guest}", guest_companions::destroy);
+        route.delete("/guest/{page}/artifact", guest_artifacts::destroy);
+    });
 
     // Read by the servers people sign in to, which have no account here...
     route.get(sign_ins::DOCUMENT_PATH, connection_sign_ins::document);

@@ -20,7 +20,8 @@ import type { Nano } from '@/lib/types';
 const SEARCH_FROM = 8;
 
 export default function ArtifactsPanel({ nano }: { nano: Nano }) {
-    const { pages, lists } = usePage<{ pages: ListedPage[]; lists: ListedList[] }>().props;
+    const { pages: all, lists } = usePage<{ pages: ListedPage[]; lists: ListedList[] }>().props;
+    const pages = all.filter(({ is_others: isOthers }) => !isOthers);
     const [search, setSearch] = useState('');
     const [chosen, setChosen] = useState<Kind | 'all'>('all');
     const [error, setError] = useState<string>();

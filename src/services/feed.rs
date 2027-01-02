@@ -30,6 +30,8 @@ pub enum Audience {
     /// Everyone in this space.
     Space(u64),
     Person(Person),
+    /// One `PageGuest`, who follows with `actions::guests` and not with `follow`.
+    Guest(u64),
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -48,6 +50,11 @@ pub enum FeedEvent {
     /// An HTML artifact saved something, or something went wrong in it. For what's only one person's, just they
     /// hear it.
     ArtifactDataChanged { page_id: u64 },
+    /// Who from outside may open an artifact is different now, so open pages of guests look again at what they may.
+    GuestsChanged { page_id: u64 },
+    /// A guest wrote to the nano that made an artifact, or it got further with that. Only the guest and whoever
+    /// pays for it hear this.
+    GuestChatChanged { page_id: u64 },
     /// Someone commented on an artifact, or a comment there is done or gone.
     CommentsChanged { page_id: u64 },
     /// Something on a space's board changed.
@@ -173,6 +180,17 @@ impl Feed {
         self.publish(Audience::Space(space_id), FeedEvent::PageChanged { page_id });
     }
 
+    pub fn guests_changed(&self, space_id: u64, page_id: u64) {
+        self.publish(Audience::Space(space_id), FeedEvent::GuestsChanged { page_id });
+    }
+
+    /// What one guest and a nano say to each other. Nobody else in the space hears that there's anything.
+    pub fn guest_chat_changed(&self, guest_id: u64, page_id: u64, payer: Person) {
+        for audience in [Audience::Guest(guest_id), Audience::Person(payer)] {
+            self.publish(audience, FeedEvent::GuestChatChanged { page_id });
+        }
+    }
+
     /// Only an open board has to read it again.
     pub fn tasks_changed(&self, space_id: u64) {
         self.publish(Audience::Space(space_id), FeedEvent::TasksChanged { space_id });
@@ -244,6 +262,7 @@ impl Following {
             let is_theirs = match audience {
                 Audience::Space(id) => self.spaces.contains(&id),
                 Audience::Person(person) => person == self.person,
+                Audience::Guest(_) => false,
             };
 
             if !is_theirs {

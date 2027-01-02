@@ -9,7 +9,7 @@ use crate::actions::messaging::{self, answers, asked};
 use crate::actions::spending::Hold;
 use crate::actions::telegram::{self, accounts, cards, replies};
 use crate::actions::{chat_apps, mail, models};
-use crate::actions::{delegation, nano_choices, previews, push, questions, routine_runs, subagents};
+use crate::actions::{delegation, guest_chats, nano_choices, previews, push, questions, routine_runs, subagents};
 use crate::models::{
     ChatId, Group, GroupMessage, McpServer, ModelConnection, Nano, Notify, Person, Provider, Question, Routine, Run,
     RunStatus, SignIn, TelegramAccount, Trigger, User,
@@ -35,6 +35,11 @@ pub async fn asked(run_id: u64, nano: &Nano) -> laravel::Result<()> {
     // Nobody waits for it, so the card in the chat has to do...
     if run.trigger.looks_back() {
         return Ok(());
+    }
+
+    // The card has what a guest wrote, which stays between the two of them, so a chat app only gets a link...
+    if run.guest_id.is_some() {
+        return guest_asks(&run, nano).await;
     }
 
     let account = reachable(&run).await?;
@@ -80,6 +85,35 @@ pub async fn asked(run_id: u64, nano: &Nano) -> laravel::Result<()> {
         nano,
         run.chat(),
         &messaging::approval_path(&run),
+        &push::Notice {
+            title,
+            body,
+            tag: "asked",
+        },
+    )
+    .await
+}
+
+/// Tell whoever pays for a guest that what they wrote needs an answer, with a link to where that is.
+async fn guest_asks(run: &Run, nano: &Nano) -> laravel::Result<()> {
+    if notify(run, nano).await? == Notify::Nothing || is_open(run, Looking::Approvals).await? {
+        return Ok(());
+    }
+
+    let is_private = User::find_or_fail(run.user_id).await?.private_notifications;
+    let body = match guest_chats::visitor(run.guest_id).await? {
+        Some(guest) if !is_private => shorten(&format!("For {}, a guest of “{}”", guest.name, guest.page)),
+        _ => "A nano needs your answer.".to_owned(),
+    };
+    let title = title(&nano.name, "needs your answer", is_private);
+    let address = messaging::approval_address(run);
+    chat_apps::replies::notify(run.into(), Some(nano), &title, &body, &address, &[], None).await?;
+
+    push::queue_with_path(
+        run,
+        nano,
+        run.chat(),
+        &messaging::approval_path(run),
         &push::Notice {
             title,
             body,
@@ -445,7 +479,7 @@ async fn at_their_limit(first: &Run, group_id: u64) -> laravel::Result<Vec<u64>>
     let runs = Run::query()
         .filter(Run::chain.eq(first.chain.as_str()))
         .filter(Run::group_id.eq(group_id))
-        .filter(Run::subagent_id.is_null())
+        .filter(Run::nanos_own())
         .order_by(Run::id.asc())
         .get()
         .await?;

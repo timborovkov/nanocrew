@@ -1,4 +1,4 @@
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 
 use laravel::ai::Role;
 use laravel::time::Timestamp;
@@ -72,12 +72,12 @@ struct Seated {
 }
 
 impl GroupChat {
-    /// The pages it shows a card for.
-    pub fn pages(&self) -> HashSet<u64> {
+    /// The pages it names, and whether it shows a card with some of each.
+    pub fn pages(&self) -> HashMap<u64, bool> {
         let made = self.lines.iter().map(|line| &line.entry);
         let written = self.members.iter().flat_map(|member| member.draft.tools.iter());
 
-        chats::made_pages(made, written).collect()
+        chats::saved_pages(made, written)
     }
 }
 
@@ -130,7 +130,7 @@ pub async fn load(group: &Group, viewer: impl Into<Person>) -> laravel::Result<G
     for (nano, transcript, latest) in here {
         let mine: Vec<Run> = unfinished
             .iter()
-            .filter(|run| run.nano_id == nano.id && run.subagent_id.is_none())
+            .filter(|run| run.nano_id == nano.id && run.is_nanos_own())
             .cloned()
             .collect();
         let working = mine.iter().any(|run| run.status != RunStatus::Waiting);

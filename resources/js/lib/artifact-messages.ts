@@ -1,4 +1,5 @@
 import { router } from '@inertiajs/react';
+import type { RequestPayload } from '@inertiajs/core';
 
 import { messageIn } from '@/lib/message';
 
@@ -47,36 +48,41 @@ const SIGNED_OUT = 'That wasn’t sent, because you were signed out.';
 
 /** Send it, once someone pressed Send. Returns why it didn't go, if it didn't. */
 export function sendOffer(page: number, { text }: Offer): Promise<string | undefined> {
+    return askFor(`/pages/${page}/messages`, { text }, ['chat']);
+}
+
+/** Send something to a nano, and read these props again. Returns why it didn't go, if it didn't. */
+export function askFor(
+    address: string,
+    data: RequestPayload,
+    only: string[],
+): Promise<string | undefined> {
     return new Promise((resolve) => {
         let problem: string | undefined = NOT_SENT;
 
-        router.post(
-            `/pages/${page}/messages`,
-            { text },
-            {
-                async: true,
-                preserveScroll: true,
-                preserveState: true,
-                preserveUrl: true,
-                only: ['chat'],
-                onSuccess: ({ component }) => {
-                    problem = component.startsWith('Auth/') ? SIGNED_OUT : undefined;
-                },
-                onError: (errors) => {
-                    problem = Object.values(errors)[0] ?? NOT_SENT;
-                },
-                onHttpException: ({ data }) => {
-                    problem = messageIn(data) ?? NOT_SENT;
-
-                    return false;
-                },
-                onNetworkError: () => {
-                    problem = UNREACHABLE;
-
-                    return false;
-                },
-                onFinish: () => resolve(problem),
+        router.post(address, data, {
+            async: true,
+            preserveScroll: true,
+            preserveState: true,
+            preserveUrl: true,
+            only,
+            onSuccess: ({ component }) => {
+                problem = component.startsWith('Auth/') ? SIGNED_OUT : undefined;
             },
-        );
+            onError: (errors) => {
+                problem = Object.values(errors)[0] ?? NOT_SENT;
+            },
+            onHttpException: ({ data }) => {
+                problem = messageIn(data) ?? NOT_SENT;
+
+                return false;
+            },
+            onNetworkError: () => {
+                problem = UNREACHABLE;
+
+                return false;
+            },
+            onFinish: () => resolve(problem),
+        });
     });
 }

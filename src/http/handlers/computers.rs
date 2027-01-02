@@ -42,7 +42,7 @@ pub async fn update(
         }
     } else {
         // The nano would turn it straight back on for its next command...
-        let Some(worker) = runner.reserve(nano.id) else {
+        let Some(worker) = runner.reserve_computer(nano.id) else {
             return Err(busy(&nano, &user).await?);
         };
         let done = sandbox.interrupt(&nano.sandbox).await;
@@ -71,7 +71,7 @@ pub async fn destroy(
 ) -> laravel::Result<Redirect> {
     user.authorize(NanoPolicy::manage, &nano).await?;
 
-    let Some(worker) = runner.reserve(nano.id) else {
+    let Some(worker) = runner.reserve_computer(nano.id) else {
         return Err(busy(&nano, &user).await?);
     };
     takes_work(&nano).await?;

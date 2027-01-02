@@ -3,7 +3,7 @@ use laravel::validation::InvalidInput;
 use serde::{Deserialize, Serialize};
 
 use crate::actions::artifact_data::{self, Change, Part, Refused};
-use crate::models::{Page, PagePolicy, Person, User};
+use crate::models::{Page, PagePolicy, User};
 
 /// There's no way to name another person here.
 #[derive(Clone, Copy, Debug, Serialize, Deserialize, Enum)]
@@ -38,19 +38,12 @@ pub async fn update(
 ) -> laravel::Result<Redirect> {
     let part = match input.scope {
         Scope::Shared => Part::Shared,
-        Scope::Mine => Part::Own(Person::from(&user)),
+        Scope::Mine => Part::Own((&user).into()),
     };
-    let changes = input
-        .changes
-        .into_iter()
-        .map(|EditEntry { key, value, version }| Change {
-            key,
-            value,
-            seen: version,
-        })
-        .collect();
 
-    artifact_data::save(&page, part, changes).await?.map_err(refusal)?;
+    artifact_data::save(&page, part, changes(input.changes))
+        .await?
+        .map_err(refusal)?;
 
     Ok(Redirect::back())
 }
@@ -66,13 +59,24 @@ pub async fn destroy(Authenticated(user): Authenticated<User>, page: Page) -> la
 /// Clear what's only this person's.
 pub async fn destroy_own(Authenticated(user): Authenticated<User>, page: Page) -> laravel::Result<Redirect> {
     user.authorize(PagePolicy::view, &page).await?;
-    artifact_data::clear(&page, Part::Own(Person::from(&user))).await?;
+    artifact_data::clear(&page, Part::Own((&user).into())).await?;
 
     Ok(Redirect::back())
 }
 
+pub fn changes(entries: Vec<EditEntry>) -> Vec<Change> {
+    entries
+        .into_iter()
+        .map(|EditEntry { key, value, version }| Change {
+            key,
+            value,
+            seen: version,
+        })
+        .collect()
+}
+
 /// `lib/artifact-data.ts` reads these.
-fn refusal(refused: Refused) -> laravel::Error {
+pub fn refusal(refused: Refused) -> laravel::Error {
     let field = match refused {
         Refused::Stale(_) => "version",
         Refused::Full => "full",

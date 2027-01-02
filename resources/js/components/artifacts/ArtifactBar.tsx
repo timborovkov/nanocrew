@@ -1,4 +1,11 @@
-import { CodeXmlIcon, DatabaseIcon, DownloadIcon, PinIcon, Share2Icon } from 'lucide-react';
+import {
+    CodeXmlIcon,
+    DatabaseIcon,
+    DownloadIcon,
+    PinIcon,
+    Share2Icon,
+    UsersIcon,
+} from 'lucide-react';
 import { useState } from 'react';
 import type { ReactNode } from 'react';
 
@@ -8,12 +15,13 @@ import VersionsMenu from '@/components/artifacts/VersionsMenu';
 import CopyButton from '@/components/chat/CopyButton';
 import CopyItem from '@/components/chat/CopyItem';
 import PageMenu from '@/components/pages/PageMenu';
-import { ShareButton, ShareDialog } from '@/components/pages/ShareButton';
+import { ShareButton, ShareDialog } from '@/components/pages/ShareDialog';
 import { Button } from '@/components/ui/button';
 import { DropdownMenuItem } from '@/components/ui/dropdown-menu';
 import type { ArtifactData } from '@/lib/artifact-data';
 import { alone, download, fileName, hasPreview, KINDS, withPictures } from '@/lib/artifacts';
 import type { Opened } from '@/lib/artifacts';
+import { useGuestProps } from '@/lib/feed';
 import { asText, readBook } from '@/lib/sheets';
 import { reveal } from '@/lib/reveal';
 import type { CommentsState } from '@/lib/use-comments';
@@ -58,6 +66,8 @@ export default function ArtifactBar(props: Props) {
     const [sharing, setSharing] = useState(false);
     const [showsData, setShowsData] = useState(false);
     const { source } = shown;
+    useGuestProps(page.id);
+
     const whole = () => withPictures(source ?? '', shown.inlined);
     // Nobody wants the JSON of a spreadsheet in another one...
     const copied = () => (page.kind === 'sheet' ? asText(readBook(source ?? '')) : whole());
@@ -81,6 +91,13 @@ export default function ArtifactBar(props: Props) {
                         <PinIcon
                             role="img"
                             aria-label="Pinned"
+                            className="size-3.5 shrink-0 text-muted-foreground"
+                        />
+                    )}
+                    {page.has_guests && (
+                        <UsersIcon
+                            role="img"
+                            aria-label="Guests can open it"
                             className="size-3.5 shrink-0 text-muted-foreground"
                         />
                     )}
@@ -143,11 +160,8 @@ export default function ArtifactBar(props: Props) {
                 <>
                     <ShareButton
                         page={page}
-                        shown={shown.number}
-                        nanoName={nanoName}
-                        hasLists={hasLists}
-                        remembers={data !== undefined}
                         className={WITH_ROOM}
+                        onClick={() => setSharing(true)}
                     />
                     <ShareDialog
                         page={page}

@@ -127,12 +127,12 @@ const NO_GOOD: [&str; 16] = [
 ];
 
 /// Longer than this, it's content and not an error.
-const MAX_ERROR_BYTES: usize = 1_000;
+const MAX_BLAME_BYTES: usize = 1_000;
 
 /// Whether what a tool failed with is about the key. It's a stranger's text, so it only ever counts as one failure of
 /// many.
 pub fn blames_the_key(text: &str) -> bool {
-    if text.len() > MAX_ERROR_BYTES {
+    if text.len() > MAX_BLAME_BYTES {
         return false;
     }
 

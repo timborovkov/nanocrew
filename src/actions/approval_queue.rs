@@ -9,6 +9,7 @@ use laravel::time::Timestamp;
 use serde::Serialize;
 
 use crate::actions::chats::{self, Card};
+use crate::actions::guest_chats::{self, Visitor};
 use crate::actions::{groups, previews, spaces};
 use crate::models::{Group, Nano, Person, Run};
 
@@ -29,6 +30,8 @@ pub struct Waiting {
     /// The space it's in, for someone who's in several.
     space: Option<String>,
     routine: Option<String>,
+    /// The guest who wrote to the nano, if it's for one.
+    guest: Option<Visitor>,
     /// Since when it's been waiting.
     since: Timestamp,
 }
@@ -111,6 +114,7 @@ pub async fn load(person: impl Into<Person>) -> laravel::Result<Vec<Waiting>> {
                 .find(|space| space.id == nano.space_id && spaces.len() > 1)
                 .map(|space| space.name.clone()),
             since: run.waiting_since.unwrap_or(run.created_at),
+            guest: guest_chats::visitor(run.guest_id).await?,
             routine: run.routine_name,
         });
     }

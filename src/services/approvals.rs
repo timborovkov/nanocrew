@@ -268,8 +268,9 @@ impl Declared {
             // Copies for whoever may read them anyway, or `may_hand_out` has a say. For another nano, they count as outside content there. A PDF is
             // made by a script of ours, of a page that can't load anything...
             "give_files" => Self::LOOKS,
-            // An artifact is only for its owner's eyes until they share it, which no tool can do. The ones
-            // that show one tell the gate when a stranger may have written some of it...
+            // An artifact is only for its owner's eyes until they share it, which no tool can do. With guests,
+            // `tells_guests` has a say. The ones that show one tell the gate when a stranger may have written
+            // some of it...
             "make_page" | "change_page" | "make_artifact" | "change_artifact" | "list_pages" | "look_at_page"
             | "answer_comment" => {
                 Self::LOOKS
@@ -640,6 +641,11 @@ pub struct Standing {
     pub others: bool,
     /// Whether what it says and gives goes to a group in a chat app, where people read it who can't use the nano.
     pub in_public: bool,
+    /// Whether it works for a guest, who may change what their artifact keeps without any nano.
+    pub for_guest: bool,
+    /// The artifacts that people from outside have, or could join with a link. What's saved there is in front of them
+    /// at once.
+    pub with_guests: HashSet<u64>,
     /// The tools its connections have for it, by the name models use.
     pub connected: HashMap<String, Connected>,
     /// Where its owner opens Nanocrew.
@@ -747,6 +753,19 @@ impl Standing {
     /// Whether a call gives files to people who can't use the nano, when a stranger may have asked for that.
     pub fn may_hand_out(&self, tool: &str) -> bool {
         tool == "give_files" && self.in_public && self.outside
+    }
+
+    /// Whether a call puts something in front of guests of an artifact. A nano that works for one of them knows nothing
+    /// they mustn't.
+    pub fn tells_guests(&self, tool: &str, arguments: &Value) -> bool {
+        let id = match tool {
+            "change_page" | "change_artifact" => &arguments["id"],
+            "answer_comment" => &arguments["artifact"],
+            _ => return false,
+        };
+
+        // One that doesn't say which counts too...
+        !self.for_guest && !self.with_guests.is_empty() && id.as_u64().is_none_or(|id| self.with_guests.contains(&id))
     }
 
     fn by_the_rules(&self, tool: &str, arguments: &Value) -> Verdict {
@@ -861,7 +880,13 @@ impl Standing {
 
         let site = site.flatten();
 
-        match (declared.reach, self.mode) {
+        // It's no longer only for the space, and a stranger's words may have asked for what's in it...
+        let reach = match self.tells_guests(tool, arguments) {
+            true => Reach::Keeps,
+            false => declared.reach,
+        };
+
+        match (reach, self.mode) {
             (
                 Reach::Unknown
                 // Decided above...
@@ -905,6 +930,7 @@ impl Standing {
             (Reach::Codes(_), _) if !self.outside => Verdict::Allow,
             (Reach::Codes(_), ApprovalMode::Auto) => Verdict::Review,
             (Reach::Codes(_), ApprovalMode::Ask) => Verdict::Ask,
+            (Reach::Keeps, _) if self.for_guest && tool == "save_artifact_data" => Verdict::Allow,
             // Only the owner's own words are behind it...
             (Reach::Keeps, _) if !self.outside && !self.changes_many(tool, arguments) => Verdict::Allow,
             (Reach::Keeps, _) if self.is_covered(tool, arguments) => Verdict::Allow,
@@ -1106,6 +1132,8 @@ mod tests {
             outside,
             others: false,
             in_public: false,
+            for_guest: false,
+            with_guests: HashSet::new(),
             connected: HashMap::new(),
             own_sites: HashSet::new(),
             awaits_takeover: false,
@@ -1653,6 +1681,40 @@ mod tests {
             };
             let decided = ours.decide("request_login", &wanted("https://crew.example"));
             assert!(matches!(decided, Verdict::Refuse(_)));
+        }
+    }
+
+    #[test]
+    fn what_guests_see_is_checked_once_a_stranger_may_have_asked_for_it() {
+        let calls = |id: u64| {
+            [
+                ("change_page", json!({ "id": id })),
+                ("change_artifact", json!({ "id": id })),
+                ("answer_comment", json!({ "artifact": id, "comment": 1 })),
+            ]
+        };
+
+        for (mode, verdict) in [
+            (ApprovalMode::Ask, Verdict::Ask),
+            (ApprovalMode::Auto, Verdict::Review),
+            (ApprovalMode::Never, Verdict::Allow),
+        ] {
+            let with = |outside, for_guest| Standing {
+                with_guests: HashSet::from([4]),
+                for_guest,
+                ..standing(mode, outside, Vec::new())
+            };
+
+            for (tool, arguments) in calls(4) {
+                assert_eq!(with(true, false).decide(tool, &arguments), verdict, "{tool}, {mode:?}");
+                assert_eq!(with(true, false).decide(tool, &json!({})), verdict, "{tool}, {mode:?}");
+                assert_eq!(with(false, false).decide(tool, &arguments), Verdict::Allow);
+                assert_eq!(with(true, true).decide(tool, &arguments), Verdict::Allow);
+            }
+
+            for (tool, arguments) in calls(5) {
+                assert_eq!(with(true, false).decide(tool, &arguments), Verdict::Allow);
+            }
         }
     }
 

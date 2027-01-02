@@ -348,7 +348,7 @@ async fn latest_turn(run: &Run, before: Option<u64>) -> laravel::Result<Option<R
         .filter(Run::nano_id.eq(run.nano_id))
         .filter(Run::user_id.eq(run.user_id))
         .filter(Run::chain.eq(run.chain.as_str()))
-        .filter(Run::subagent_id.is_null())
+        .filter(Run::nanos_own())
         .order_by(Run::id.desc())
         .get()
         .await?;
@@ -1128,7 +1128,8 @@ pub async fn close_all(nano: &Nano) -> laravel::Result<()> {
 pub async fn only_works_for(nano: &Nano, person: impl Into<Person>) -> laravel::Result<Option<String>> {
     let person = person.into();
     let mut runs = runs::unfinished(vec![nano.id]).await?;
-    runs.retain(|run| run.status == RunStatus::Running);
+    // A guest's work ends in `make_way`, whoever it's for...
+    runs.retain(|run| run.status == RunStatus::Running && run.guest_id.is_none());
 
     if runs
         .iter()
@@ -1144,8 +1145,8 @@ pub async fn only_works_for(nano: &Nano, person: impl Into<Person>) -> laravel::
     Ok(User::find(run.user_id).await?.map(|user| user.name))
 }
 
-/// End what a nano's subagents do for others, in one group or everywhere, so that this person can take the nano
-/// or the group away. They can't stop those in the chat. Nothing ends while anything else keeps the nano there.
+/// End what a nano's subagents do for others, in one group or everywhere, and what it does for guests, so that this
+/// person can take the nano or the group away. They can't stop those in the chat. Nothing ends while anything else keeps the nano there.
 /// Returns whether any did.
 pub async fn make_way(nano: &Nano, group_id: Option<u64>, person: impl Into<Person>) -> laravel::Result<bool> {
     let person = person.into();
@@ -1153,7 +1154,7 @@ pub async fn make_way(nano: &Nano, group_id: Option<u64>, person: impl Into<Pers
     runs.retain(|run| group_id.is_none() || run.group_id == group_id);
     let (others, rest): (Vec<_>, Vec<_>) = runs
         .into_iter()
-        .partition(|run| run.subagent_id.is_some() && Person::from(run) != person);
+        .partition(|run| run.guest_id.is_some() || run.subagent_id.is_some() && Person::from(run) != person);
 
     if others.is_empty() || rest.iter().any(|run| run.status == RunStatus::Running) {
         return Ok(false);

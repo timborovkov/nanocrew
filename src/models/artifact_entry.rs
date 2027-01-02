@@ -7,8 +7,9 @@ use laravel::time::Timestamp;
 pub struct ArtifactEntry {
     pub id: u64,
     pub page_id: u64,
-    /// Whose it is. Nobody's if everyone in the space shares it.
+    /// Whose it is. Everyone shares it if it's neither a user's nor a guest's.
     pub user_id: Option<u64>,
+    pub guest_id: Option<u64>,
     pub key: String,
     /// JSON, just as the artifact wrote it.
     pub value: String,

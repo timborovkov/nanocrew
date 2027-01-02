@@ -1,19 +1,20 @@
 use laravel::ai::{self, ToolContext};
 use serde_json::{Value, json};
 
-use super::pages::find_own;
+use super::pages::find_for;
 use super::tasks::{byline, wrote};
 use crate::actions::artifact_comments::{self, Said, Thread};
 use crate::ai::NanoAgent;
-use crate::models::{ArtifactComment, Page, Spot};
+use crate::models::{ArtifactComment, Author, NanoRole, Page, Spot};
 
 /// About as much as other tools give at once. What's left comes once these are done.
 const MAX_CHARS: usize = 32_000;
 /// The last ones that a comment got say where it stands.
 const MAX_ANSWERS: usize = 10;
 
-/// Answer a comment on an artifact of yours, so whoever wrote it sees it there. Do what it asks for first, and
-/// say in a sentence or two what you changed, or why you didn't. Set `done` once nothing is left to do about it.
+/// Answer a comment on an artifact of yours, or one you may use, so whoever wrote it sees it there. Do what it asks
+/// for first, and say in a sentence or two what you changed, or why you didn't. Set `done` once nothing is left to
+/// do about it. People from outside the space may read it too, so write nothing that's only for your owner.
 /// look_at_page shows the comments that aren't done.
 #[ai::tool(sequential)]
 pub async fn answer_comment(
@@ -27,8 +28,11 @@ pub async fn answer_comment(
     /// Whether that settles it. Leave it out if you ask something back.
     done: Option<bool>,
 ) -> laravel::Result<Value> {
-    let by = byline(agent, agent.check(&call, "answer_comment", json!({})).await?);
-    let page = find_own(agent, artifact).await?;
+    let owner_said_yes = agent
+        .check(&call, "answer_comment", json!({ "artifact": artifact }))
+        .await?;
+    let by = byline(agent, owner_said_yes);
+    let page = find_for(agent, artifact, NanoRole::Participant).await?;
     let about = ArtifactComment::query()
         .filter(ArtifactComment::id.eq(comment))
         .filter(ArtifactComment::page_id.eq(page.id))
@@ -58,12 +62,34 @@ pub async fn show(agent: &NanoAgent, page: &Page, seen: &mut Value) -> laravel::
     }
 
     let person = agent.gate.person().id();
+    let (told, shown) = fitting(page, &threads, |by| writer(agent, by));
+
+    if shown.iter().any(|comment| comment.by.0.is_from_others(person)) {
+        agent.gate.saw_outside().await?;
+    }
+
+    // Another nano can read them too, but it can't do anything about them...
+    if page.nano_id == agent.nano.id {
+        artifact_comments::mark_seen(page, shown).await?;
+    }
+
+    put(seen, told, threads.len());
+
+    Ok(())
+}
+
+/// As many as there's room for, and which comments those are.
+pub(super) fn fitting<'a>(
+    page: &Page,
+    threads: &'a [Thread],
+    who: impl Fn(&Author) -> &'static str,
+) -> (Vec<Value>, Vec<&'a ArtifactComment>) {
     let mut room = MAX_CHARS;
     let mut told = Vec::new();
-    let mut shown: Vec<&ArtifactComment> = Vec::new();
+    let mut shown = Vec::new();
 
-    for thread in &threads {
-        let about = describe(agent, page, thread);
+    for thread in threads {
+        let about = describe(page, thread, &who);
         let length = about.to_string().len();
 
         if length > room && !told.is_empty() {
@@ -75,29 +101,28 @@ pub async fn show(agent: &NanoAgent, page: &Page, seen: &mut Value) -> laravel::
         shown.extend(thread.all());
     }
 
-    if shown.iter().any(|comment| comment.by.0.is_from_others(person)) {
-        agent.gate.saw_outside().await?;
-    }
+    (told, shown)
+}
 
-    // Another nano can read them too, but it can't do anything about them...
-    if page.nano_id == agent.nano.id {
-        artifact_comments::mark_seen(page, shown).await?;
-    }
-
-    let left = threads.len() - told.len();
+/// Add them to what a nano sees, out of so many.
+pub(super) fn put(seen: &mut Value, told: Vec<Value>, of: usize) {
+    let left = of - told.len();
     seen["comments"] = Value::Array(told);
 
     if left > 0 {
         seen["more_comments"] = json!(format!("{left} more. Look again once these are done."));
     }
-
-    Ok(())
 }
 
-fn describe(agent: &NanoAgent, page: &Page, Thread { comment, answers }: &Thread) -> Value {
+/// A nano never learns who a guest is, nor that there are any.
+fn writer(agent: &NanoAgent, by: &Author) -> &'static str {
+    by.inside().map_or("outside, or someone else", |by| wrote(agent, by))
+}
+
+fn describe(page: &Page, Thread { comment, answers }: &Thread, who: impl Fn(&Author) -> &'static str) -> Value {
     let mut told = json!({
         "id": comment.id,
-        "from": wrote(agent, &comment.by.0),
+        "from": who(&comment.by.0),
         "text": comment.text,
     });
 
@@ -124,7 +149,7 @@ fn describe(agent: &NanoAgent, page: &Page, Thread { comment, answers }: &Thread
         told["answers"] = answers
             .iter()
             .skip(skipped)
-            .map(|answer| json!({ "from": wrote(agent, &answer.by.0), "text": answer.text }))
+            .map(|answer| json!({ "from": who(&answer.by.0), "text": answer.text }))
             .collect();
     }
 

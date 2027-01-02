@@ -10,7 +10,7 @@
 //     self.addEventListener('activate', (event) => event.waitUntil(self.registration.unregister()));
 
 /** Files, which a browser downloads by itself, and pages for people without an account. */
-const NOT_OURS = /^\/p\/|\/(uploads|files|screenshots|pictures|export|download)(\/|$)/;
+const NOT_OURS = /^\/(p|guest)\/|\/(uploads|files|screenshots|pictures|export|download)(\/|$)/;
 
 /**
  * What was shared, in order, until a page says that it's in a chat or not wanted. The pages show it, but
@@ -247,7 +247,7 @@ async function badge(count) {
 async function ownPages() {
     const pages = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });
 
-    return pages.filter((page) => !new URL(page.url).pathname.startsWith('/p/'));
+    return pages.filter((page) => !/^\/(p|guest)\//.test(new URL(page.url).pathname));
 }
 
 /** Show a page, in the window that already has it or else in one where nothing gets lost. */

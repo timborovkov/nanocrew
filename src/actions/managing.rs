@@ -1064,7 +1064,9 @@ pub async fn look(maker: &Nano, person: Person, id: Option<u64>) -> laravel::Res
 }
 
 async fn card(maker: &Nano, person: Person, nano: &Nano, routines: &[Routine]) -> laravel::Result<Value> {
-    let unfinished = runs::unfinished(vec![nano.id]).await?;
+    let mut unfinished = runs::unfinished(vec![nano.id]).await?;
+    // That guests write to it is only for whoever pays for them...
+    unfinished.retain(|run| run.guest_id.is_none());
     let questions = unfinished
         .iter()
         .filter(|run| run.status == RunStatus::Waiting && Person::from(*run) == person)
@@ -1072,7 +1074,7 @@ async fn card(maker: &Nano, person: Person, nano: &Nano, routines: &[Routine]) -
     let is_at_work = unfinished.iter().any(|run| run.status != RunStatus::Waiting);
     let latest = Run::query()
         .filter(Run::nano_id.eq(nano.id))
-        .filter(Run::subagent_id.is_null())
+        .filter(Run::nanos_own())
         .filter(Run::status.is_in([RunStatus::Completed, RunStatus::Failed, RunStatus::Stopped]))
         .order_by(Run::id.desc())
         .first()

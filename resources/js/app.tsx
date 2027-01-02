@@ -9,6 +9,7 @@ import { guardGoingBack } from '@/lib/goingBack';
 import { watchPointing } from '@/lib/focus-ring';
 import { watchInstall } from '@/lib/install';
 import { watchConnection } from '@/lib/online';
+import { isForGuests, isForOutsiders } from '@/lib/outsiders';
 import { readRefusals } from '@/lib/refusals';
 import { readOnlyNewParts } from '@/lib/parts';
 import { keepSameProps } from '@/lib/same';
@@ -19,26 +20,37 @@ import { watchLeaving } from '@/lib/unsaved';
 import { watchVersion } from '@/lib/updates';
 import { guardTyping } from '@/lib/use-stay';
 import { visitOptions } from '@/lib/visiting';
-import { isForMembers, startWorker } from '@/lib/worker';
+import { startWorker } from '@/lib/worker';
 
 const pages = import.meta.glob<{ default: ComponentType }>('./pages/**/*.tsx');
 let layoutOf: ((page: string) => Layout | Layout[]) | undefined;
 
 /** Whether a page has nothing round it. `app.html` asks the same. */
 function standsAlone(page: string): boolean {
-    return ['Error', 'Invite', 'Pages/Shared'].includes(page) || page.startsWith('Auth/');
+    return (
+        ['Error', 'Invite', 'Pages/Shared'].includes(page) ||
+        page.startsWith('Auth/') ||
+        page.startsWith('Guests/')
+    );
 }
 
 readRefusals();
 watchPointing();
 watchTyping();
 
-if (isForMembers(window.location.pathname)) {
+const { pathname } = window.location;
+
+// What only follows a link never changes...
+if (!isForOutsiders(pathname) || isForGuests(pathname)) {
     watchWork();
+    watchVersion();
+}
+
+// Whoever has no account isn't offered the app, and gets no worker...
+if (!isForOutsiders(pathname)) {
     watchConnection();
     startWorker();
     watchInstall();
-    watchVersion();
 }
 
 if (guardGoingBack()) {

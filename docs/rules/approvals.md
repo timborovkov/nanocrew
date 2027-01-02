@@ -17,6 +17,7 @@ paths:
 - `Standing::decide` in `services/approvals.rs` is the one place that says whether a call runs, waits or is refused.
 - Whatever fails or isn't clear goes to the owner.
 - Files for a group in a chat app wait for the owner, in every mode, once anything from outside is in sight (`Standing::may_hand_out`). People there can't use the nano, and one of them may have asked for the file.
+- What a nano changes in an artifact that guests have, or answers to a comment there, is in front of strangers at once. So with anything from outside in sight, that's `Reach::Keeps` and not `Looks` (`Standing::tells_guests`). A new tool that puts something there goes in that list, and its `agent.check` gets the artifact's number.
 - An approval counts once, for the exact calls the owner saw. It's cleared before the command runs.
 - Someone can change a text on their card before they say yes, but only what `Declared::editable` names for that tool, never what decides where it goes. `runs::record_filled` checks that and keeps the change with the card, for that one answer (`actions::edited_calls`). It never comes with a rule or a yes to more.
 - A changed call runs through `Decision::edit`. The nano's own call stays as it was saved, or providers would refuse it. So the tool asks `Gate::was_edited`, and its result says what it ran with and that the owner changed it. `transcripts::edited` writes that down with the step before it runs, because a step's results are only saved once all of its calls are done.

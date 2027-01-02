@@ -50,7 +50,7 @@ Each area has its rules in a file of its own in [docs/rules](docs/rules). A chan
 | Any tool or text that may hold a stranger's words, replies, imports, a nano's file | [Content from outside](docs/rules/outside-content.md)                              |
 | Memories, tidying, skills, learning, work history                                  | [Memories, skills and what a nano does by itself](docs/rules/memory-and-skills.md) |
 | Nanos that ask, tell or manage each other, subagents, groups                       | [Work between nanos](docs/rules/teamwork.md)                                       |
-| Pages, documents, drawings, HTML, what is shared by a link                         | [Artifacts](docs/rules/artifacts.md)                                               |
+| Pages, documents, drawings, HTML, guests, links to share them                      | [Artifacts](docs/rules/artifacts.md)                                               |
 | Lists, their records, the board                                                    | [Lists and tasks](docs/rules/lists-and-tasks.md)                                   |
 | Asking a model, limits on spending, voice, usage reports, errors and traces        | [Models, what they cost and what leaves an install](docs/rules/models.md)          |
 | Any request to an address, web pages, search, connected servers and APIs           | [The web, and other services](docs/rules/web-and-connections.md)                   |

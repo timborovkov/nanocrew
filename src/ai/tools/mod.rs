@@ -11,6 +11,7 @@ pub mod desktop;
 pub mod drawing;
 pub mod files;
 pub mod goals;
+pub mod guest;
 pub mod history;
 pub mod keychain;
 pub mod lists;

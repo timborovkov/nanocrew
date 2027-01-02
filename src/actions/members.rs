@@ -10,8 +10,8 @@ use serde::Serialize;
 use crate::actions::delegation::{self, Aftermath};
 use crate::actions::devices::Login;
 use crate::actions::{
-    artifact_data, artifact_problems, chat_apps, chat_reads, mail, message_queue, nanos, own_computers, pins, push,
-    routines, runs, spaces, tailnets, tasks, telegram, uploads,
+    artifact_data, artifact_problems, chat_apps, chat_reads, guests, mail, message_queue, nanos, own_computers, pins,
+    push, routines, runs, spaces, tailnets, tasks, telegram, uploads,
 };
 use crate::models::{
     Group, List, Memory, Nano, NanoChoice, Person, Role, Routine, Space, SpaceInvite, SpaceMember, User,
@@ -177,6 +177,7 @@ pub async fn remove(member: &SpaceMember, by: impl Into<Person>) -> laravel::Res
         chat_reads::forget(person, space_id).await?;
         artifact_data::forget(person, space_id).await?;
         artifact_problems::forget(person, space_id).await?;
+        aftermath.add(guests::inviter_leaves(person, space_id).await?);
         push::forget(person, &nanos).await?;
         telegram::accounts::leave(person, &nanos).await?;
         mail::accounts::leave(person, &nanos).await?;

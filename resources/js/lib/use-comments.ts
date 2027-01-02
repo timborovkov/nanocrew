@@ -1,11 +1,13 @@
 import { useState } from 'react';
 
 import { threadsOf } from '@/lib/comments';
-import type { ArtifactComments, Commenting, Mark, Spot, Thread } from '@/lib/comments';
-import { useArtifactComments } from '@/lib/feed';
+import type { ArtifactComments, Commenting, Mark, Place, Spot, Thread } from '@/lib/comments';
 
 /** Everything about the comments on the artifact that's open. */
 export interface CommentsState {
+    place: Place;
+    /** Whether they can only read these. */
+    isReader: boolean;
     threads: Thread[];
     isOpen: boolean;
     /** The comment that's being looked at. */
@@ -21,20 +23,26 @@ export interface CommentsState {
     view: Commenting;
 }
 
-export function useComments(page: number, comments: ArtifactComments | null): CommentsState {
-    const own = useArtifactComments(page, comments);
+/** `isReader` is for someone who can't say anything. */
+export function useComments(
+    place: Place,
+    comments: ArtifactComments | null | undefined,
+    isReader = false,
+): CommentsState {
     const [isOpen, setOpen] = useState(false);
     const [chosen, setChosen] = useState<number>();
     const [spot, setSpot] = useState<Spot>();
     const [started, setStarted] = useState(0);
     const [asked, setAsked] = useState(0);
-    const threads = threadsOf(own?.all ?? []);
+    const threads = threadsOf(comments?.all ?? []);
     const marks = threads.flatMap(({ comment }): Mark[] =>
         comment.spot && !comment.is_done ? [{ id: comment.id, spot: comment.spot }] : [],
     );
     const about = threads.find(({ comment }) => comment.id === chosen)?.comment.spot;
 
     return {
+        place,
+        isReader,
         threads,
         isOpen,
         chosen,
@@ -55,12 +63,14 @@ export function useComments(page: number, comments: ArtifactComments | null): Co
             marks,
             active: isOpen ? (spot ?? about ?? undefined) : undefined,
             asked,
-            onPick: (next) => {
-                setOpen(true);
-                setChosen(undefined);
-                setSpot(next);
-                setStarted(started + 1);
-            },
+            onPick: isReader
+                ? undefined
+                : (next) => {
+                      setOpen(true);
+                      setChosen(undefined);
+                      setSpot(next);
+                      setStarted(started + 1);
+                  },
             onOpen: (id) => {
                 setOpen(true);
                 setSpot(undefined);
