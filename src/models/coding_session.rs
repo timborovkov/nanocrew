@@ -25,6 +25,8 @@ pub struct CodingSession {
     pub nano_id: Option<u64>,
     /// None once it's deleted.
     pub coding_workplace_id: Option<u64>,
+    /// The chat its nano goes on in, or None for the main one. It's never in a group.
+    pub side_chat_id: Option<u64>,
     /// The run in which the nano hears how it went. None before that.
     pub run_id: Option<u64>,
     /// Who works on it, also when the workplace has another one by now.

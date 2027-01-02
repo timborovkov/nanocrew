@@ -9,7 +9,7 @@ use super::lazy;
 use crate::actions::group_chats::GroupChat;
 use crate::actions::opened_files::{self, Which};
 use crate::actions::{self, pull_requests, spaces};
-use crate::models::{Group, GroupPolicy, Nano, Person, User};
+use crate::models::{Group, GroupPolicy, Nano, Person, Room, User};
 use crate::services::feed::Feed;
 
 #[laravel::input]
@@ -91,7 +91,7 @@ pub async fn show(
     let nanos: Vec<Nano> = members.into_iter().map(|(_, nano)| nano).collect();
     let nano_ids: Vec<u64> = nanos.iter().map(|nano| nano.id).collect();
     let subagent = match place.subagent {
-        Some(id) => actions::subagents::open(id, &nano_ids, Some(group.id), &user).await?,
+        Some(id) => actions::subagents::open(id, &nano_ids, Room::group(group.id), &user).await?,
         None => None,
     };
     // An open page only reads again, and its subagent may be gone by now, so its panel just closes...

@@ -10,8 +10,8 @@ use serde::Serialize;
 
 use crate::actions::chats::{self, Card};
 use crate::actions::guest_chats::{self, Visitor};
-use crate::actions::{groups, previews, spaces};
-use crate::models::{Group, Nano, Person, Run};
+use crate::actions::{groups, previews, side_chats, spaces};
+use crate::models::{Nano, Person, Run};
 
 /// Enough to see what it's about. The chat has the rest.
 const SAID_CHARS: usize = 600;
@@ -25,8 +25,8 @@ pub struct Waiting {
     held: usize,
     /// What the nano said along with it, in plain words.
     said: String,
-    /// The group it's asked in, or None for the nano's own chat.
-    group: Option<Place>,
+    /// The group or the other chat it's asked in, or None for the nano's main chat.
+    place: Option<Place>,
     /// The space it's in, for someone who's in several.
     space: Option<String>,
     routine: Option<String>,
@@ -49,7 +49,7 @@ struct Asker {
 
 #[derive(Serialize)]
 struct Place {
-    id: u64,
+    href: String,
     name: String,
 }
 
@@ -88,10 +88,7 @@ pub async fn load(person: impl Into<Person>) -> laravel::Result<Vec<Waiting>> {
         let Some(asked) = chats::asked(&present, &run).await? else {
             continue;
         };
-        let group = match run.group_id {
-            Some(id) => Group::find(id).await?,
-            None => None,
-        };
+        let place = side_chats::name_of(run.room).await?;
 
         waiting.push(Waiting {
             nano: Asker {
@@ -105,9 +102,9 @@ pub async fn load(person: impl Into<Person>) -> laravel::Result<Vec<Waiting>> {
             card: asked.card,
             held: asked.held,
             said: shortened(&previews::plain(&asked.said)),
-            group: group.map(|group| Place {
-                id: group.id,
-                name: group.name,
+            place: place.map(|name| Place {
+                href: run.chat().path(),
+                name,
             }),
             space: spaces
                 .iter()

@@ -8,6 +8,8 @@ pub struct AwaitedCommand {
     pub nano_id: u64,
     /// Who the nano works for. See `Person`.
     pub user_id: u64,
+    /// The chat its nano goes on in, or None for the main one. It's never in a group.
+    pub side_chat_id: Option<u64>,
     /// The run in which the nano hears of it. None while it still waits.
     pub run_id: Option<u64>,
     /// The request it's part of. See `Run`.

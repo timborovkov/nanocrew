@@ -6,7 +6,7 @@ use laravel::time::Timestamp;
 use serde::{Deserialize, Serialize};
 
 use super::nano::for_members;
-use super::{ChatId, Nano, User};
+use super::{ChatId, Nano, Room, User};
 use crate::actions::marks::Mark;
 
 /// Something a nano asked the person it works for, with a few answers to click. Its turn is over by then, and
@@ -15,8 +15,10 @@ use crate::actions::marks::Mark;
 pub struct Question {
     pub id: u64,
     pub nano_id: u64,
-    /// The group it was asked in, or None for the nano's own chat.
-    pub group_id: Option<u64>,
+    /// The chat it was asked in.
+    #[embed(prefix = "")]
+    #[serde(skip)]
+    pub room: Room,
     /// Who was asked. Nobody else can click. See `Person`.
     pub user_id: u64,
     /// The run that asked.
@@ -80,7 +82,7 @@ pub struct QuestionMessage {
 
 impl Question {
     pub fn chat(&self) -> ChatId {
-        ChatId::shared(self.nano_id, self.group_id)
+        self.room.chat(self.nano_id)
     }
 }
 

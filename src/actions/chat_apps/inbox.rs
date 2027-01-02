@@ -17,7 +17,7 @@ use crate::actions::messaging::written::escaped;
 use crate::actions::messaging::{self, buttons, pick, stops};
 use crate::actions::questions::go_on;
 use crate::actions::{runs, uploads};
-use crate::models::{ChatAccount, ChatApp, ChatKind, MessageRequest, Nano, Trigger};
+use crate::models::{ChatAccount, ChatApp, ChatKind, MessageRequest, Nano, Room, Trigger};
 use crate::services::chat_apps::{Api, Incoming, Refusal};
 
 const INCOMING: &str = "chat_incoming";
@@ -718,7 +718,7 @@ async fn deliver(desk: &Desk<'_>, row: &Row, account: &ChatAccount, message: &In
             outside: trigger.brings_outside(),
             ..Sight::default()
         },
-        ..runs::Work::new(account, trigger, words)
+        ..runs::Work::new(Room::MAIN, account, trigger, words)
     };
     let kept = uploads::keep_all(&nano, read).await?;
     // Both are saved together, so neither a restart nor getting it again can start it twice...

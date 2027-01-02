@@ -21,7 +21,7 @@ use crate::actions::questions::go_on;
 use crate::actions::runs::on_heap;
 use crate::actions::voice::{self, Unheard, VoiceModel};
 use crate::actions::{goals, runs, uploads};
-use crate::models::{Goal, GoalStatus, MessageRequest, Nano, TelegramAccount, TelegramBot, Trigger, User};
+use crate::models::{Goal, GoalStatus, MessageRequest, Nano, Room, TelegramAccount, TelegramBot, Trigger, User};
 use crate::services::hidden::reveal;
 use crate::services::telegram::format::Rich;
 use crate::services::telegram::updates::{Attached, Message, Person, Place, Press, Update, Voice, note_name};
@@ -841,7 +841,7 @@ async fn deliver(
         quoted: quoted.as_deref(),
         forwarded: how.forwarded,
         keeps_at: how.keeps_at,
-        ..runs::Work::new(account, Trigger::Message, words)
+        ..runs::Work::new(Room::MAIN, account, Trigger::Message, words)
     };
     let kept = uploads::keep_all(&nano, read).await?;
     // Both are saved together, so neither a restart nor Telegram sending it again can start it twice...

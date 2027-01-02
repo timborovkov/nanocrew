@@ -5,7 +5,7 @@ use laravel::prelude::*;
 use laravel::time::Timestamp;
 use serde::{Deserialize, Serialize};
 
-use super::Specialty;
+use super::{Room, Specialty};
 use crate::actions::marks::Mark;
 
 /// A copy of a nano that works on one task by itself, in a conversation of its own. The nano goes on
@@ -18,8 +18,10 @@ pub struct Subagent {
     pub nano_id: u64,
     /// Who it works for. See `Person`.
     pub user_id: u64,
-    /// The group whose chat it was started in, or None for the nano's own chat.
-    pub group_id: Option<u64>,
+    /// The chat it was started in.
+    #[embed(prefix = "")]
+    #[serde(skip)]
+    pub room: Room,
     /// The other nano's request that it helps with.
     pub exchange_id: Option<u64>,
     /// The run that started it, and the call.

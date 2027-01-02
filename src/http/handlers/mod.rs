@@ -139,6 +139,7 @@ pub mod settings;
 pub mod setups;
 pub mod shared_memories;
 pub mod shares;
+pub mod side_chats;
 pub mod skill_imports;
 pub mod skill_settings;
 pub mod skill_updates;

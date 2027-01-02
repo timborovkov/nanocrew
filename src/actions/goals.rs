@@ -17,7 +17,7 @@ use crate::actions::{
     awaited_commands, coding_sessions, message_queue, questions, replies, spaces, spending, subagents, unread_tools,
 };
 use crate::ai::NanoAgent;
-use crate::models::{ChatId, Goal, GoalStatus, Nano, Person, Run, RunStatus, Trigger};
+use crate::models::{ChatId, Goal, GoalStatus, Nano, Person, Room, Run, RunStatus, Trigger};
 
 /// How many runs in a row may end with nothing done. One that went round in circles counts twice.
 const MAX_IDLE: u32 = 3;
@@ -155,9 +155,10 @@ pub async fn hear(run: &mut Run, nano: &Nano, goal: &Goal) -> laravel::Result<()
     Ok(())
 }
 
-/// Whether a run is part of what goes on between a nano and its person in its own chat.
+/// Whether a run is part of what goes on between a nano and its person in its main chat.
 fn is_theirs(run: &Run) -> bool {
-    run.is_in_own_chat()
+    // It only keeps at something in its main chat so far...
+    run.conversation() == ChatId::Nano(run.nano_id)
         && run.exchange_id.is_none()
         && !matches!(
             run.trigger,
@@ -369,7 +370,7 @@ pub async fn written_since(goal: &Goal) -> laravel::Result<Vec<String>> {
     let mut messages = Run::query()
         .filter(Run::nano_id.eq(goal.nano_id))
         .filter(Run::user_id.eq(goal.user_id))
-        .filter(Run::group_id.is_null())
+        .filter(Run::in_conversation(ChatId::Nano(goal.nano_id)))
         .filter(Run::trigger.eq(Trigger::Message))
         .filter(Run::forwarded.eq(false))
         .filter(Run::created_at.ge(goal.created_at))
@@ -525,7 +526,7 @@ async fn go_on(goal: &mut Goal, nano: &Nano, why: &str) -> laravel::Result<After
         return Ok(Aftermath::default());
     }
 
-    runs::add(nano, &*goal, Trigger::Goal, why, Place::default()).await?;
+    runs::add(nano, &*goal, Trigger::Goal, why, Place::in_room(Room::MAIN)).await?;
     update!(goal {
         wakes_at: None::<Timestamp>,
         note: None::<String>,
@@ -547,10 +548,10 @@ async fn is_busy(goal: &Goal, nano: &Nano) -> laravel::Result<bool> {
         return Ok(true);
     }
 
-    Ok(subagents::has_any_at_work(nano, person).await?
-        || !delegation::open_for(nano, None, person).await?.is_empty()
-        || awaited_commands::has_any(nano, person).await?
-        || coding_sessions::has_any(nano, person).await?
+    Ok(subagents::has_any_at_work(nano, Room::MAIN, person).await?
+        || !delegation::open_for(nano, Room::MAIN, person).await?.is_empty()
+        || awaited_commands::has_any(nano, Room::MAIN, person).await?
+        || coding_sessions::has_any(nano, Room::MAIN, person).await?
         || message_queue::has_next(ChatId::Nano(nano.id), person).await?)
 }
 
@@ -632,7 +633,11 @@ async fn end_quietly(goal: &mut Goal) -> laravel::Result<()> {
 }
 
 /// Pause what a nano keeps at, because its person stopped it. Call it in the transaction that does it.
-pub async fn stopped(nano: &Nano, person: Person) -> laravel::Result<()> {
+pub async fn stopped(nano: &Nano, room: Room, person: Person) -> laravel::Result<()> {
+    if room != Room::MAIN {
+        return Ok(());
+    }
+
     match open(nano.id, person).await? {
         Some(mut goal) if goal.status == GoalStatus::Active => pause(&mut goal).await,
         _ => Ok(()),
@@ -697,7 +702,7 @@ pub async fn end(goal_id: u64) -> laravel::Result<()> {
     .await?;
 
     match ended {
-        Some(goal) => runs::stop(&Nano::find_or_fail(goal.nano_id).await?, &goal).await,
+        Some(goal) => runs::stop(&Nano::find_or_fail(goal.nano_id).await?, Room::MAIN, &goal).await,
         None => Ok(()),
     }
 }

@@ -5,16 +5,16 @@ use std::collections::BTreeSet;
 use app::actions::artifact_comments::{self, Said};
 use app::actions::nanos::open_conversation;
 use app::actions::tasks::Change;
-use app::actions::{groups, invites, lists, members, readings, spaces, tasks, voice};
+use app::actions::{groups, invites, lists, members, readings, side_chats, spaces, tasks, voice};
 use app::ai::nano_agent::NanoAgent;
 use app::models::{
     ApprovalRule, Block, CallStatus, Can, ChatAccount, ChatApp, ChatKind, Choice, CodingSession, CodingWorkplace,
     Effect, FieldKind, Goal, GroupMessage, GuestLink, GuestRole, IncomingMail, MailAccount, McpServer, Meeting,
     MeetingService, MeetingStatus, Memory, ModelConnection, Nano, NanoPicture, OwnComputer, Page, PageGuest, PageKind,
     PagePicture, PageRevision, Passkey, Pause, PaymentCard, PhoneCall, Platform, Provider, PushSubscription, Question,
-    QueuedMessage, Recording, RecordsPart, RecordsView, RegisteredApp, Routine, RuleKind, Run, SavedLogin, Screenshot,
-    SharedFile, Skill, SpaceInvite, SpaceMember, SsoAccount, SsoSetting, Subagent, TaskChange, TaskPart, TaskStatus,
-    TelegramAccount, Tidying, Trigger, Upload, User, WaitingMail,
+    QueuedMessage, Recording, RecordsPart, RecordsView, RegisteredApp, Room, Routine, RuleKind, Run, SavedLogin,
+    Screenshot, SharedFile, Skill, SpaceInvite, SpaceMember, SsoAccount, SsoSetting, Subagent, TaskChange, TaskPart,
+    TaskStatus, TelegramAccount, Tidying, Trigger, Upload, User, WaitingMail,
 };
 use app::services::calls::talk::Line;
 use app::services::sandbox::{Sandbox, ScreenOf};
@@ -37,7 +37,7 @@ enum Who {
     Members,
     /// The space's owners.
     Owners,
-    /// Whoever hired the nano, and the space's owners. The others know it's there.
+    /// Whoever hired the nano or opened the chat, and the space's owners. The others know it's there.
     MakerOrOwners,
     /// Whoever set the install up.
     Installer,
@@ -93,6 +93,16 @@ const ROUTES: &[(&str, Who)] = &[
     ("POST /import/preview", SignedIn),
     ("POST /import", SignedIn),
     ("GET /nanos/{nano}", Members),
+    ("POST /nanos/{nano}/chats", Members),
+    ("GET /chats/{side_chat}", Members),
+    ("PATCH /chats/{side_chat}", Members),
+    ("POST /chats/{side_chat}/messages", Members),
+    ("POST /chats/{side_chat}/stop", Members),
+    ("POST /chats/{side_chat}/queue", Members),
+    ("POST /chats/{side_chat}/read", Members),
+    ("POST /chats/{side_chat}/readings", Members),
+    ("GET /chats/{side_chat}/watch", Members),
+    ("DELETE /chats/{side_chat}", MakerOrOwners),
     ("PATCH /nanos/{nano}", Members),
     ("POST /nanos/{nano}/picture", Members),
     ("GET /nanos/{nano}/pictures/{picture}", Members),
@@ -558,7 +568,9 @@ impl World {
         let group = groups::start(space.id, &holder, "Launch", &[nano.id, other.id])
             .await?
             .expect("a group");
+        let side_chat = side_chats::open(&nano, &holder).await?;
         let run = create!(Run {
+            room: Room::MAIN,
             nano_id: nano.id,
             user_id: holder.id,
             prompt: "Hi",
@@ -569,6 +581,7 @@ impl World {
         })
         .await?;
         let subagent = create!(Subagent {
+            room: Room::MAIN,
             nano_id: nano.id,
             user_id: holder.id,
             conversation_id: laravel::str::uuid7().to_string(),
@@ -632,6 +645,7 @@ impl World {
         })
         .await?;
         let question = create!(Question {
+            room: Room::MAIN,
             nano_id: nano.id,
             user_id: holder.id,
             run_id: run.id,
@@ -1029,6 +1043,7 @@ impl World {
             ids: vec![
                 ("{nano}", nano.id),
                 ("{group}", group.id),
+                ("{side_chat}", side_chat.id),
                 ("{goal}", goal.id),
                 ("{question}", question.id),
                 ("{meeting}", meeting.id),
@@ -1238,22 +1253,26 @@ async fn every_route_says_who_it_is_for(app: Application) {
 /// Every route takes a few worlds, and one after the other that takes minutes. So these four share them out.
 const PARTS: usize = 4;
 
-#[laravel::test]
+fn with_more_chats() -> Application {
+    app::testing::configure().with_env("MORE_CHATS", "true").create()
+}
+
+#[laravel::test(app = with_more_chats)]
 async fn nobody_gets_in_at_the_first_part(app: Application) -> laravel::Result<()> {
     try_routes(&app, 0).await
 }
 
-#[laravel::test]
+#[laravel::test(app = with_more_chats)]
 async fn nobody_gets_in_at_the_second_part(app: Application) -> laravel::Result<()> {
     try_routes(&app, 1).await
 }
 
-#[laravel::test]
+#[laravel::test(app = with_more_chats)]
 async fn nobody_gets_in_at_the_third_part(app: Application) -> laravel::Result<()> {
     try_routes(&app, 2).await
 }
 
-#[laravel::test]
+#[laravel::test(app = with_more_chats)]
 async fn nobody_gets_in_at_the_last_part(app: Application) -> laravel::Result<()> {
     try_routes(&app, 3).await
 }

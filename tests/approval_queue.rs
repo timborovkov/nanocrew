@@ -99,11 +99,14 @@ async fn everything_that_waits_is_answered_in_one_place(app: Application) -> lar
     assert_eq!(commands(&approvals), ["ls", "rm notes", "date"]);
     assert_eq!(count, json!(3));
     assert_eq!(approvals[0]["nano"]["name"], "Bo");
-    assert_eq!(approvals[0]["group"], Value::Null);
+    assert_eq!(approvals[0]["place"], Value::Null);
     // They're only in one space...
     assert_eq!(approvals[0]["space"], Value::Null);
     assert_eq!(approvals[0]["nano"]["is_shared"], false);
-    assert_eq!(approvals[2]["group"], json!({ "id": group.id, "name": "Launch" }));
+    assert_eq!(
+        approvals[2]["place"],
+        json!({ "href": format!("/groups/{}", group.id), "name": "Launch" })
+    );
 
     answer(&app, &user, &approvals[0], true).await?;
     answer(&app, &user, &approvals[1], false).await?;

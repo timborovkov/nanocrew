@@ -20,8 +20,8 @@ use crate::actions::{
 };
 use crate::ai::skills;
 use crate::models::{
-    ChatId, Group, GroupMessage, Nano, PageGuest, Person, Question, Reply, Run, RunStatus, Seat, SharedFile, Subagent,
-    Trigger, User,
+    ChatId, Group, GroupMessage, Nano, PageGuest, Person, Question, Reply, Room, Run, RunStatus, Seat, SharedFile,
+    SideChat, Subagent, Trigger, User,
 };
 use crate::services::feed::Feed;
 
@@ -115,7 +115,7 @@ pub async fn list(space_id: u64, viewer: impl Into<Person>) -> laravel::Result<V
     // All at once, because the sidebar has them on every page...
     let ids: Vec<u64> = groups.iter().map(|group| group.id).collect();
     let mut unfinished = Run::unfinished()
-        .filter(Run::group_id.is_in(ids.clone()))
+        .filter(Run::room.in_groups(ids.clone()))
         .filter(Run::nanos_own())
         .order_by(Run::id.asc())
         .get()
@@ -139,7 +139,7 @@ pub async fn list(space_id: u64, viewer: impl Into<Person>) -> laravel::Result<V
         .into_iter()
         .map(|group| {
             let unfinished: Vec<Run> = unfinished
-                .extract_if(.., |run| run.group_id == Some(group.id))
+                .extract_if(.., |run| run.room == Room::group(group.id))
                 .collect();
             let latest = latest.remove(&group.id);
 
@@ -242,7 +242,7 @@ async fn seated(group_ids: Vec<u64>) -> laravel::Result<Vec<(Seat, Nano)>> {
 /// The group's runs that haven't ended yet, oldest first.
 pub async fn unfinished(group: &Group) -> laravel::Result<Vec<Run>> {
     Run::unfinished()
-        .filter(Run::group_id.eq(group.id))
+        .filter(Run::room.eq(&Room::group(group.id)))
         .order_by(Run::id.asc())
         .get()
         .await
@@ -251,10 +251,23 @@ pub async fn unfinished(group: &Group) -> laravel::Result<Vec<Run>> {
 /// The nano as it is in the conversation a run belongs to: itself, but with that conversation.
 ///
 /// Its memory, computer and instructions are the same everywhere. None if it left the group, or the
-/// subagent isn't there any more. Pass the nano from its own chat.
+/// subagent isn't there any more.
 pub async fn present(nano: &Nano, chat: ChatId) -> laravel::Result<Option<Nano>> {
     let conversation_id = match chat {
-        ChatId::Nano(_) => Some(nano.conversation_id.clone()),
+        // Not the one it's loaded with, which may be that of another chat...
+        ChatId::Nano(_) => {
+            Nano::query()
+                .filter(Nano::id.eq(nano.id))
+                .value(Nano::conversation_id)
+                .await?
+        }
+        ChatId::Side(id) => {
+            SideChat::query()
+                .filter(SideChat::id.eq(id))
+                .filter(SideChat::nano_id.eq(nano.id))
+                .value(SideChat::conversation_id)
+                .await?
+        }
         ChatId::Group(id) => {
             Seat::query()
                 .filter(Seat::group_id.eq(id))
@@ -288,6 +301,15 @@ pub async fn chat_of(nano: &Nano) -> laravel::Result<ChatId> {
 
     if let Some(id) = group {
         return Ok(ChatId::Group(id));
+    }
+
+    let side_chat = SideChat::query()
+        .filter(SideChat::conversation_id.eq(conversation_id))
+        .value(SideChat::id)
+        .await?;
+
+    if let Some(id) = side_chat {
+        return Ok(ChatId::Side(id));
     }
 
     let subagent = Subagent::query()
@@ -422,7 +444,7 @@ pub async fn change(
         .iter()
         .filter(|(_, nano)| leave.contains(&nano.id))
     {
-        subagents::make_way(nano, Some(group.id), person).await?;
+        subagents::make_way(nano, Some(Room::group(group.id)), person).await?;
     }
 
     let changed = db::transaction(async |_tx| {
@@ -446,7 +468,7 @@ pub async fn change(
                 .filter(db::col("nano_id").eq(seat.nano_id))
                 .delete()
                 .await?;
-            subagents::forget(&nano, Some(group.id)).await?;
+            subagents::forget(&nano, Some(Room::group(group.id))).await?;
             forget_conversation(&seat.conversation_id).await?;
             seat.delete().await?;
         }
@@ -491,7 +513,7 @@ pub async fn disband(group: Group, person: impl Into<Person>) -> laravel::Result
     }
 
     for (_, nano) in &here {
-        subagents::make_way(nano, Some(group_id), person).await?;
+        subagents::make_way(nano, Some(Room::group(group_id)), person).await?;
     }
 
     let disbanded = db::transaction(async |_tx| {
@@ -507,7 +529,7 @@ pub async fn disband(group: Group, person: impl Into<Person>) -> laravel::Result
         for (seat, nano) in members {
             aftermath.add(call_off(&group, &nano).await?);
             waiting::browser_taken(&nano).await?;
-            subagents::forget(&nano, Some(group.id)).await?;
+            subagents::forget(&nano, Some(Room::group(group.id))).await?;
             forget_conversation(&seat.conversation_id).await?;
         }
 
@@ -540,6 +562,11 @@ pub async fn leave_all(nano: &Nano) -> laravel::Result<()> {
     }
 
     Ok(())
+}
+
+/// The chat that a nano is loaded for, without what has no room of its own.
+pub async fn room_of(nano: &Nano) -> laravel::Result<Room> {
+    Ok(Room::of(chat_of(nano).await?).unwrap_or(Room::MAIN))
 }
 
 pub async fn forget_conversation(conversation_id: &str) -> laravel::Result<()> {
@@ -707,10 +734,9 @@ pub async fn say(
     for nano in &recipients {
         let place = Place {
             chain: chain.clone(),
-            group_id: Some(group.id),
             group_message_id: Some(message.id),
             may_pass,
-            ..Place::default()
+            ..Place::in_room(Room::group(group.id))
         };
 
         runs::add(nano, person, Trigger::Group, text, place).await?;
@@ -827,7 +853,7 @@ async fn asking_in_words(group: &Group, person: Person, seated: &[u64]) -> larav
 pub async fn reply(run: &Run, nano: &Nano, text: &str, stopping: bool) -> laravel::Result<Aftermath> {
     let text = text.trim();
 
-    let Some(group_id) = run.group_id.filter(|_| !text.is_empty() && !is_pass(text)) else {
+    let Some(group_id) = run.room.in_group().filter(|_| !text.is_empty() && !is_pass(text)) else {
         return Ok(Aftermath::default());
     };
 
@@ -850,7 +876,7 @@ pub async fn speak(nano: &Nano, run_id: u64, group: &Group, text: &str) -> larav
     let (names, aftermath) = db::transaction(async |_tx| {
         let run = shared_files::still_running(run_id).await?;
 
-        if run.group_id == Some(group.id) {
+        if run.room == Room::group(group.id) {
             return Err(laravel::abort_with(
                 422,
                 "You're in that group right now, and your final reply goes there.",
@@ -948,7 +974,7 @@ pub fn may_be_a_pass(text: &str) -> bool {
 pub async fn hear(run: &mut Run, nano: &Nano) -> laravel::Result<()> {
     let mut messages = missed(run, nano).await?.messages;
 
-    if let Some(group_id) = run.group_id {
+    if let Some(group_id) = run.room.in_group() {
         // What they answer is quoted too, however old it is...
         let own = match run.group_message_id {
             Some(id) => GroupMessage::find(id).await?,
@@ -982,7 +1008,7 @@ struct Missed {
 
 /// What the others and the owner said in a run's group since the nano's last turn.
 async fn missed(run: &Run, nano: &Nano) -> laravel::Result<Missed> {
-    let (Some(group_id), Some(message_id)) = (run.group_id, run.group_message_id) else {
+    let (Some(group_id), Some(message_id)) = (run.room.in_group(), run.group_message_id) else {
         return Ok(Missed::default());
     };
 
@@ -1050,7 +1076,7 @@ async fn missed(run: &Run, nano: &Nano) -> laravel::Result<Missed> {
 /// The last message before this one that a nano had a turn for. It has read everything up to there.
 async fn read_before(group_id: u64, nano_id: u64, message_id: u64) -> laravel::Result<u64> {
     let run = Run::query()
-        .filter(Run::group_id.eq(group_id))
+        .filter(Run::room.eq(&Room::group(group_id)))
         .filter(Run::nano_id.eq(nano_id))
         .filter(Run::prompt_saved.eq(true))
         .filter(Run::group_message_id.lt(message_id))
@@ -1320,7 +1346,10 @@ async fn is_busy(group: &Group, nano: &Nano, person: Person, way: Way) -> larave
         run.nano_id == nano.id && !makes_way && (run.status == RunStatus::Running || is_own)
     });
 
-    Ok(has_runs || !delegation::open_for(nano, Some(group.id), person).await?.is_empty())
+    Ok(has_runs
+        || !delegation::open_for(nano, Room::group(group.id), person)
+            .await?
+            .is_empty())
 }
 
 async fn any_busy(group: &Group, members: &[(Seat, Nano)], person: Person, way: Way) -> laravel::Result<bool> {
@@ -1338,7 +1367,7 @@ async fn any_busy(group: &Group, members: &[(Seat, Nano)], person: Person, way: 
 async fn withdraw(group: &Group, nano: &Nano) -> laravel::Result<Aftermath> {
     let mut left = unfinished(group).await?;
     left.retain(|run| run.nano_id == nano.id);
-    let asked = delegation::open_from(nano, Some(group.id)).await?;
+    let asked = delegation::open_from(nano, Room::group(group.id)).await?;
     delegation::close_mentions(nano, group.id).await?;
 
     delegation::withdraw(left, asked).await
@@ -1350,7 +1379,7 @@ async fn call_off(group: &Group, nano: &Nano) -> laravel::Result<Aftermath> {
         .await?
         .into_iter()
         .filter(|run| run.nano_id == nano.id);
-    let asked = delegation::open_from(nano, Some(group.id)).await?;
+    let asked = delegation::open_from(nano, Room::group(group.id)).await?;
     let chains = left
         .map(|run| run.chain)
         .chain(asked.into_iter().map(|exchange| exchange.chain));

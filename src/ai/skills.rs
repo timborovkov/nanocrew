@@ -81,7 +81,7 @@ pub async fn picked(nano: &Nano, run: &Run) -> laravel::Result<Option<String>> {
     }
 
     // In a group they may say first who it's for...
-    let members = match run.group_id {
+    let members = match run.room.in_group() {
         Some(id) => groups::names(id).await?,
         None => Vec::new(),
     };

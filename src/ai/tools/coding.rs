@@ -6,7 +6,7 @@ use serde_json::{Value, json};
 use crate::actions::coding_sessions::{self, Task};
 use crate::actions::github_access::Repositories;
 use crate::actions::workplaces::{self, Wanted, Who};
-use crate::actions::{coding, github_access};
+use crate::actions::{coding, github_access, groups};
 use crate::ai::NanoAgent;
 use crate::models::{CodingAgent, CodingSession, CodingWorkplace};
 
@@ -94,7 +94,8 @@ pub(crate) async fn stop_coding(
 ) -> laravel::Result<Value> {
     agent.check(&call, "stop_coding", json!({})).await?;
 
-    coding_sessions::stop(&agent.nano, agent.gate.person(), session).await?;
+    let room = groups::room_of(&agent.nano).await?;
+    coding_sessions::stop(&agent.nano, room, agent.gate.person(), session).await?;
 
     Ok(json!("It's stopped."))
 }

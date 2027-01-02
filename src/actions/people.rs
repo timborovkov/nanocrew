@@ -61,7 +61,7 @@ pub async fn others_since(nano: &Nano, person: Person, transcript: &Transcript) 
         .max();
     let group = match transcript.chat() {
         ChatId::Group(id) => Group::find(id).await?,
-        ChatId::Nano(_) | ChatId::Subagent(_) | ChatId::Guest(_) => None,
+        ChatId::Nano(_) | ChatId::Side(_) | ChatId::Subagent(_) | ChatId::Guest(_) => None,
     };
     let group = group
         .filter(|group| group.name_by != Some(person.id()))

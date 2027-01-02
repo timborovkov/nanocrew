@@ -154,7 +154,7 @@ impl<'a> Chat<'a> {
     async fn of(nano: &'a Nano) -> laravel::Result<Self> {
         Ok(match groups::chat_of(nano).await? {
             ChatId::Group(id) => Self::Group(id),
-            ChatId::Nano(_) | ChatId::Subagent(_) | ChatId::Guest(_) => Self::Own(nano),
+            ChatId::Nano(_) | ChatId::Side(_) | ChatId::Subagent(_) | ChatId::Guest(_) => Self::Own(nano),
         })
     }
 

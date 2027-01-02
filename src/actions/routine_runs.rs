@@ -9,7 +9,7 @@ use crate::actions::routines::{self, GAP, zone};
 use crate::actions::spending::{self, Hold};
 use crate::actions::webhooks::{MAX_TEXT_BYTES, Sent};
 use crate::actions::{delegation, github_deliveries, pull_requests, runs, spaces};
-use crate::models::{CheckResult, GithubEvent, Nano, Routine, Run, RunStatus, Trigger, Wait};
+use crate::models::{CheckResult, GithubEvent, Nano, Room, Routine, Run, RunStatus, Trigger, Wait};
 use crate::services::runner::Runner;
 
 /// A routine that fails this many times in a row is paused, instead of failing all day.
@@ -226,6 +226,7 @@ pub async fn queue(routine: &Routine, nano: &Nano, cause: Cause<'_>) -> laravel:
 
     create!(Run {
         nano: nano,
+        room: Room::MAIN,
         user_id: routine.user_id,
         trigger: Trigger::Routine,
         status: RunStatus::Queued,

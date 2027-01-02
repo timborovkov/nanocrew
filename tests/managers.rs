@@ -9,7 +9,7 @@ use app::actions::{approvals, chats, groups, nano_choices, runs};
 use app::ai::{NanoAgent, Reviewer};
 use app::models::{
     ApprovalMode, Effect, Effort, Exchange, ExchangeStatus, Group, GroupMessage, ListedModel, ModelConnection, Nano,
-    NanoChoice, Person, Routine, RuleKind, Run, RunStatus, Trigger, User,
+    NanoChoice, Person, Room, Routine, RuleKind, Run, RunStatus, Trigger, User,
 };
 
 use app::services::sandbox::{Browser, Sandbox};
@@ -244,7 +244,7 @@ async fn content_from_outside_makes_it_ask_in_every_mode(_app: Application) -> l
                     .as_str()
                     .is_some_and(|reason| reason.contains("from outside"))
             );
-            runs::stop(&mira, owner(&mira).await?).await?;
+            runs::stop(&mira, Room::MAIN, owner(&mira).await?).await?;
             settle_all().await?;
         }
 
@@ -1183,7 +1183,7 @@ async fn a_nano_gets_others_together(app: Application) -> laravel::Result<()> {
         .collect();
     assert_eq!(said, [("Mira", "@Otto, what's missing?"), ("Otto", "The invitations.")]);
     let turn = latest(&otto).await?;
-    assert_eq!((turn.trigger, turn.group_id), (Trigger::Mention, Some(group.id)));
+    assert_eq!((turn.trigger, turn.room), (Trigger::Mention, Room::group(group.id)));
     assert!(latest(&ada).await.is_err());
 
     let change = json!({ "id": group.id, "current_name": "Launch", "name": "Fair", "take_out": [it(&ada)] });

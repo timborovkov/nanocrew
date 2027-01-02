@@ -7,8 +7,8 @@ use super::emails::{Does, Email};
 use crate::actions::approvals::{self, Question};
 use crate::actions::delegation::Errand;
 use crate::actions::waiting::Step;
-use crate::actions::{groups, list_changes};
-use crate::models::{Group, Nano, NanoChange, PartName, Review, Run};
+use crate::actions::{groups, list_changes, side_chats};
+use crate::models::{Nano, NanoChange, PartName, Review, Run};
 use crate::services::approvals::Declared;
 use crate::services::hidden::reveal;
 
@@ -81,12 +81,9 @@ async fn reason(run: &Run) -> laravel::Result<Option<String>> {
         return Ok(Some(format!("It needs this for {}{through}{place}.", reveal(&from))));
     }
 
-    let group = match run.group_id {
-        Some(id) => Group::find(id).await?,
-        None => None,
-    };
+    let chat = side_chats::name_of(run.room).await?;
 
-    Ok(group.map(|group| format!("It asks this in {}.", reveal(&group.name))))
+    Ok(chat.map(|chat| format!("It asks this in {}.", reveal(&chat))))
 }
 
 /// Everything a run asks, in words. Whoever answers has to see all of it, so a channel that can't show it

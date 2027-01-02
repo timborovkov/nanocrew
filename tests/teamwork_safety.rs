@@ -10,8 +10,8 @@ use app::actions::webhooks::Sent;
 use app::actions::{approvals, chats, group_chats, groups, memories, nano_choices, routine_runs, runs};
 use app::ai::{NanoAgent, Reviewer};
 use app::models::{
-    ApprovalMode, ChatId, Effect, Exchange, ExchangeStatus, Group, Nano, Routine, RuleKind, Run, RunStatus, Trigger,
-    User, When,
+    ApprovalMode, ChatId, Effect, Exchange, ExchangeStatus, Group, Nano, Room, Routine, RuleKind, Run, RunStatus,
+    Trigger, User, When,
 };
 use app::services::sandbox::Sandbox;
 use app::testing::{settle_all, space_of};
@@ -510,7 +510,7 @@ async fn a_request_that_was_never_read_does_not_use_up_the_mark(app: Application
         tokio::time::sleep(Duration::from_millis(5)).await;
     }
     assert!(waiting().await?);
-    runs::stop(&pip, app::testing::owner(&pip).await?).await?;
+    runs::stop(&pip, Room::MAIN, app::testing::owner(&pip).await?).await?;
     settle_all().await?;
     drop(fake);
     assert!(!latest(&scout).await?.prompt_saved);
@@ -1104,7 +1104,7 @@ async fn work_stopped_halfway_leaves_a_history_that_can_go_on(app: Application) 
         if shared {
             runs::stop_group(&group, &user).await?;
         } else {
-            runs::stop(&pip, app::testing::owner(&pip).await?).await?;
+            runs::stop(&pip, Room::MAIN, app::testing::owner(&pip).await?).await?;
         }
         settle_all().await?;
         drop(fake);

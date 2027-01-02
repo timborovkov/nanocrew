@@ -12,7 +12,7 @@ use super::mailbox::{self, Named};
 use super::{accounts, others, outbox, waiting};
 use crate::actions::{messaging, runs, uploads};
 use crate::models::{
-    IncomingMail, MailAccount, MailCode, MailInbox, Mailbox, MessageRequest, Nano, NanoPolicy, Trigger, User,
+    IncomingMail, MailAccount, MailCode, MailInbox, Mailbox, MessageRequest, Nano, NanoPolicy, Room, Trigger, User,
 };
 use crate::services::mail::imap::{Listed, Place};
 use crate::services::mail::message::{Attachment, MAX_BYTES, Mail};
@@ -996,7 +996,7 @@ pub(super) async fn save_run(
     words: &str,
     kept: &[uploads::Kept],
 ) -> laravel::Result<()> {
-    let mut work = runs::Work::new(account, Trigger::Mail, words);
+    let mut work = runs::Work::new(Room::MAIN, account, Trigger::Mail, words);
     work.seen.outside = true;
     let run = runs::save(nano, &work, kept).await?;
 

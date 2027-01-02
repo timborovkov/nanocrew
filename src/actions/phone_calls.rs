@@ -20,7 +20,7 @@ use crate::actions::runs::{self, Work};
 use crate::actions::{call_settings, incoming_calls, models, routines, spaces, spending, uploads};
 use crate::ai::chosen_model;
 use crate::models::{
-    CallSetting, CallStatus, Carrier, ModelConnection, Nano, Person, PhoneCall, Provider, Purpose, Run, Trigger,
+    CallSetting, CallStatus, Carrier, ModelConnection, Nano, Person, PhoneCall, Provider, Purpose, Room, Run, Trigger,
     UsageRecord, User,
 };
 use crate::services::calls::live::{LiveCalls, Opening, Openings};
@@ -714,7 +714,7 @@ async fn finish(id: u64, ending: &str) -> laravel::Result<()> {
         let Some(mut call) = open else {
             return Ok(false);
         };
-        let run = runs::save(&nano, &Work::new(person, Trigger::Call, &prompt), &kept).await?;
+        let run = runs::save(&nano, &Work::new(Room::MAIN, person, Trigger::Call, &prompt), &kept).await?;
 
         update!(call {
             status: status,

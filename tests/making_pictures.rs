@@ -4,8 +4,8 @@ use app::actions::nanos::open_conversation;
 use app::actions::{chats, coding, runs};
 use app::ai::NanoAgent;
 use app::models::{
-    ApprovalMode, CodingAgent, CodingComputer, ModelConnection, Nano, Provider, Purpose, Run, Trigger, UsageRecord,
-    User,
+    ApprovalMode, CodingAgent, CodingComputer, ModelConnection, Nano, Provider, Purpose, Room, Run, Trigger,
+    UsageRecord, User,
 };
 use app::services::addresses::Address;
 use app::services::image_models::{self, Wanted};
@@ -362,7 +362,7 @@ async fn one_request_gets_ten_pictures_over_all_its_nanos(app: Application) -> l
         "Go on",
         runs::Place {
             chain: first.chain.clone(),
-            ..runs::Place::default()
+            ..runs::Place::in_room(Room::MAIN)
         },
     )
     .await?;

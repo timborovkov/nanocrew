@@ -16,7 +16,7 @@ use crate::actions::delegation::plain;
 use crate::actions::{awaited_commands, coding_sessions, github_access, pull_requests};
 use crate::ai::NanoAgent;
 use crate::models::{
-    CodingAgent, CodingSession, CodingStep, Nano, Outcome, Person, PullRequest, Run, RunStatus, StepKind, User,
+    CodingAgent, CodingSession, CodingStep, Nano, Outcome, Person, PullRequest, Room, Run, RunStatus, StepKind, User,
 };
 use crate::services::feed::Feed;
 use crate::services::sandbox::{Sandbox, With, quote};
@@ -430,10 +430,10 @@ async fn pulls_of(sessions: &[CodingSession], viewer: Person) -> laravel::Result
         .collect())
 }
 
-/// The sessions that calls in a nano's own chat are about, and all that are at work there, oldest first. Only this
+/// The sessions that calls in one of a nano's own chats are about, and all that are at work there, oldest first. Only this
 /// person's.
-pub async fn shown(nano: &Nano, viewer: Person, named: Vec<u64>) -> laravel::Result<Vec<Shown>> {
-    let sessions = coding_sessions::of(nano, viewer)
+pub async fn shown(nano: &Nano, room: Room, viewer: Person, named: Vec<u64>) -> laravel::Result<Vec<Shown>> {
+    let sessions = coding_sessions::of(nano, room, viewer)
         .filter(CodingSession::command.is_not_null() | CodingSession::id.is_in(named))
         .order_by(CodingSession::id.asc())
         .get()
@@ -480,10 +480,10 @@ impl From<CodingStep> for Kept {
     }
 }
 
-/// Open one of the sessions in a nano's own chat. There's none if it isn't this person's.
-pub async fn open(id: Option<u64>, nano: &Nano, viewer: Person) -> laravel::Result<Option<Opened>> {
+/// Open one of the sessions in one of a nano's own chats. There's none if it isn't this person's.
+pub async fn open(id: Option<u64>, nano: &Nano, room: Room, viewer: Person) -> laravel::Result<Option<Opened>> {
     let Some(id) = id else { return Ok(None) };
-    let Some(session) = coding_sessions::of(nano, viewer)
+    let Some(session) = coding_sessions::of(nano, room, viewer)
         .filter(CodingSession::id.eq(id))
         .first()
         .await?
@@ -556,7 +556,7 @@ pub async fn include(agent: &NanoAgent, step: PendingStep) -> laravel::Result<Pe
 
 /// The ones that this run is the first to hear of. One that failed didn't get to say anything about them.
 async fn take_stopped(nano: &Nano, run: &Run) -> laravel::Result<Vec<CodingSession>> {
-    let stopped = coding_sessions::of(nano, run.into())
+    let stopped = coding_sessions::of(nano, run.room, run.into())
         .filter(CodingSession::quiet.eq(true))
         .filter(CodingSession::ended.eq(Outcome::Stopped))
         .order_by(CodingSession::id.asc())

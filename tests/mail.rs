@@ -9,8 +9,8 @@ use app::actions::{approvals, chats, members, routine_runs, runs, subagents, upl
 use app::ai::NanoAgent;
 use app::models::{
     ApprovalMode, FromOthers, IncomingMail, KeptMail, MailAccount, MailCode, MailInbox, Mailbox, MessageRequest, Nano,
-    OutgoingMail, Person, Proven, Routine, Run, RunStatus, Skill, Space, SpaceMember, SubagentKind, Trigger, User,
-    WaitingMail,
+    OutgoingMail, Person, Proven, Room, Routine, Run, RunStatus, Skill, Space, SpaceMember, SubagentKind, Trigger,
+    User, WaitingMail,
 };
 use app::services::mail::message::Mail;
 use app::services::mail::room::Mailroom;
@@ -1466,6 +1466,7 @@ async fn a_subagent_of_a_mail_goes_by_the_same_rules(app: Application) -> larave
 
     for (trigger, is_mail) in [(Trigger::Message, false), (Trigger::Mail, true)] {
         let run = create!(Run {
+            room: Room::MAIN,
             nano: &nano,
             user_id: user.id,
             trigger: trigger,
@@ -1484,6 +1485,7 @@ async fn a_subagent_of_a_mail_goes_by_the_same_rules(app: Application) -> larave
             .await?;
         // What it says comes back in a run like this...
         let report = create!(Run {
+            room: Room::MAIN,
             nano: &nano,
             user_id: user.id,
             trigger: Trigger::Report,
@@ -2045,7 +2047,7 @@ async fn a_nano_hears_of_a_change_in_a_step_that_was_cut_off(app: Application) -
         shown.contains("We open at nine.") && !shown.contains(WRITTEN),
         "{shown}"
     );
-    runs::stop(&home.nano, Person::from(&home.user)).await?;
+    runs::stop(&home.nano, Room::MAIN, Person::from(&home.user)).await?;
     settle(&home.nano).await?;
     runs::enqueue(&home.nano, &home.user, Trigger::Message, "What did you write?").await?;
     let sent = home.go_round(&app).await?;

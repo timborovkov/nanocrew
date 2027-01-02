@@ -8,7 +8,7 @@ use app::actions::{approvals, computers, members, nano_choices, runs};
 use app::ai::NanoAgent;
 use app::http::handlers::screens::{Purpose, Viewer, attend};
 use app::models::{
-    ApprovalMode, Effect, Nano, Place, RuleKind, Run, RunStatus, Screenshot, SpaceMember, Subagent, Trigger, User,
+    ApprovalMode, Effect, Nano, Place, Room, RuleKind, Run, RunStatus, Screenshot, SpaceMember, Subagent, Trigger, User,
 };
 use app::services::runner::Runner;
 use app::services::sandbox::{Desk, Desktop, Sandbox, ScreenOf};
@@ -266,6 +266,7 @@ async fn taking_control_marks_what_waits_and_starts_its_time_again(app: Applicat
     let nano = Nano::factory().of(&user).create().await?;
     let asked = (laravel::now() - 1.hours()).timestamp();
     let run = create!(Run {
+        room: Room::MAIN,
         nano: &nano,
         user_id: user.id,
         trigger: Trigger::Routine,
@@ -380,6 +381,7 @@ async fn control_waits_for_subagents_only_where_they_reach_the_browser(app: Appl
     open_conversation(&nano).await?;
     nano_choices::set_mode(&nano, &ann, Some(ApprovalMode::Never)).await?;
     let subagent = create!(Subagent {
+        room: Room::MAIN,
         nano_id: nano.id,
         user_id: ann.id,
         conversation_id: nano.conversation_id.as_str(),
@@ -387,6 +389,7 @@ async fn control_waits_for_subagents_only_where_they_reach_the_browser(app: Appl
     })
     .await?;
     let run = create!(Run {
+        room: Room::MAIN,
         nano: &nano,
         user_id: ann.id,
         subagent_id: subagent.id,
@@ -602,6 +605,7 @@ async fn only_whoever_it_works_for_can_watch_a_subagents_desktop(app: Applicatio
     let (user, other, nano) = shared(&sandbox).await?;
     let elsewhere = Nano::factory().of(&user).create().await?;
     let subagent = create!(Subagent {
+        room: Room::MAIN,
         nano_id: nano.id,
         user_id: user.id,
         conversation_id: "a-conversation",
@@ -776,6 +780,7 @@ async fn using_the_desktop_leaves_what_waits_for_the_browser_as_it_was(app: Appl
     sandbox.add_desktop(Desktop::Ready);
     let (ann, _, nano) = shared(&sandbox).await?;
     let run = create!(Run {
+        room: Room::MAIN,
         nano: &nano,
         user_id: ann.id,
         trigger: Trigger::Message,

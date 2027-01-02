@@ -9,12 +9,13 @@ use std::time::Duration;
 use app::actions::lists::{self, Author, Entry, NewField, Seen};
 use app::actions::nanos::open_conversation;
 use app::actions::tasks::{self, Change, Doer};
-use app::actions::{group_chats, groups, invites, page_links, pages};
+use app::actions::{chats, group_chats, groups, invites, message_queue, page_links, pages, side_chats};
 use app::ai::NanoAgent;
 use app::models::{
-    ArtifactEntry, Block, Byline, Exchange, ExchangeStatus, FieldKind, Group, IncomingMail, MailAccount, Mailbox, Nano,
-    OutgoingMail, Page, PagePicture, PageRevision, Payment, PaymentCard, PaymentStatus, Recording, Routine, Run,
-    RunStatus, SharedFile, Space, Task, TaskChange, TaskComment, TaskStatus, Trigger, Upload, User,
+    ArtifactEntry, Block, Byline, ChatId, Exchange, ExchangeStatus, FieldKind, Group, IncomingMail, MailAccount,
+    Mailbox, Nano, OutgoingMail, Page, PagePicture, PageRevision, Payment, PaymentCard, PaymentStatus, Recording, Room,
+    Routine, Run, RunStatus, SharedFile, SideChat, Space, Task, TaskChange, TaskComment, TaskStatus, Trigger, Upload,
+    User,
 };
 use app::services::archive::{self, About, Writer};
 use app::services::runner::Runner;
@@ -192,6 +193,7 @@ async fn fill(install: &Install) -> laravel::Result<Nano> {
                 .put("uploads/1/0193-ab", "sent")
                 .await?;
             let run = create!(Run {
+                room: Room::MAIN,
                 nano: &nano,
                 user_id: nano.creator_id,
                 trigger: Trigger::Message,
@@ -2261,6 +2263,7 @@ async fn a_shared_space_comes_back_with_everyone_in_it() -> laravel::Result<()> 
             }
 
             create!(Run {
+                room: Room::MAIN,
                 nano: &nano,
                 user_id: ben.id,
                 trigger: Trigger::Message,
@@ -2321,6 +2324,68 @@ async fn a_shared_space_comes_back_with_everyone_in_it() -> laravel::Result<()> 
     assert_eq!(active, Some(0));
 
     Ok(())
+}
+
+#[tokio::test]
+async fn side_chats_come_back_as_they_were() -> laravel::Result<()> {
+    let old = Install::new().await?;
+    let nano = fill(&old).await?;
+    old.app
+        .scope(async || {
+            let user = User::find_or_fail(nano.creator_id).await?;
+            open_conversation(&nano).await?;
+            let _model = NanoAgent::fake()
+                .reply("Here it is.")
+                .reply("Hello.")
+                .prevent_stray_prompts();
+            let chat = ChatId::Side(side_chats::open(&nano, &user).await?.id);
+            say(chat, &user, "Write to the landlord").await?;
+            say(ChatId::Nano(nano.id), &user, "Hi").await?;
+            // Nobody ever wrote in this one...
+            side_chats::open(&nano, &user).await?;
+
+            Ok::<_, laravel::Error>(())
+        })
+        .await?;
+    old.app.command("backup --without-workspaces").await.assert_successful();
+    let new = Install::new().await?;
+    new.app
+        .command_args(["restore", &old.only_backup().to_string_lossy()])
+        .await
+        .assert_successful();
+
+    app_in(&new.folder)
+        .scope(async || {
+            let user = User::find_or_fail(nano.creator_id).await?;
+            let chats = SideChat::query().order_by(SideChat::id.asc()).get().await?;
+            let titles: Vec<_> = chats.iter().map(|chat| chat.title.as_str()).collect();
+            assert_eq!(titles, ["Write to the landlord", ""]);
+            assert_eq!(chats[0].user_id, Some(user.id));
+
+            // It goes on where it was, and the main chat knows nothing of it...
+            let model = NanoAgent::fake().reply("Shorter it is.").prevent_stray_prompts();
+            say(ChatId::Side(chats[0].id), &user, "Make it shorter").await?;
+            let knew = |message: &Message| message.text() == "Here it is.";
+            assert!(model.recorded()[0].messages.iter().any(knew));
+            let main = serde_json::to_value(chats::load(&nano, &user).await?)?.to_string();
+            assert!(main.contains("Hello.") && !main.contains("landlord"));
+
+            Ok(())
+        })
+        .await
+}
+
+/// Write in a chat where nothing is going on.
+async fn say(chat: ChatId, user: &User, text: &str) -> laravel::Result<()> {
+    let words = message_queue::Words {
+        text,
+        ..message_queue::Words::default()
+    };
+    message_queue::add(chat, user, &app::testing::login(), &words)
+        .await?
+        .expect("sent");
+
+    settle(None).await
 }
 
 /// Wait until nothing is left to do, except for the nano that's held.

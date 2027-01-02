@@ -5,7 +5,7 @@ use app::actions::nanos::open_conversation;
 use app::actions::{chats, group_chats, groups, nano_choices, runs};
 use app::ai::NanoAgent;
 use app::ai::team::Team;
-use app::models::{ApprovalMode, Exchange, ExchangeStatus, Nano, Run, RunStatus, Skill, Trigger, User};
+use app::models::{ApprovalMode, Exchange, ExchangeStatus, Nano, Room, Run, RunStatus, Skill, Trigger, User};
 use app::services::runner::Runner;
 use app::services::sandbox::Sandbox;
 use app::testing::{owner, settle_all, space_of};
@@ -134,7 +134,7 @@ async fn a_nano_knows_that_a_mention_in_its_own_chat_is_another_nano(_app: Appli
     assert!(guide.contains(mentions));
 
     // In a group, it's who the message is for...
-    run.group_id = Some(group.id);
+    run.room = Room::group(group.id);
     assert!(!Team::of(&pip, &run).await?.guide("").contains(mentions));
 
     Ok(())
@@ -444,6 +444,7 @@ async fn stop_reaches_an_answer_that_waits_its_turn(app: Application) -> laravel
     // Queued behind work in a group, say. The request isn't the owner's, so it keeps its place...
     for (trigger, chain) in [(Trigger::Answer, "one"), (Trigger::Request, "two")] {
         create!(Run {
+            room: Room::MAIN,
             nano: &pip,
             user_id: pip.creator_id,
             trigger: trigger,

@@ -5,7 +5,7 @@ use std::time::Duration;
 use app::actions::nanos::open_conversation;
 use app::actions::{chats, nano_choices, runs};
 use app::ai::NanoAgent;
-use app::models::{ApprovalMode, Computer, Nano, Place, Run, RunStatus, Trigger, User};
+use app::models::{ApprovalMode, Computer, Nano, Place, Room, Run, RunStatus, Trigger, User};
 use app::services::feed::{Audience, Feed, FeedEvent};
 use app::services::runner::Runner;
 use app::services::sandbox::Sandbox;
@@ -449,6 +449,7 @@ async fn a_message_sent_meanwhile_is_read_after(app: Application) -> laravel::Re
 
     assert!(runner.is_active(nano.id));
     let run = create!(Run {
+        room: Room::MAIN,
         nano: &nano,
         user_id: owner.id,
         trigger: Trigger::Message,

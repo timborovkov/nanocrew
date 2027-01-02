@@ -67,6 +67,13 @@ pub struct Team {
     room: Option<Room>,
 }
 
+impl Team {
+    /// Whether it's in a chat that someone opened beside its main one.
+    pub fn is_beside_main(&self) -> bool {
+        self.run.room.in_side().is_some()
+    }
+}
+
 /// The group a run is in.
 #[derive(Clone)]
 struct Room {
@@ -82,7 +89,7 @@ const BOARD: &str = "\n\nThe people and nanos here share a board of tasks. When 
 
 impl Team {
     pub async fn of(nano: &Nano, run: &Run) -> laravel::Result<Self> {
-        let group = match run.group_id {
+        let group = match run.room.in_group() {
             Some(id) => Group::find(id).await?,
             None => None,
         };

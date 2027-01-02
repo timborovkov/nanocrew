@@ -13,7 +13,9 @@ use crate::actions::subagents::{self, Shown};
 use crate::actions::transcripts::{Draft, Entry, SubagentCalls, Transcript};
 use crate::actions::uploads::Sent;
 use crate::actions::{people, pull_requests, questions, runs, shared_files};
-use crate::models::{ChatId, Exchange, ExchangeStatus, Group, GroupMessage, Nano, Person, Run, RunStatus, Trigger};
+use crate::models::{
+    ChatId, Exchange, ExchangeStatus, Group, GroupMessage, Nano, Person, Room, Run, RunStatus, Trigger,
+};
 use crate::services::runner::Runner;
 use crate::services::sandbox::Sandbox;
 
@@ -120,7 +122,7 @@ pub async fn load(group: &Group, viewer: impl Into<Person>) -> laravel::Result<G
     let nano_ids: Vec<u64> = here.iter().map(|(nano, ..)| nano.id).collect();
     let writers = people::writers(&run_ids).await?;
     let shown = Run::query()
-        .filter(Run::group_id.eq(group.id))
+        .filter(Run::room.eq(&Room::group(group.id)))
         .filter(Run::id.is_in(run_ids))
         .get()
         .await?;
@@ -204,8 +206,8 @@ pub async fn load(group: &Group, viewer: impl Into<Person>) -> laravel::Result<G
         pulls,
         lines: timeline.into_iter().map(|(_, _, line)| line).collect(),
         members: seated,
-        teamwork: Teamwork::load(&nano_ids, Some(group.id), exchange_ids, viewer).await?,
-        subagents: subagents::shown(calls, nano_ids, Some(group.id), viewer).await?,
+        teamwork: Teamwork::load(&nano_ids, Room::group(group.id), exchange_ids, viewer).await?,
+        subagents: subagents::shown(calls, nano_ids, Room::group(group.id), viewer).await?,
         asking: groups::asking(group, viewer).await?.and_then(|asked| asked.nano_id()),
         quiet,
         pass: PASS,
@@ -286,7 +288,7 @@ async fn is_quiet(latest: Option<&GroupMessage>) -> laravel::Result<bool> {
         .await?;
     let runs = Run::query()
         .filter(Run::chain.eq(run.chain))
-        .filter(Run::group_id.eq(message.group_id))
+        .filter(Run::room.eq(&Room::group(message.group_id)))
         .get()
         .await?;
 

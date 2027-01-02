@@ -16,12 +16,12 @@ use crate::actions::awaited_commands;
 use crate::actions::coding::{self, State};
 use crate::actions::coding_steps::{self, End};
 use crate::actions::delegation::{Aftermath, plain};
-use crate::actions::{coding_agents, github_access, pull_requests, runs, spending, workplaces};
+use crate::actions::{coding_agents, github_access, groups, pull_requests, runs, spending, workplaces};
 use crate::ai::tools::coding::Coding;
 use crate::config::services::WorkConfig;
 use crate::models::{
     AskedWorkplace, Checks, CodingAgent, CodingComputer, CodingSession, CodingWorkplace, Errand, Nano, Outcome, Person,
-    PullRequest, PullState, Run, RunStatus, Trigger, User,
+    PullRequest, PullState, Room, Run, RunStatus, Trigger, User,
 };
 use crate::services::feed::Feed;
 use crate::services::pull_requests::Link;
@@ -311,9 +311,14 @@ pub struct Task<'a> {
     pub task: &'a str,
 }
 
+/// The chat it was begun in, where its nano hears of it.
+fn room_of(session: &CodingSession) -> Room {
+    session.side_chat_id.map_or(Room::MAIN, Room::side)
+}
+
 /// Whether a nano can hear how it went where it is. Elsewhere someone expects its answer from this very turn.
 pub fn can_wait(run: &Run) -> bool {
-    run.group_id.is_none() && run.is_nanos_own() && run.exchange_id.is_none() && run.trigger != Trigger::Routine
+    run.is_in_own_chat() && run.exchange_id.is_none() && run.trigger != Trigger::Routine
 }
 
 /// What a nano can have done in this run, and what it can tell its owner if that's nothing.
@@ -361,6 +366,7 @@ pub async fn start(
         create!(CodingSession {
             user_id: run.user_id,
             nano_id: Some(nano.id),
+            side_chat_id: run.room.in_side(),
             coding_workplace_id: Some(workplace.id),
             begun_by: Some(run.id),
             agent: workplace.agent,
@@ -404,13 +410,13 @@ pub async fn go_on(
     };
 
     let session = db::transaction(async |_tx| {
-        let Some(mut session) = of(nano, person)
+        let Some(mut session) = of(nano, run.room, person)
             .filter(CodingSession::id.eq(id))
             .filter(CodingSession::coding_workplace_id.eq(workplace.id))
             .first()
             .await?
         else {
-            return Err(no_session(nano, person, workplace).await?);
+            return Err(no_session(nano, run.room, person, workplace).await?);
         };
 
         if session.is_in_line() {
@@ -514,8 +520,8 @@ pub async fn go_on(
 }
 
 /// End a session's work, and say how it is.
-pub async fn stop(nano: &Nano, person: Person, id: u64) -> laravel::Result<()> {
-    let Some(session) = of(nano, person).filter(CodingSession::id.eq(id)).first().await? else {
+pub async fn stop(nano: &Nano, room: Room, person: Person, id: u64) -> laravel::Result<()> {
+    let Some(session) = of(nano, room, person).filter(CodingSession::id.eq(id)).first().await? else {
         return Err(laravel::abort_with(404, "There's no such session."));
     };
 
@@ -553,7 +559,7 @@ async fn waiting_run(run_id: Option<u64>) -> laravel::Result<Run> {
     run.filter(can_wait).ok_or_else(|| {
         laravel::abort_with(
             422,
-            "A coding agent can only work for you in your own chat with your owner, because you wouldn't hear how it \
+            "A coding agent can only work for you in a chat with just your owner, because you wouldn't hear how it \
              went here.",
         )
     })
@@ -605,14 +611,13 @@ async fn has_room(person: Person, is_new: bool) -> laravel::Result<bool> {
     Ok(taken < at_once)
 }
 
-/// The owner's message that limits count from, or 0. Every turn of a goal is a request of its own, so only a new
+/// The owner's message that limits count from, in whichever of the nano's chats they wrote it, or 0. Every turn of a goal is a request of its own, so only a new
 /// message lets a nano go on.
 async fn asked_in(run: &Run) -> laravel::Result<u64> {
     let asked = Run::query()
         .filter(Run::nano_id.eq(run.nano_id))
         .filter(Run::user_id.eq(run.user_id))
-        .filter(Run::group_id.is_null())
-        .filter(Run::nanos_own())
+        .filter(Run::in_own_chats())
         .filter(Run::trigger.is_in(Trigger::WRITTEN))
         .order_by(Run::id.desc())
         .first()
@@ -643,8 +648,13 @@ async fn may_take_on(run: &Run, asked_in: u64) -> laravel::Result<()> {
     Ok(())
 }
 
-async fn no_session(nano: &Nano, person: Person, workplace: &CodingWorkplace) -> laravel::Result<laravel::Error> {
-    let recent = of(nano, person)
+async fn no_session(
+    nano: &Nano,
+    room: Room,
+    person: Person,
+    workplace: &CodingWorkplace,
+) -> laravel::Result<laravel::Error> {
+    let recent = of(nano, room, person)
         .filter(CodingSession::coding_workplace_id.eq(workplace.id))
         .order_by(CodingSession::id.desc())
         .limit(RECENT)
@@ -911,18 +921,32 @@ async fn still_ready(
     }
 }
 
-/// This person said stop. What the agent does still has to end, once that's saved.
-pub async fn stopped(nano: &Nano, person: Person, spared: Option<&str>) -> laravel::Result<Aftermath> {
-    let mut sessions = theirs(nano, person).get().await?;
+/// This person said stop in one of the nano's chats. What the agent does still has to end, once that's saved.
+pub async fn stopped(nano: &Nano, room: Room, person: Person, spared: Option<&str>) -> laravel::Result<Aftermath> {
+    let mut sessions = theirs(nano, room, person).get().await?;
     sessions.retain(|session| spared != Some(session.chain.as_str()));
 
     stop_waiting(&sessions, true).await?;
-    of(nano, person)
+    of(nano, room, person)
         .filter(CodingSession::pull_request_id.is_not_null())
         .filter(CodingSession::chain.ne(spared.unwrap_or_default()))
         .update()
         .pull_request_id(None::<u64>)
         .await?;
+
+    Ok(Aftermath::halting(
+        sessions.into_iter().map(|session| (nano.clone(), session)).collect(),
+    ))
+}
+
+/// All that agents do in a chat that goes away has to end, whoever it's for. Call it in the transaction that deletes it.
+pub async fn leave(nano: &Nano, room: Room) -> laravel::Result<Aftermath> {
+    let sessions = working()
+        .filter(CodingSession::nano_id.eq(nano.id))
+        .filter(CodingSession::side_chat_id.eq(room.in_side()))
+        .get()
+        .await?;
+    stop_waiting(&sessions, true).await?;
 
     Ok(Aftermath::halting(
         sessions.into_iter().map(|session| (nano.clone(), session)).collect(),
@@ -1047,19 +1071,21 @@ async fn stop_waiting(sessions: &[CodingSession], quiet: bool) -> laravel::Resul
     Ok(())
 }
 
-/// Whether the nano goes on for this person by itself.
-pub async fn has_any(nano: &Nano, person: Person) -> laravel::Result<bool> {
-    theirs(nano, person).exists().await
+/// Whether the nano goes on for this person by itself in that chat.
+pub async fn has_any(nano: &Nano, room: Room, person: Person) -> laravel::Result<bool> {
+    theirs(nano, room, person).exists().await
 }
 
-pub fn of(nano: &Nano, person: Person) -> db::Builder<CodingSession> {
+/// What agents did for a nano in one of its chats, and are at. Each session belongs to the chat it was begun in.
+pub fn of(nano: &Nano, room: Room, person: Person) -> db::Builder<CodingSession> {
     CodingSession::query()
         .filter(CodingSession::nano_id.eq(nano.id))
+        .filter(CodingSession::side_chat_id.eq(room.in_side()))
         .filter(CodingSession::user_id.eq(person.id()))
 }
 
-fn theirs(nano: &Nano, person: Person) -> db::Builder<CodingSession> {
-    of(nano, person).filter(CodingSession::command.is_not_null())
+fn theirs(nano: &Nano, room: Room, person: Person) -> db::Builder<CodingSession> {
+    of(nano, room, person).filter(CodingSession::command.is_not_null())
 }
 
 pub fn working() -> db::Builder<CodingSession> {
@@ -1166,7 +1192,7 @@ async fn look_at_pull(mut session: CodingSession) -> laravel::Result<()> {
         };
         let place = runs::Place {
             chain: session.chain.clone(),
-            ..runs::Place::default()
+            ..runs::Place::in_room(room_of(&session))
         };
         let mut run = runs::add(&nano, &user, Trigger::Command, AFTER_PULL, place).await?;
         update!(run { outside: true }).await?;
@@ -1538,7 +1564,7 @@ async fn hand_over(nano: &Nano, session: &CodingSession, over: &Over) -> laravel
         };
         let place = runs::Place {
             chain: session.chain.clone(),
-            ..runs::Place::default()
+            ..runs::Place::in_room(room_of(&session))
         };
         let person = User::find_or_fail(session.user_id).await?;
         let mut run = runs::add(nano, &person, Trigger::Command, &prompt, place).await?;
@@ -1700,7 +1726,7 @@ pub async fn shown_on_card(nano: &Nano, person: Person, call: &Value) -> laravel
             session: None,
         }));
     };
-    let session = of(nano, person)
+    let session = of(nano, groups::room_of(nano).await?, person)
         .filter(CodingSession::id.eq(id))
         .filter(CodingSession::coding_workplace_id.eq(workplace.id))
         .first()

@@ -8,10 +8,10 @@ use crate::actions::goals::News;
 use crate::actions::messaging::{self, answers, asked};
 use crate::actions::spending::Hold;
 use crate::actions::telegram::{self, accounts, cards, replies};
-use crate::actions::{chat_apps, mail, models};
+use crate::actions::{chat_apps, mail, models, side_chats};
 use crate::actions::{delegation, guest_chats, nano_choices, previews, push, questions, routine_runs, subagents};
 use crate::models::{
-    ChatId, Group, GroupMessage, McpServer, ModelConnection, Nano, Notify, Person, Provider, Question, Routine, Run,
+    ChatId, GroupMessage, McpServer, ModelConnection, Nano, Notify, Person, Provider, Question, Room, Routine, Run,
     RunStatus, SignIn, TelegramAccount, Trigger, User,
 };
 use crate::services::telegram::format::Rich;
@@ -76,7 +76,7 @@ pub async fn asked(run_id: u64, nano: &Nano) -> laravel::Result<()> {
         })
     };
 
-    let title = title(&name_in(nano, run.group_id).await?, "needs your answer", is_private);
+    let title = title(&name_in(nano, run.room).await?, "needs your answer", is_private);
     let address = messaging::approval_address(&run);
     chat_apps::replies::notify((&run).into(), Some(nano), &title, &body, &address, &told, None).await?;
 
@@ -228,7 +228,7 @@ pub async fn ended(
     };
     let run = speaker.as_ref().unwrap_or(run);
 
-    match run.group_id {
+    match run.room.in_group() {
         Some(group_id) => group_done(&first, group_id, nano, account, failure).await,
         None => nano_done(run, &first, nano, account, failure, note).await,
     }
@@ -262,7 +262,7 @@ async fn about_goal(run: &Run, nano: &Nano, account: Option<TelegramAccount>, ne
     };
     let done = Done {
         chat: run.chat(),
-        name: nano.name.clone(),
+        name: name_in(nano, run.room).await?,
         what: what.to_owned(),
         plainly,
         came_to,
@@ -356,7 +356,7 @@ async fn nano_done(
 
     let done = Done {
         chat: run.chat(),
-        name: nano.name.clone(),
+        name: name_in(nano, run.room).await?,
         what: match (&first.routine_name, error) {
             (Some(name), None) if reached_limit => format!("{name} (got stuck)"),
             (Some(name), _) => name.clone(),
@@ -394,7 +394,7 @@ async fn ask(
 
     let done = Done {
         chat,
-        name: name_in(nano, question.group_id).await?,
+        name: name_in(nano, question.room).await?,
         what: "has a question".to_owned(),
         plainly: "A nano has a question for you.",
         came_to: in_brief(question),
@@ -464,7 +464,7 @@ async fn group_done(
 
     let done = Done {
         chat: ChatId::Group(group_id),
-        name: name_in(&nano, Some(group_id)).await?,
+        name: name_in(&nano, Room::group(group_id)).await?,
         what: what.to_owned(),
         plainly,
         came_to,
@@ -478,7 +478,7 @@ async fn group_done(
 async fn at_their_limit(first: &Run, group_id: u64) -> laravel::Result<Vec<u64>> {
     let runs = Run::query()
         .filter(Run::chain.eq(first.chain.as_str()))
-        .filter(Run::group_id.eq(group_id))
+        .filter(Run::room.eq(&Room::group(group_id)))
         .filter(Run::nanos_own())
         .order_by(Run::id.asc())
         .get()
@@ -730,15 +730,10 @@ async fn reachable(run: &Run) -> laravel::Result<Option<TelegramAccount>> {
     Ok(account.filter(|account| !account.blocked))
 }
 
-/// What to call a nano in a chat. In a group, that says which.
-async fn name_in(nano: &Nano, group_id: Option<u64>) -> laravel::Result<String> {
-    let group = match group_id {
-        Some(id) => Group::find(id).await?,
-        None => None,
-    };
-
-    Ok(match group {
-        Some(group) => format!("{} in {}", nano.name, group.name),
+/// What to call a nano in a chat. Anywhere but in its main one, that says which.
+async fn name_in(nano: &Nano, room: Room) -> laravel::Result<String> {
+    Ok(match side_chats::name_of(room).await? {
+        Some(chat) => format!("{} in {chat}", nano.name),
         None => nano.name.clone(),
     })
 }

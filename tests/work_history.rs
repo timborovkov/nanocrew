@@ -8,8 +8,8 @@ use app::actions::nanos::open_conversation;
 use app::actions::{chats, connections, history, nano_choices, routine_runs, runs, work_history};
 use app::ai::{Connections, NanoAgent};
 use app::models::{
-    ApprovalMode, HistoryService, McpServer, McpTool, Nano, PushMessage, Routine, Run, RunStatus, SignIn, ToolRule,
-    Trigger, User, WorkHistory,
+    ApprovalMode, HistoryService, McpServer, McpTool, Nano, PushMessage, Room, Routine, Run, RunStatus, SignIn,
+    ToolRule, Trigger, User, WorkHistory,
 };
 use app::testing::{login, owner, settle};
 use laravel::ai::{Agent, Reply};
@@ -219,7 +219,7 @@ async fn it_never_keeps_a_message_waiting(app: Application) -> laravel::Result<(
         &user,
         Trigger::WorkReport,
         "Reporting what it worked on",
-        runs::Place::default(),
+        runs::Place::in_room(Room::MAIN),
     )
     .await?;
     let _fake = NanoAgent::fake().reply("Hello!").prevent_stray_prompts();

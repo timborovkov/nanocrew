@@ -11,8 +11,8 @@ use tokio::sync::Notify;
 use crate::actions::transcripts::Draft;
 use crate::actions::{message_queue, runs, usage};
 use crate::config::services::WorkConfig;
-use crate::models::{ChatId, Nano, PageGuest, Person, Run, RunStatus};
-use crate::services::feed::{Audience, Feed, FeedEvent};
+use crate::models::{ChatId, Nano, PageGuest, Person, Room, Run, RunStatus};
+use crate::services::feed::{Audience, Feed, FeedEvent, Writer};
 use crate::services::sandbox::Halt;
 
 const MAX_ATTEMPTS: u32 = 3;
@@ -126,7 +126,7 @@ pub struct Progress {
     nano: Nano,
     lane: Lane,
     run_id: u64,
-    group_id: Option<u64>,
+    room: Room,
     /// The guest it's for and their artifact, which is all anyone hears of it.
     guest: Option<(u64, u64)>,
     /// Who the run is for.
@@ -316,7 +316,7 @@ impl Runner {
     /// What was written in a conversation since the last saved step.
     pub fn draft(&self, nano_id: u64, chat: ChatId) -> Draft {
         let lane = match chat {
-            ChatId::Nano(_) | ChatId::Group(_) => Lane::Nano,
+            ChatId::Nano(_) | ChatId::Side(_) | ChatId::Group(_) => Lane::Nano,
             ChatId::Subagent(id) => Lane::Subagent(id),
             ChatId::Guest(id) => Lane::Guest(id),
         };
@@ -470,7 +470,7 @@ impl Worker {
                     nano: nano.clone(),
                     lane,
                     run_id: run.id,
-                    group_id: run.group_id,
+                    room: run.room,
                     guest: match run.guest_id {
                         Some(id) => PageGuest::find(id).await?.map(|guest| (guest.id, guest.page_id)),
                         None => None,
@@ -566,11 +566,13 @@ impl Progress {
         self.feed.publish(
             Audience::Space(self.nano.space_id),
             FeedEvent::Draft {
-                nano_id: self.nano.id,
-                group_id: self.group_id,
-                subagent_id: match self.lane {
-                    Lane::Nano | Lane::Guest(_) => None,
-                    Lane::Subagent(id) => Some(id),
+                writer: Writer {
+                    nano_id: self.nano.id,
+                    room: self.room,
+                    subagent_id: match self.lane {
+                        Lane::Nano | Lane::Guest(_) => None,
+                        Lane::Subagent(id) => Some(id),
+                    },
                 },
                 draft,
             },

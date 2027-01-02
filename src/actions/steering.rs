@@ -2,21 +2,20 @@ use laravel::ai::PendingStep;
 use laravel::db;
 
 use crate::actions::deliveries::{self, Delivery};
-use crate::actions::{runs, waiting};
-use crate::models::{Nano, Person, Run, RunStatus, Trigger};
+use crate::actions::{groups, runs, waiting};
+use crate::models::{ChatId, Nano, Person, Run, RunStatus, Trigger};
 
-/// Whether a new message may join the work in progress. A run that waits for an answer isn't at work.
-pub async fn allowed(nano: &Nano) -> laravel::Result<bool> {
+/// Whether a new message may join the work in progress in the same chat. A run that waits for an answer isn't at work.
+pub async fn allowed(nano: &Nano, chat: ChatId) -> laravel::Result<bool> {
     Run::query()
         .filter(Run::nano_id.eq(nano.id))
-        .filter(Run::group_id.is_null())
-        .filter(Run::nanos_own())
+        .filter(Run::in_conversation(chat))
         .filter(Run::status.is_in([RunStatus::Queued, RunStatus::Running]))
         .exists()
         .await
 }
 
-/// Whether the owner's messages can join a run. Only work they asked for in the nano's own chat,
+/// Whether the owner's messages can join a run. Only work they asked for in one of the nano's own chats,
 /// or that it goes on with there, takes them in. Anything else, such as a group, keeps to its task, and leaves the messages that
 /// joined other work alone when it ends. What's answered among others takes none in either, or they would read
 /// the answer to a private message.
@@ -27,6 +26,7 @@ pub fn takes_in(run: &Run) -> bool {
 /// What a run needs to take in messages while it works.
 pub struct Steering {
     run_id: u64,
+    chat: ChatId,
     person: Person,
     changed: Box<dyn Fn() + Send + Sync>,
 }
@@ -36,6 +36,7 @@ impl Steering {
     pub fn new(run: &Run, changed: impl Fn() + Send + Sync + 'static) -> Self {
         Self {
             run_id: run.id,
+            chat: run.conversation(),
             person: run.into(),
             changed: Box::new(changed),
         }
@@ -106,7 +107,7 @@ pub async fn has_news(nano: &Nano, steering: &Steering) -> bool {
 
 async fn joining(nano: &Nano, steering: &Steering) -> laravel::Result<Vec<Run>> {
     // Only a new run reads the messages held since a stop, and those come first...
-    if !runs::held_for(nano, steering.person).await?.is_empty() {
+    if !runs::held_for(nano, steering.chat, steering.person).await?.is_empty() {
         return Ok(Vec::new());
     }
 
@@ -114,7 +115,8 @@ async fn joining(nano: &Nano, steering: &Steering) -> laravel::Result<Vec<Run>> 
         .filter(Run::nano_id.eq(nano.id))
         .filter(Run::status.eq(RunStatus::Queued))
         .filter(Run::trigger.eq(Trigger::Message))
-        .filter(Run::nanos_own())
+        // What someone wrote in another chat is for that one...
+        .filter(Run::in_conversation(steering.chat))
         // One that's back in the queue has been read, such as after its owner's answer...
         .filter(Run::prompt_saved.eq(false))
         .order_by(Run::id.asc())
@@ -127,10 +129,10 @@ async fn joining(nano: &Nano, steering: &Steering) -> laravel::Result<Vec<Run>> 
     Ok(waiting.into_iter().take_while(may_join).collect())
 }
 
-/// Give messages a run took in but never replied to a turn of their own. Call it in the
+/// Give messages a run took in there but never replied to a turn of their own. Call it in the
 /// transaction that ends the run that took them in, so a message is always either answered or queued.
-pub async fn release(nano: &Nano) -> laravel::Result<()> {
-    for run in unanswered(nano).await? {
+pub async fn release(nano: &Nano, chat: ChatId) -> laravel::Result<()> {
+    for run in unanswered(nano, chat).await? {
         db::table("agent_conversation_messages")
             .filter(db::col("id").eq(run.message_id))
             .delete()
@@ -152,13 +154,13 @@ pub async fn release(nano: &Nano) -> laravel::Result<()> {
 /// Leave those messages as they are, because the owner stopped the run. The nano sees them in the
 /// conversation, and no later run starts on them. Call it in the transaction that ends the run
 /// that took them in.
-pub async fn let_go(nano: &Nano) -> laravel::Result<()> {
-    leave(unanswered(nano).await?).await
+pub async fn let_go(nano: &Nano, chat: ChatId) -> laravel::Result<()> {
+    leave(unanswered(nano, chat).await?).await
 }
 
 /// The same, but only for what this person wrote.
-pub async fn let_go_of(nano: &Nano, person: Person) -> laravel::Result<()> {
-    let mut theirs = unanswered(nano).await?;
+pub async fn let_go_of(nano: &Nano, chat: ChatId, person: Person) -> laravel::Result<()> {
+    let mut theirs = unanswered(nano, chat).await?;
     theirs.retain(|run| Person::from(run) == person);
 
     leave(theirs).await
@@ -176,12 +178,16 @@ async fn leave(unanswered: Vec<Run>) -> laravel::Result<()> {
     Ok(())
 }
 
-async fn unanswered(nano: &Nano) -> laravel::Result<Vec<Run>> {
+async fn unanswered(nano: &Nano, chat: ChatId) -> laravel::Result<Vec<Run>> {
+    let Some(nano) = &groups::present(nano, chat).await? else {
+        return Ok(Vec::new());
+    };
     // What came before a step that waits is still being worked on...
     let settled = deliveries::last_answer(nano).await?.max(waiting::latest(nano).await?);
 
     Run::query()
         .filter(Run::nano_id.eq(nano.id))
+        .filter(Run::in_conversation(chat))
         .filter(Run::status.eq(RunStatus::Steered))
         .filter(Run::message_id.gt(settled))
         .get()

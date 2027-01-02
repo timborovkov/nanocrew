@@ -17,7 +17,7 @@ use crate::actions::delegation::{plain, shortened};
 use crate::actions::runs;
 use crate::models::{
     FromOthers, IncomingMail, KeptFile, KeptMail, MailAccount, MailInbox, Mailbox, Nano, NanoPolicy, Person, Proven,
-    Run, Trigger, User,
+    Room, Run, Trigger, User,
 };
 use crate::services::feed::Feed;
 use crate::services::hidden::reveal;
@@ -150,7 +150,7 @@ pub async fn set(nano: &Nano, person: Person, mode: FromOthers) -> laravel::Resu
 
 /// The inbox a nano can read in a run: that of the person it works for, and only where nobody else reads along.
 pub async fn for_run(run: &Run) -> laravel::Result<Option<MailInbox>> {
-    if run.group_id.is_some() || !run.is_nanos_own() {
+    if !run.is_in_own_chat() {
         return Ok(None);
     }
 
@@ -309,7 +309,7 @@ pub(super) async fn take(
             return Ok(false);
         }
 
-        let mut work = runs::Work::new(&user, Trigger::Inbox, "");
+        let mut work = runs::Work::new(Room::MAIN, &user, Trigger::Inbox, "");
         let prompt = said(&kept);
         work.prompt = &prompt;
         work.seen.outside = true;

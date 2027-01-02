@@ -6,7 +6,7 @@ use app::actions::{awaited_commands, chats, coding, coding_sessions, pull_reques
 use app::ai::NanoAgent;
 use app::models::{
     ApprovalMode, Checks, CodingAgent, CodingComputer, CodingSession, CodingWorkplace, McpServer, Nano, PullRequest,
-    PullReview, PullState, Run, SignIn, Subagent, Trigger, User,
+    PullReview, PullState, Room, Run, SignIn, Subagent, Trigger, User,
 };
 use app::services::sandbox::Sandbox;
 use app::testing::{join, settle};
@@ -520,7 +520,7 @@ async fn failed_checks_wake_nobody_who_does_not_want_that(app: Application) -> l
             "off" => {
                 CodingWorkplace::query().update().follows_pulls(false).await?;
             }
-            "stopped" => runs::stop(&nano, &user).await?,
+            "stopped" => runs::stop(&nano, Room::MAIN, &user).await?,
             "paused" => spending::pause(&user).await?,
             _ => {
                 PullRequest::query().update().state(Some(PullState::Merged)).await?;
@@ -981,6 +981,7 @@ async fn one_of_a_subagent_comes_with_its_report(_app: Application) -> laravel::
     let started = runs::enqueue(&nano, &user, Trigger::Message, "Fix the cart").await?;
     let report = runs::enqueue(&nano, &user, Trigger::Report, "Done").await?;
     create!(Subagent {
+        room: Room::MAIN,
         nano_id: nano.id,
         user_id: user.id,
         run_id: Some(started.id),

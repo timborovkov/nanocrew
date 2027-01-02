@@ -19,7 +19,9 @@ use crate::actions::nanos::PARTICIPANT;
 use crate::actions::runs::{self, Ending, Place};
 use crate::actions::{spaces, spending, waiting};
 use crate::ai::ChosenModel;
-use crate::models::{GuestMessage, GuestRole, Nano, Page, PageGuest, PageKind, Person, Run, RunStatus, Trigger, User};
+use crate::models::{
+    GuestMessage, GuestRole, Nano, Page, PageGuest, PageKind, Person, Room, Run, RunStatus, Trigger, User,
+};
 use crate::services::feed::Feed;
 use crate::services::runner::Runner;
 
@@ -236,7 +238,7 @@ pub async fn send(visit: &Visit, text: &str, from_artifact: bool) -> laravel::Re
 
         let place = Place {
             guest_id: Some(guest.id),
-            ..Place::default()
+            ..Place::in_room(Room::MAIN)
         };
         let mut run = runs::add(&nano, payer, Trigger::Guest, text, place).await?;
         // None of these are the words of whoever it's for...

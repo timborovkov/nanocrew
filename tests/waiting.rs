@@ -9,7 +9,7 @@ use app::actions::{
     approval_queue, approvals, chats, nano_choices, routine_runs, routines, runs, unread_tools, waiting,
 };
 use app::models::{
-    ApprovalMode, Effect, ModelConnection, Nano, Provider, RuleKind, Run, RunStatus, Skill, Trigger, User,
+    ApprovalMode, Effect, ModelConnection, Nano, Provider, Room, RuleKind, Run, RunStatus, Skill, Trigger, User,
 };
 use app::services::runner::Runner;
 use app::services::sandbox::{Page, Sandbox};
@@ -1050,7 +1050,7 @@ async fn a_command_that_was_cut_off_never_breaks_the_chat(app: Application) -> l
         let runner = laravel::resolve::<Runner>().await?;
 
         if case == "stopped" {
-            runs::stop(&nano, owner(&nano).await?).await?;
+            runs::stop(&nano, Room::MAIN, owner(&nano).await?).await?;
             settle(&nano).await?;
             app.travel(31.minutes());
             app.tick("expire-approvals").await?;

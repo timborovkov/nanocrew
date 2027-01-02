@@ -6,8 +6,8 @@ use app::actions::nanos::open_conversation;
 use app::actions::{approvals, chats, nano_choices, runs, subagents};
 use app::ai::NanoAgent;
 use app::models::{
-    ApprovalMode, Effect, McpServer, McpTool, Nano, RuleKind, Run, SearchService, SearchSetting, ToolRule, Trigger,
-    User,
+    ApprovalMode, Effect, McpServer, McpTool, Nano, Room, RuleKind, Run, SearchService, SearchSetting, ToolRule,
+    Trigger, User,
 };
 use app::services::apps::APPS;
 use app::services::pdf;
@@ -985,7 +985,7 @@ async fn subagents_use_the_web_only_where_nothing_asks(app: Application) -> lara
         let chat = serde_json::to_value(chats::load(&nano, owner(&nano).await?).await?)?;
         assert_eq!(chat["cards"], json!([]));
         let id = chat["subagents"][0]["id"].as_u64().expect("an id");
-        let opened = subagents::open(id, &[nano.id], None, owner(&nano).await?).await?;
+        let opened = subagents::open(id, &[nano.id], Room::MAIN, owner(&nano).await?).await?;
         let opened = serde_json::to_string(&opened)?;
         assert_eq!(opened.contains("a subagent can't ask"), sent == 1, "{opened}");
     }
@@ -1316,7 +1316,7 @@ async fn everything_a_request_leads_to_pays_from_one_share(app: Application) -> 
         "Go on",
         runs::Place {
             chain: first.chain.clone(),
-            ..runs::Place::default()
+            ..runs::Place::in_room(Room::MAIN)
         },
     )
     .await?;
@@ -1508,7 +1508,7 @@ async fn an_address_that_lets_someone_in_stays_here(app: Application) -> laravel
     nano_choices::set_mode(&nano, &user, Some(ApprovalMode::Ask)).await?;
     let chat = work(&nano, vec![fetch("https://shut.test/a?sig=1")]).await?;
     assert_eq!(chat["cards"][0]["questions"][0]["reason"], Value::Null, "{chat}");
-    runs::stop(&nano, &user).await?;
+    runs::stop(&nano, Room::MAIN, &user).await?;
     nano_choices::set_mode(&nano, &user, None).await?;
 
     let harmless = [
@@ -1826,7 +1826,7 @@ async fn a_question_says_who_else_may_get_the_address(app: Application) -> larav
     let _http = client::fake();
     let reason = async || {
         let chat = work(&nano, vec![fetch("https://oats.test/")]).await?;
-        runs::stop(&nano, owner(&nano).await?).await?;
+        runs::stop(&nano, Room::MAIN, owner(&nano).await?).await?;
 
         laravel::Result::<_>::Ok(chat["cards"][0]["questions"][0]["reason"].clone())
     };
@@ -1941,7 +1941,7 @@ async fn an_offline_nano_reads_pages_its_owner_always_allowed(app: Application) 
         approvals::set_rule(&user, kind, value, Effect::Allow).await?;
 
         work(&nano, vec![fetch("https://oats.test/a")]).await?;
-        runs::stop(&nano, &user).await?;
+        runs::stop(&nano, Room::MAIN, &user).await?;
         help(&nano).await?;
         http.assert_sent_count(sent);
     }
@@ -2304,7 +2304,7 @@ async fn a_subagent_pays_for_searches_from_the_share_of_its_nano(app: Applicatio
     http.assert_sent_count(10);
     let chat = serde_json::to_value(chats::load(&nano, &owner).await?)?;
     let id = chat["subagents"][0]["id"].as_u64().expect("an id");
-    let opened = serde_json::to_string(&subagents::open(id, &[nano.id], None, &owner).await?)?;
+    let opened = serde_json::to_string(&subagents::open(id, &[nano.id], Room::MAIN, &owner).await?)?;
     assert_eq!(opened.matches("All 10 paid searches").count(), 1, "{opened}");
     assert!(!opened.contains(MONID_KEY), "{opened}");
 

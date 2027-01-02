@@ -4,8 +4,8 @@ use app::actions::runs;
 use app::actions::transcripts::Draft;
 use app::ai::NanoAgent;
 use app::http::middleware::IsText;
-use app::models::{Nano, Trigger, User};
-use app::services::feed::{Additions, FeedEvent};
+use app::models::{Nano, Room, Trigger, User};
+use app::services::feed::{Additions, FeedEvent, Writer};
 use app::testing::settle;
 use laravel::Application;
 use laravel::ai::{Agent, ToolCall};
@@ -187,9 +187,11 @@ fn a_draft_goes_out_once_and_then_only_what_came_to_it() -> laravel::Result<()> 
     let mut additions = Additions::default();
     let mut send = |nano_id: u64, draft: &Draft| {
         let event = FeedEvent::Draft {
-            nano_id,
-            group_id: None,
-            subagent_id: None,
+            writer: Writer {
+                nano_id,
+                room: Room::MAIN,
+                subagent_id: None,
+            },
             draft: draft.advance(),
         };
 

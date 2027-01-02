@@ -8,8 +8,8 @@ use laravel::time::Timestamp;
 use crate::actions::delegation::Aftermath;
 use crate::actions::pictures::Redrawn;
 use crate::actions::{
-    delegation, groups, guest_chats, guests, message_queue, pull_requests, routine_runs, routines, runs, steering,
-    subagents, tasks, uploads, waiting,
+    delegation, groups, guest_chats, guests, message_queue, pull_requests, routine_runs, routines, runs, side_chats,
+    steering, subagents, tasks, uploads, waiting,
 };
 use crate::models::{ChatId, Computer, Memory, Nano, NanoPicture, Pause, Person, Run, RunStatus, UsageRecord, User};
 use crate::services::feed::Feed;
@@ -281,8 +281,13 @@ pub async fn record_archive(nano: &Nano) -> laravel::Result<Aftermath> {
         .await?;
 
         routines::set_aside(nano).await?;
-        steering::let_go(nano).await?;
-        message_queue::pause(ChatId::Nano(nano.id), None, Pause::Stopped).await?;
+
+        for room in side_chats::rooms(nano).await? {
+            let chat = room.chat(nano.id);
+            steering::let_go(nano, chat).await?;
+            message_queue::pause(chat, None, Pause::Stopped).await?;
+        }
+
         runs::on_heap(|| delegation::leave(nano, "archived")).await
     })
     .await
@@ -345,6 +350,7 @@ pub async fn retire(nano: Nano, sandbox: &Sandbox, keep_memory: bool) -> laravel
         let aftermath = runs::on_heap(|| delegation::leave(&nano, "deleted")).await?;
 
         groups::leave_all(&nano).await?;
+        side_chats::forget_all(&nano).await?;
         tasks::lose(&nano).await?;
         subagents::forget(&nano, None).await?;
         groups::forget_conversation(&nano.conversation_id).await?;

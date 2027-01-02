@@ -5,10 +5,12 @@ use laravel::prelude::*;
 use laravel::session::Session;
 use serde_json::{Value, json};
 
-use crate::actions::chats;
 use crate::actions::devices::{self, Login};
 use crate::actions::readings::{self, Started, Unread, Wanted};
-use crate::models::{Group, GroupMessage, GroupPolicy, Nano, NanoPolicy, Person, User};
+use crate::actions::{chats, side_chats};
+use crate::models::{
+    ChatId, Group, GroupMessage, GroupPolicy, Nano, NanoPolicy, Person, SideChat, SideChatPolicy, User,
+};
 use crate::services::voice::Failure;
 
 /// Only which message it is, because what's read is what the server has saved.
@@ -18,6 +20,16 @@ pub struct NewReading {
     #[validate(max_length(60))]
     pub key: String,
     /// Where the text goes, if they read that just now.
+    #[validate(max_length(2300))]
+    pub told: Option<String>,
+}
+
+/// The same, for a message in another chat with a nano.
+#[laravel::input]
+#[validate(authorize(SideChatPolicy::manage, route))]
+pub struct NewSideChatReading {
+    #[validate(max_length(60))]
+    pub key: String,
     #[validate(max_length(2300))]
     pub told: Option<String>,
 }
@@ -47,6 +59,23 @@ pub async fn store(
     session: Session,
     Valid(input): Valid<NewReading>,
 ) -> laravel::Result<Response> {
+    let text = chats::answer(&nano, &user, &input.key)
+        .await?
+        .ok_or_else(|| laravel::abort(404))?;
+
+    read(&user, &session, &text, &nano, input.told.as_deref()).await
+}
+
+/// Read what a nano said in another chat.
+pub async fn side_chat(
+    Authenticated(user): Authenticated<User>,
+    chat: SideChat,
+    session: Session,
+    Valid(input): Valid<NewSideChatReading>,
+) -> laravel::Result<Response> {
+    let nano = side_chats::nano_in(ChatId::Side(chat.id))
+        .await?
+        .ok_or_else(|| laravel::abort(404))?;
     let text = chats::answer(&nano, &user, &input.key)
         .await?
         .ok_or_else(|| laravel::abort(404))?;

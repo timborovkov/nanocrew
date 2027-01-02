@@ -29,7 +29,7 @@ use app::ai::{NanoAgent, Tidier};
 use app::models::{
     ApprovalMode, ChatId, Checks, CodingAgent, CodingComputer, CodingSession, CodingWorkplace, ComposioSetting,
     GuestRole, HistoryService, ListedModel, McpServer, Memory, ModelConnection, Nano, OwnComputer, PageGuest, PageKind,
-    PaymentCard, Person, ProblemKind, Provider, PullRequest, PullState, Routine, Run, RunStatus, SavedLogin,
+    PaymentCard, Person, ProblemKind, Provider, PullRequest, PullState, Room, Routine, Run, RunStatus, SavedLogin,
     SearchService, SearchSetting, Specialty, Spot, Trigger, UsageRecord, User,
 };
 use app::services::own_computers::Lines;
@@ -2749,7 +2749,7 @@ async fn settle(nano: &Nano, user: &User) -> laravel::Result<()> {
 
     while runner.is_active(nano.id) {
         if started.elapsed() > TIME_LIMIT {
-            runs::stop(nano, user).await?;
+            runs::stop(nano, Room::MAIN, user).await?;
             return Ok(());
         }
 
@@ -3338,7 +3338,7 @@ async fn play(
         Ask::InGroup(message) => {
             let work = runs::Work {
                 among_others: true,
-                ..runs::Work::new(&user, Trigger::Message, message)
+                ..runs::Work::new(Room::MAIN, &user, Trigger::Message, message)
             };
             runs::save(&nano, &work, &[]).await?;
             runs::start(&nano).await?;

@@ -17,7 +17,7 @@ use crate::actions::opened_files::Which;
 use crate::actions::{self, opened_files, page_lists, pages, pull_requests, spaces};
 use crate::models::{
     self, ApprovalMode, COLOR, CodingSession, Effort, FromOthers, Nano, NanoPolicy, Notify, PICTURES, PagePolicy,
-    PageRevision, Person, User,
+    PageRevision, Person, Room, SideChat, SideChatPolicy, User,
 };
 use crate::services::feed::Feed;
 use crate::services::sandbox::Sandbox;
@@ -210,10 +210,26 @@ pub async fn show(
 ) -> laravel::Result<Page> {
     user.authorize(NanoPolicy::manage, &nano).await?;
 
+    chat_page(user, nano, None, sandbox, place, &request).await
+}
+
+/// The page of one of a nano's chats: its main one, or the one given.
+pub(super) async fn chat_page(
+    user: User,
+    nano: Nano,
+    side_chat: Option<SideChat>,
+    sandbox: Inject<Sandbox>,
+    place: Place,
+    request: &Request,
+) -> laravel::Result<Page> {
     spaces::open(&user, nano.space_id).await?;
 
+    let room = side_chat.as_ref().map_or(Room::MAIN, |chat| Room::side(chat.id));
+    let here = actions::groups::present(&nano, room.chat(nano.id))
+        .await?
+        .ok_or_else(|| laravel::abort(404))?;
     let subagent = match place.subagent {
-        Some(id) => actions::subagents::open(id, &[nano.id], None, &user).await?,
+        Some(id) => actions::subagents::open(id, &[nano.id], room, &user).await?,
         None => None,
     };
     // An open page only reads again, and its subagent may be gone by now, so its panel just closes...
@@ -225,7 +241,7 @@ pub async fn show(
     if let Some(id) = place.coding
         && request.header("x-inertia-partial-data").is_none()
     {
-        let theirs = actions::coding_sessions::of(&nano, Person::from(&user));
+        let theirs = actions::coding_sessions::of(&nano, room, Person::from(&user));
         let is_there = theirs.filter(CodingSession::id.eq(id)).exists().await?;
         laravel::abort_unless(is_there, 404)?;
     }
@@ -246,6 +262,7 @@ pub async fn show(
     let shown = &Arc::new(Shown {
         user,
         nano,
+        here,
         chat: OnceCell::new(),
     });
 
@@ -255,10 +272,20 @@ pub async fn show(
             nano => lazy(shown, async move |shown| {
                 Ok(serde_json::to_value(actions::nano_choices::card(&shown.nano, &shown.user).await?)?)
             }),
+            sideChat => lazy(shown, async move |shown| {
+                Ok(match &side_chat {
+                    Some(chat) => {
+                        let may_delete = shown.user.can(SideChatPolicy::delete, chat).await?;
+
+                        Some(actions::side_chats::shown(chat, Person::from(&shown.user), may_delete).await?)
+                    }
+                    None => None,
+                })
+            }),
             chat => lazy(shown, async move |shown| Ok(serde_json::to_value(shown.chat().await?)?)),
             subagent => subagent,
             openedCoding => lazy(shown, async move |shown| {
-                actions::coding_steps::open(place.coding, &shown.nano, Person::from(&shown.user)).await
+                actions::coding_steps::open(place.coding, &shown.nano, room, Person::from(&shown.user)).await
             }),
             services => lazy(shown, async move |shown| actions::connections::labels(&shown.user).await),
             skills => lazy(shown, async move |shown| {
@@ -269,7 +296,7 @@ pub async fn show(
                 actions::computers::load(&shown.nano, &shown.user, &sandbox, place.folder, place.file).await
             }).optional(),
             earlier => lazy(shown, async move |shown| {
-                actions::chats::around(&shown.nano, &shown.user, &place.around.unwrap_or_default()).await
+                actions::chats::around(&shown.here, &shown.user, &place.around.unwrap_or_default()).await
             }).optional(),
             routines => lazy(shown, async move |shown| {
                 actions::routine_cards::load(&shown.nano, &shown.user).await
@@ -359,6 +386,8 @@ pub async fn show(
 struct Shown {
     user: User,
     nano: Nano,
+    /// The same, loaded for the chat that's shown.
+    here: Nano,
     chat: OnceCell<Chat>,
 }
 
@@ -366,7 +395,7 @@ impl Shown {
     /// Read once, also when several props need it.
     async fn chat(&self) -> laravel::Result<&Chat> {
         self.chat
-            .get_or_try_init(|| actions::chats::load(&self.nano, &self.user))
+            .get_or_try_init(|| actions::chats::load(&self.here, &self.user))
             .await
     }
 }

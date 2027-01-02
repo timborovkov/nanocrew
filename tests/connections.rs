@@ -15,7 +15,7 @@ use app::actions::{approvals, chats, connections, expiries, github_access, group
 use app::ai::{NanoAgent, Reviewer};
 use app::models::{
     ApprovalMode, ApprovalRule, Device, Effect, McpServer, McpTool, Nano, NanoChoice, OnBehalf, Person, Place, Review,
-    Routine, RuleKind, Run, RunStatus, SignIn, Space, SpaceInvite, SpaceMember, ToolRule, Trigger, User, When,
+    Room, Routine, RuleKind, Run, RunStatus, SignIn, Space, SpaceInvite, SpaceMember, ToolRule, Trigger, User, When,
 };
 use app::services::addresses::Address;
 use app::services::apps;
@@ -598,7 +598,7 @@ async fn a_connection_asks_once_others_use_the_nano(app: Application) -> laravel
             (RunStatus::Completed, called + 1)
         };
         assert_eq!((status(&nano).await?, server.calls("tools/call").len()), expected);
-        runs::stop(&nano, &ann).await
+        runs::stop(&nano, Room::MAIN, &ann).await
     };
 
     ask(false).await?;
@@ -695,7 +695,7 @@ async fn a_nano_cannot_be_asked_what_someone_elses_connection_returned(app: Appl
         assert!(runs::answer(&nano, &ann, asked.latest_reply().expect("a reply"), &calls, false).await?);
         settle(&nano).await?;
         send(&app, &ann, &nano).await?;
-        runs::stop(&nano, &ann).await?;
+        runs::stop(&nano, Room::MAIN, &ann).await?;
         settle(&nano).await?;
     }
 
@@ -3428,7 +3428,7 @@ async fn someone_elses_words_make_even_a_trusted_nano_ask(app: Application) -> l
     assert!(connections::connected_tools(&nano, &ben).await?.is_empty());
 
     // Unless she said that this tool never has to ask...
-    runs::stop(&nano, &ann).await?;
+    runs::stop(&nano, Room::MAIN, &ann).await?;
     settle(&nano).await?;
     update!(McpTool::query().filter(McpTool::mcp_server_id.eq(connected.id)) { rule: ToolRule::Allow }).await?;
     send(&app, &ann, &nano).await?;
@@ -3591,7 +3591,7 @@ async fn a_nano_lends_a_connection_only_if_the_owner_says_so(app: Application) -
                 say_yes(&app, &user, &scout).await?;
                 assert_eq!(server.calls("tools/call").len(), 1, "{case}");
             }
-            runs::stop(&scout, owner(&scout).await?).await?;
+            runs::stop(&scout, Room::MAIN, owner(&scout).await?).await?;
             settle(&scout).await?;
             settle(&pip).await?;
         }
@@ -3629,7 +3629,7 @@ async fn what_is_stricter_than_always_allow_still_wins_for_another_nano(app: App
 
         assert!(server.calls("tools/call").is_empty(), "{case}");
         assert_eq!(status(&scout).await? == RunStatus::Waiting, case != "blocked", "{case}");
-        runs::stop(&scout, owner(&scout).await?).await?;
+        runs::stop(&scout, Room::MAIN, owner(&scout).await?).await?;
         settle(&scout).await?;
         settle(&pip).await?;
     }
@@ -3664,7 +3664,7 @@ async fn a_routine_another_nano_asked_for_does_not_lend_a_connection(app: Applic
 
         assert_eq!(server.calls("tools/call").len(), usize::from(is_theirs));
         assert_eq!(status(&scout).await? == RunStatus::Waiting, !is_theirs);
-        runs::stop(&scout, owner(&scout).await?).await?;
+        runs::stop(&scout, Room::MAIN, owner(&scout).await?).await?;
         settle(&scout).await?;
     }
 
@@ -3747,7 +3747,7 @@ async fn work_that_a_borrowed_routine_led_to_is_still_for_who_asked(app: Applica
         }
 
         for nano in [&scout, &rex] {
-            runs::stop(nano, owner(nano).await?).await?;
+            runs::stop(nano, Room::MAIN, owner(nano).await?).await?;
         }
         settle_all(&[&scout, &rex]).await?;
     }

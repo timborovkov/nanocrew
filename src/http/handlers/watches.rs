@@ -8,7 +8,7 @@ use tokio::select;
 use tokio::time::timeout;
 
 use crate::actions::{chat_reads, devices};
-use crate::models::{ChatId, Group, GroupPolicy, Nano, NanoPolicy, User};
+use crate::models::{ChatId, Group, GroupPolicy, Nano, NanoPolicy, SideChat, SideChatPolicy, User};
 use crate::services::feed::{Feed, FeedEvent, Following};
 use crate::services::watchers::{Looking, Watchers};
 
@@ -23,6 +23,22 @@ pub async fn nano(user: Option<Authenticated<User>>, session: Session, nano: Nan
     user.authorize(NanoPolicy::manage, &nano).await?;
 
     watch_chat(user, &session, ChatId::Nano(nano.id), nano.space_id).await
+}
+
+pub async fn side_chat(
+    user: Option<Authenticated<User>>,
+    session: Session,
+    chat: SideChat,
+) -> laravel::Result<EventStream> {
+    let Some(Authenticated(user)) = user else {
+        return Err(laravel::abort(401));
+    };
+
+    user.authorize(SideChatPolicy::manage, &chat).await?;
+
+    let space_id = Nano::find_or_fail(chat.nano_id).await?.space_id;
+
+    watch_chat(user, &session, ChatId::Side(chat.id), space_id).await
 }
 
 pub async fn group(user: Option<Authenticated<User>>, session: Session, group: Group) -> laravel::Result<EventStream> {
@@ -65,6 +81,7 @@ impl Reading {
         while let Some(event) = self.news.next().await? {
             let is_about_it = match (self.chat, event) {
                 (ChatId::Nano(id), FeedEvent::Changed { nano_id }) => id == nano_id,
+                (ChatId::Side(_), FeedEvent::Changed { .. }) => true,
                 (ChatId::Group(_), FeedEvent::Changed { .. } | FeedEvent::SharedChanged) => true,
                 // It may have missed something...
                 (_, FeedEvent::Connected) => true,
@@ -80,10 +97,14 @@ impl Reading {
     }
 
     async fn tell(&self, user: &User, sender: &Sender) -> laravel::Result<()> {
-        // A group hears of every nano, so it only answers if something is there...
-        if let ChatId::Group(id) = self.chat
-            && !chat_reads::unread_groups(self.space_id, user).await?.contains(&id)
-        {
+        // These hear of every nano, so they only answer if something is there...
+        let has_news = match self.chat {
+            ChatId::Group(id) => chat_reads::unread_groups(self.space_id, user).await?.contains(&id),
+            ChatId::Side(id) => chat_reads::unread_side_chats(self.space_id, user).await?.contains(&id),
+            ChatId::Nano(_) | ChatId::Subagent(_) | ChatId::Guest(_) => true,
+        };
+
+        if !has_news {
             return Ok(());
         }
 

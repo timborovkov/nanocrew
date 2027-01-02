@@ -5,7 +5,7 @@ use std::time::Duration;
 use app::actions::nanos::open_conversation;
 use app::actions::{chats, nano_choices, pages, runs};
 use app::ai::NanoAgent;
-use app::models::{ApprovalMode, Nano, Page, PageKind, Run, RunStatus, Skill, Trigger, User};
+use app::models::{ApprovalMode, Nano, Page, PageKind, Room, Run, RunStatus, Skill, Trigger, User};
 use app::services::runner::Runner;
 use app::services::sandbox::Sandbox;
 use app::testing::join;
@@ -157,10 +157,15 @@ async fn it_waits_its_turn_and_says_where_it_came_from(app: Application) -> lara
     let home = Home::new(app).await?;
     let mut nano = home.nano.clone();
     // Nothing starts, so it stays in the queue...
-    runs::save(&nano, &runs::Work::new(&home.ann, Trigger::Message, "First"), &[]).await?;
+    runs::save(
+        &nano,
+        &runs::Work::new(Room::MAIN, &home.ann, Trigger::Message, "First"),
+        &[],
+    )
+    .await?;
     let work = runs::Work {
         page_id: Some(home.page.id),
-        ..runs::Work::new(&home.ann, Trigger::Artifact, "Plan my week")
+        ..runs::Work::new(Room::MAIN, &home.ann, Trigger::Artifact, "Plan my week")
     };
     runs::save(&nano, &work, &[]).await?;
 

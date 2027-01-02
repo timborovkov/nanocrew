@@ -6,7 +6,7 @@ use app::actions::nanos::{Profile, hire, open_conversation};
 use app::actions::transcripts::Transcript;
 use app::actions::{awaited_commands, chats, crew, nano_choices, runs};
 use app::ai::NanoAgent;
-use app::models::{AwaitedCommand, ModelConnection, Nano, Run, RunStatus, Trigger, Upload, User};
+use app::models::{AwaitedCommand, ModelConnection, Nano, Room, Run, RunStatus, Trigger, Upload, User};
 use app::services::runner::Runner;
 use app::services::sandbox::Sandbox;
 use app::testing::{owner, settle, space_of};
@@ -1273,7 +1273,7 @@ async fn stopping_a_requeued_run_lets_go_of_what_joined_it(app: Application) -> 
         .update(db::values! { status: "queued" })
         .await?;
 
-    runs::stop(&nano, owner(&nano).await?).await?;
+    runs::stop(&nano, Room::MAIN, owner(&nano).await?).await?;
 
     assert_eq!(statuses(&nano).await?, [RunStatus::Stopped; 2]);
 

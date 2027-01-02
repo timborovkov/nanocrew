@@ -1,6 +1,6 @@
 use app::actions::nanos::open_conversation;
 use app::actions::runs;
-use app::models::{Nano, NanoPicture, Run, RunStatus, Trigger, User};
+use app::models::{Nano, NanoPicture, Room, Run, RunStatus, Trigger, User};
 use app::services::runner::Runner;
 use app::testing::{owner, space_of};
 use laravel::http::client::Attachment;
@@ -197,6 +197,7 @@ async fn an_archived_nano_takes_no_work(app: Application) -> laravel::Result<()>
     let (user, nano) = nano().await?;
 
     create!(Run {
+        room: Room::MAIN,
         nano: &nano,
         user_id: nano.creator_id,
         trigger: Trigger::Message,

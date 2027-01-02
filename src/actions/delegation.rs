@@ -10,11 +10,11 @@ use crate::actions::shared_files::{self, Exchanged};
 use crate::actions::uploads::Sent;
 use crate::actions::{
     approvals, awaited_commands, coding_sessions, github_deliveries, groups, message_queue, own_commands, routine_runs,
-    spaces, steering, subagents, unread_tools, waiting,
+    side_chats, spaces, steering, subagents, unread_tools, waiting,
 };
 use crate::models::{
-    ApprovalMode, ChatId, CodingSession, Exchange, ExchangeStatus, Group, GroupMessage, Nano, OnBehalf, OwnCommand,
-    Pause, Person, Run, RunStatus, Trigger,
+    ApprovalMode, CodingSession, Exchange, ExchangeStatus, GroupMessage, Nano, OnBehalf, OwnCommand, Pause, Person,
+    Room, Run, RunStatus, Trigger,
 };
 use crate::services::feed::Feed;
 use crate::services::runner::Runner;
@@ -203,7 +203,7 @@ pub async fn ask(
             asker_name: asker.name.as_str(),
             asked_id: Some(asked.id),
             asked_name: asked.name.as_str(),
-            group_id: run.group_id,
+            room: run.room,
             depth: run.depth + 1,
             mode: approvals::mode(asker, person, Some(&run)).await?,
             awaits_answer: awaits_answer,
@@ -217,7 +217,7 @@ pub async fn ask(
             chain: run.chain,
             depth: exchange.depth,
             exchange_id: Some(exchange.id),
-            ..Place::default()
+            ..Place::in_room(Room::MAIN)
         };
         let mut run = runs::add(&asked, person, Trigger::Request, request, place).await?;
         marks::give(&mut run, &mark).await?;
@@ -258,7 +258,7 @@ pub async fn mention(
         asker_name: asker.name.as_str(),
         asked_id: Some(asked.id),
         asked_name: asked.name.as_str(),
-        group_id: Some(message.group_id),
+        room: Room::group(message.group_id),
         // They stay in that chat, and `MAX_MENTIONS` ends it...
         depth: run.depth,
         mode: approvals::mode(asker, person, Some(run)).await?,
@@ -270,11 +270,10 @@ pub async fn mention(
     let place = Place {
         chain: run.chain.clone(),
         depth: run.depth,
-        group_id: Some(message.group_id),
         group_message_id: Some(message.id),
         may_pass: true,
         exchange_id: Some(exchange.id),
-        ..Place::default()
+        ..Place::in_room(Room::group(message.group_id))
     };
     let mut turn = runs::add(asked, person, Trigger::Mention, &message.text, place).await?;
     marks::give(&mut turn, mark).await?;
@@ -301,7 +300,7 @@ pub async fn mentions_left(chain: &str) -> laravel::Result<usize> {
 pub async fn close_mentions(nano: &Nano, group_id: u64) -> laravel::Result<()> {
     Exchange::query()
         .filter(Exchange::asked_id.eq(nano.id))
-        .filter(Exchange::group_id.eq(group_id))
+        .filter(Exchange::room.eq(&Room::group(group_id)))
         .filter(Exchange::status.eq(ExchangeStatus::Open))
         // What it was told from there is work in its own chat...
         .filter(db::raw!(
@@ -596,20 +595,16 @@ async fn close(exchange: &Exchange, status: ExchangeStatus, answer: &str, mark: 
     };
 
     // It may have left the group it asked from...
-    if groups::present(&asker, ChatId::shared(asker.id, exchange.group_id))
-        .await?
-        .is_none()
-    {
+    if groups::present(&asker, exchange.room.chat(asker.id)).await?.is_none() {
         return Ok(aftermath);
     }
 
     let place = Place {
         chain: exchange.chain.clone(),
         depth: exchange.depth - 1,
-        group_id: exchange.group_id,
         exchange_id: exchange.parent_id,
         answer_to: Some(exchange.id),
-        ..Place::default()
+        ..Place::in_room(exchange.room)
     };
     let mut run = runs::add(&asker, exchange, Trigger::Answer, answer, place).await?;
     marks::give(&mut run, mark).await?;
@@ -654,7 +649,7 @@ pub async fn stop(mut chains: Vec<String>) -> laravel::Result<Aftermath> {
     // Whoever asked has no run that ends now, only messages that wait for the answer...
     for exchange in &open {
         if let Some(asker_id) = exchange.asker_id.filter(|_| exchange.awaits_answer) {
-            let chat = exchange.group_id.map_or(ChatId::Nano(asker_id), ChatId::Group);
+            let chat = exchange.room.chat(asker_id);
             message_queue::pause(chat, Some(exchange.into()), Pause::Stopped).await?;
         }
     }
@@ -713,7 +708,7 @@ pub async fn end(runs: Vec<Run>) -> laravel::Result<Aftermath> {
         subagents::called_off(&run).await?;
 
         if steering::takes_in(&run) {
-            steering::let_go_of(&nano, Person::from(&run)).await?;
+            steering::let_go_of(&nano, run.conversation(), Person::from(&run)).await?;
         }
 
         // Its pages may still show what it asked...
@@ -899,12 +894,12 @@ pub async fn beginning(run: &Run) -> laravel::Result<Run> {
 }
 
 /// What a nano asked from one chat and still waits for.
-pub async fn open_from(nano: &Nano, group_id: Option<u64>) -> laravel::Result<Vec<Exchange>> {
-    open_among(vec![nano.id], group_id).await
+pub async fn open_from(nano: &Nano, room: Room) -> laravel::Result<Vec<Exchange>> {
+    open_among(vec![nano.id], room).await
 }
 
 /// The same for several nanos at once, in the order they asked.
-pub async fn open_among(nano_ids: Vec<u64>, group_id: Option<u64>) -> laravel::Result<Vec<Exchange>> {
+pub async fn open_among(nano_ids: Vec<u64>, room: Room) -> laravel::Result<Vec<Exchange>> {
     let open = Exchange::query()
         .filter(Exchange::asker_id.is_in(nano_ids))
         .filter(Exchange::status.eq(ExchangeStatus::Open))
@@ -913,15 +908,12 @@ pub async fn open_among(nano_ids: Vec<u64>, group_id: Option<u64>) -> laravel::R
         .get()
         .await?;
 
-    Ok(open
-        .into_iter()
-        .filter(|exchange| exchange.group_id == group_id)
-        .collect())
+    Ok(open.into_iter().filter(|exchange| exchange.room == room).collect())
 }
 
 /// The same, but only what it asked for this person.
-pub async fn open_for(nano: &Nano, group_id: Option<u64>, person: Person) -> laravel::Result<Vec<Exchange>> {
-    let mut open = open_from(nano, group_id).await?;
+pub async fn open_for(nano: &Nano, room: Room, person: Person) -> laravel::Result<Vec<Exchange>> {
+    let mut open = open_from(nano, room).await?;
     open.retain(|exchange| Person::from(exchange) == person);
 
     Ok(open)
@@ -1041,31 +1033,27 @@ struct Mentioned {
 struct Stuck {
     nano_id: u64,
     name: String,
-    group_id: Option<u64>,
+    /// The page of the chat where it waits.
+    href: String,
 }
 
 impl Teamwork {
     /// `mentioned` are the exchanges in the conversation. `nano_ids` are the ones who chat here. Only the
     /// person a nano needs an answer from is told that it does.
-    pub async fn load(
-        nano_ids: &[u64],
-        group_id: Option<u64>,
-        mentioned: Vec<u64>,
-        viewer: Person,
-    ) -> laravel::Result<Self> {
-        let waiting = open_among(nano_ids.to_vec(), group_id).await?;
+    pub async fn load(nano_ids: &[u64], room: Room, mentioned: Vec<u64>, viewer: Person) -> laravel::Result<Self> {
+        let waiting = open_among(nano_ids.to_vec(), room).await?;
         let chains: Vec<String> = waiting.iter().map(|exchange| exchange.chain.clone()).collect();
         let stuck = stuck_on(chains)
             .await?
             .into_iter()
             .filter(|run| Person::from(run) == viewer)
-            .find(|run| run.group_id != group_id || !nano_ids.contains(&run.nano_id));
+            .find(|run| run.room != room || !nano_ids.contains(&run.nano_id));
 
         let stuck = match stuck {
             Some(run) => Nano::find(run.nano_id).await?.map(|nano| Stuck {
                 nano_id: nano.id,
                 name: nano.name,
-                group_id: run.group_id,
+                href: run.chat().path(),
             }),
             None => None,
         };
@@ -1141,6 +1129,7 @@ pub struct Errand {
     pub from: String,
     /// The nano that passed it on, if that's another one.
     pub through: Option<String>,
+    /// The group or the other chat they asked in, if it isn't that one's main chat.
     pub group: Option<String>,
 }
 
@@ -1149,10 +1138,7 @@ impl Errand {
         let Some(exchange) = find(run.exchange_id).await? else {
             return Ok(None);
         };
-        let group = match exchange.group_id {
-            Some(id) => Group::find(id).await?.map(|group| group.name),
-            None => None,
-        };
+        let group = side_chats::name_of(exchange.room).await?;
 
         // A nano may have another name by now, and one that was deleted only has its name...
         let is_other = |first: &OnBehalf| match first.nano_id {
