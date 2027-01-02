@@ -103,7 +103,7 @@ async fn comments_on_several_files_are_one_message(app: Application) -> laravel:
     let _http = github(HEAD);
     let fake = NanoAgent::fake().reply("On it.").prevent_stray_prompts();
 
-    app.post(&to(&pull))
+    app.post(to(&pull))
         .acting_as(&user)
         .json(json!({ "message": "Nearly there 👍", "comments": [cart(), total()], "seen": HEAD }))
         .await
@@ -171,7 +171,7 @@ async fn one_that_changed_meanwhile_is_not_sent_before_they_know(app: Applicatio
     let _http = github(NEW_HEAD);
     let fake = NanoAgent::fake().reply("On it.").prevent_stray_prompts();
     let send = async |seen: &str| {
-        app.post(&to(&pull))
+        app.post(to(&pull))
             .acting_as(&user)
             .json(json!({ "comments": [cart()], "seen": seen }))
             .await
@@ -206,14 +206,14 @@ async fn without_an_answer_from_github_it_is_up_to_them(app: Application) -> lar
     });
     let _fake = NanoAgent::fake().reply("On it.").prevent_stray_prompts();
 
-    app.post(&to(&pull))
+    app.post(to(&pull))
         .acting_as(&user)
         .json(json!({ "comments": [cart()], "seen": HEAD }))
         .await
         .assert_invalid(&["unknown"]);
     assert_eq!(Run::query().count().await?, 0);
 
-    app.post(&to(&pull))
+    app.post(to(&pull))
         .acting_as(&user)
         .json(json!({ "comments": [cart()] }))
         .await
@@ -248,7 +248,7 @@ async fn only_comments_on_lines_are_sent(app: Application) -> laravel::Result<()
         json!(vec![cart(); 51]),
         json!(vec![changed("text", json!("x".repeat(4_900))); 5]),
     ] {
-        app.post(&to(&pull))
+        app.post(to(&pull))
             .acting_as(&user)
             .json(json!({ "comments": comments, "seen": HEAD }))
             .await
@@ -268,7 +268,7 @@ async fn long_code_is_cut_and_the_nano_knows(app: Application) -> laravel::Resul
     let mut comment = cart();
     comment["code"] = json!("+a line of it\n".repeat(1_000));
 
-    app.post(&to(&pull))
+    app.post(to(&pull))
         .acting_as(&user)
         .json(json!({ "comments": [comment], "seen": HEAD }))
         .await
@@ -291,7 +291,7 @@ async fn it_is_only_for_whoever_it_was_shown_to(app: Application) -> laravel::Re
     join(&other, nano.space_id).await?;
     let wanted = json!({ "comments": [cart()], "seen": HEAD });
 
-    app.post(&to(&pull))
+    app.post(to(&pull))
         .acting_as(&other)
         .json(wanted.clone())
         .await
@@ -301,7 +301,7 @@ async fn it_is_only_for_whoever_it_was_shown_to(app: Application) -> laravel::Re
         archived_at: Some(laravel::now().timestamp())
     })
     .await?;
-    app.post(&to(&pull))
+    app.post(to(&pull))
         .acting_as(&user)
         .json(wanted.clone())
         .await
@@ -344,7 +344,7 @@ async fn the_agent_that_opened_it_gets_them_all_at_once(app: Application) -> lar
     })
     .await?;
 
-    app.post(&to(&pull))
+    app.post(to(&pull))
         .acting_as(&user)
         .json(json!({ "comments": [cart()], "seen": HEAD }))
         .await
@@ -379,7 +379,7 @@ async fn in_a_group_they_go_to_its_nano_alone(app: Application) -> laravel::Resu
     let mut comment = cart();
     comment["text"] = json!(format!("Ask @{} why", other.name));
 
-    app.post(&to(&pull))
+    app.post(to(&pull))
         .acting_as(&user)
         .json(json!({ "comments": [comment], "seen": HEAD, "group": group.id }))
         .await
@@ -415,7 +415,7 @@ async fn in_a_group_they_go_to_its_nano_alone(app: Application) -> laravel::Resu
     let without = groups::start(nano.space_id, &user, "Other", &[other.id, third.id])
         .await?
         .expect("a group");
-    app.post(&to(&pull))
+    app.post(to(&pull))
         .acting_as(&user)
         .json(json!({ "comments": [cart()], "seen": HEAD, "group": without.id }))
         .await
