@@ -20,12 +20,12 @@ export function tabOf(path: string): Tab | undefined {
 
 /** Whether a page is opened from the list of chats, and lies on top of it on a phone. */
 export function isOverList(path: string): boolean {
-    return /^\/((nanos|groups)\/(\d+|new)|import)$/.test(path);
+    return /^\/((nanos|groups)\/(\d+|new)|chats\/\d+|import)$/.test(path);
 }
 
 /** Whether a finger can pull it away again. Only a chat: what someone filled in elsewhere would be gone. */
 export function canBePulled(path: string): boolean {
-    return /^\/(nanos|groups)\/\d+$/.test(path);
+    return /^\/(nanos|groups|chats)\/\d+$/.test(path);
 }
 
 /** Where a page is in what the browser went through. */

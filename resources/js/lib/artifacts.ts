@@ -64,9 +64,9 @@ export function listsOf(views: ListView[]): number[] {
     return [...new Set(views.flatMap(({ reads }) => reads))];
 }
 
-/** Where an artifact opens: beside its nano's chat, or over the whole screen. */
-export function besideChat(nanoId: number, id: number, revision?: number): string {
-    return `/nanos/${nanoId}?artifact=${id}${revision ? `&revision=${revision}` : ''}`;
+/** Where an artifact opens: beside the chat at an address, or over the whole screen. */
+export function besideChat(url: string, id: number, revision?: number): string {
+    return `${url.split(/[?#]/)[0]}?artifact=${id}${revision ? `&revision=${revision}` : ''}`;
 }
 
 export function fullScreen(id: number, revision?: number): string {

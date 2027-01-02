@@ -88,7 +88,7 @@ export function isIdle(work: Work): boolean {
  */
 export function mayReload(work: Work): boolean {
     return (
-        /^\/(nanos|groups)\/\d+$/.test(work.path) &&
+        /^\/(nanos|groups|chats)\/\d+$/.test(work.path) &&
         isIdle(work) &&
         // What's shared may only be here by now...
         !isSharing()

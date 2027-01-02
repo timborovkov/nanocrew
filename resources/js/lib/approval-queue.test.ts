@@ -16,7 +16,7 @@ const approval = (messageId: number, change: Partial<Approval> = {}): Approval =
     card: { message_id: messageId, person: null, questions: [], offer: null, errand: null },
     held: 0,
     said: '',
-    group: null,
+    place: null,
     space: null,
     routine: null,
     guest: null,
@@ -29,7 +29,7 @@ test('says where something was asked, unless that’s plain', () => {
     expect(
         placeOf(
             approval(1, {
-                group: { id: 7, name: 'Launch' },
+                place: { href: '/groups/7', name: 'Launch' },
                 routine: 'Weekly report',
                 space: 'Halden Coffee',
             }),
@@ -39,7 +39,7 @@ test('says where something was asked, unless that’s plain', () => {
 
 test('leads to the chat it was asked in', () => {
     expect(chatOf(approval(1))).toBe('/nanos/3');
-    expect(chatOf(approval(1, { group: { id: 7, name: 'Launch' } }))).toBe('/groups/7');
+    expect(chatOf(approval(1, { place: { href: '/groups/7', name: 'Launch' } }))).toBe('/groups/7');
 });
 
 test('counts what waits', () => {

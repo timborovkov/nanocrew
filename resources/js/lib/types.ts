@@ -17,6 +17,8 @@ export interface SharedProps {
     crew: Member[];
     groups: ListedGroup[];
     archived: Archived[];
+    /** Whether people can open more chats with one nano. */
+    moreChats?: boolean;
     /** How many cards wait for them, in all their spaces. */
     toApprove: number;
     mainModel: MainModel | null;
@@ -406,6 +408,28 @@ export interface Member extends Look {
     pinned: number | null;
     /** Whether something was finished there that they haven’t looked at yet. */
     unread: boolean;
+    /** The chats people opened beside its main one. */
+    chats: SideChat[];
+}
+
+/** One of a nano's other chats in the sidebar. */
+export interface SideChat {
+    id: number;
+    /** Empty until someone writes there. */
+    title: string;
+    status: Status;
+    unread: boolean;
+    /** Whether you opened it. */
+    is_own: boolean;
+    /** Who did, if that's someone else who's still in the space. */
+    opened_by: string | null;
+    /** When someone last wrote there, or null if nobody has. */
+    used_at: string | null;
+}
+
+/** What the page of one knows about it. */
+export interface OpenedSideChat extends Pick<SideChat, 'id' | 'title' | 'is_own' | 'opened_by'> {
+    may_delete: boolean;
 }
 
 /** The parts of a nano that say who it is. */
@@ -816,7 +840,7 @@ export interface Teamwork {
     /** Whether any of that is for you, so you can stop it. */
     is_own: boolean;
     /** A nano in another chat that needs an OK before this can go on. */
-    stuck: { nano_id: number; name: string; group_id: number | null } | null;
+    stuck: { nano_id: number; name: string; href: string } | null;
 }
 
 /** Who a nano works for, when another one asked it. */
@@ -1399,6 +1423,7 @@ export type FeedEvent =
           type: 'draft';
           nano_id: number;
           group_id: number | null;
+          side_chat_id: number | null;
           subagent_id: number | null;
           draft: Draft;
       };
@@ -1408,6 +1433,7 @@ export interface DraftAdded {
     type: 'draft_added';
     nano_id: number;
     group_id: number | null;
+    side_chat_id: number | null;
     subagent_id: number | null;
     after: number;
     version: number;

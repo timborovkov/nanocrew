@@ -55,7 +55,7 @@ export default function ArtifactPanel(props: Props) {
     const [error, setError] = useState<string>();
     const { url, props: around } = usePage<SharedProps>();
     const chosen = new URLSearchParams(url.split('?')[1]).get('revision');
-    const address = (revision?: number) => besideChat(nano.id, page.id, revision);
+    const address = (revision?: number) => besideChat(url, page.id, revision);
 
     const data = useArtifactData(page, artifactData);
     useListProps(OPENED, NO_LISTS, page.id);
@@ -67,7 +67,7 @@ export default function ArtifactPanel(props: Props) {
             onClose();
         }
 
-        suggest(`/nanos/${nano.id}`, askToFix(page.id));
+        suggest(url.split('?')[0] ?? '', askToFix(page.id));
     }
 
     return (

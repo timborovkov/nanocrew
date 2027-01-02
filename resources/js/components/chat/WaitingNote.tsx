@@ -14,9 +14,7 @@ export default function WaitingNote({ teamwork }: { teamwork: Teamwork }) {
                 {text}.{' '}
                 {stuck && (
                     <Link
-                        href={
-                            stuck.group_id ? `/groups/${stuck.group_id}` : `/nanos/${stuck.nano_id}`
-                        }
+                        href={stuck.href}
                         className="rounded-sm text-warning underline underline-offset-3 outline-none focus-visible:ring-2 focus-visible:ring-ring"
                     >
                         {stuck.name} needs your OK

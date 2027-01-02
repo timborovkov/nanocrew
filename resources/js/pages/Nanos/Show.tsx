@@ -14,7 +14,8 @@ import { useBeside } from '@/lib/use-beside';
 import { useListProps } from '@/lib/feed';
 import type { ListedPage } from '@/lib/pages';
 import type { ListView } from '@/lib/records';
-import type { Chat as ChatData, Nano, Service } from '@/lib/types';
+import { chatPath, pageTitle } from '@/lib/side-chats';
+import type { Chat as ChatData, Nano, OpenedSideChat, Service } from '@/lib/types';
 import { useWarm } from '@/lib/warm';
 import { useWatching } from '@/lib/watching';
 import { PANELS } from '@/panels';
@@ -27,6 +28,8 @@ const PANEL_CODE = PANELS.map(({ Content }) => Content.load);
 interface Props extends Beside {
     nano: Nano;
     chat: ChatData;
+    /** The other chat it is, or null for the nano's main one. */
+    sideChat: OpenedSideChat | null;
     services: Service[];
     pages: ListedPage[];
     /** The one that the address says is open. */
@@ -41,14 +44,25 @@ interface Props extends Beside {
 }
 
 export default function Show(props: Props) {
-    const { nano, chat, services, pages, artifact, views, artifactData, artifactProblems } = props;
+    const {
+        nano,
+        chat,
+        sideChat,
+        services,
+        pages,
+        artifact,
+        views,
+        artifactData,
+        artifactProblems,
+    } = props;
     const { artifactComments } = props;
     const { subagent, openedCoding, openedFile, pull } = props;
     const [openPanel, setOpenPanel] = useState<string | null>(null);
     const [openedFirst] = useState(() =>
         new URLSearchParams(window.location.search).get('artifact'),
     );
-    useWatching(`/nanos/${nano.id}`);
+    const address = chatPath(nano, sideChat);
+    useWatching(address);
     useListProps(LISTS);
     useWarm(PANEL_CODE);
     const closeBeside = useBeside(Boolean(subagent ?? openedCoding ?? openedFile ?? pull));
@@ -63,7 +77,7 @@ export default function Show(props: Props) {
     /** Back to the chat, or to the list it was opened from. */
     function closeArtifact() {
         router.get(
-            `/nanos/${nano.id}`,
+            address,
             {},
             {
                 only: ['artifact', 'views', 'artifactData', 'artifactProblems', 'artifactComments'],
@@ -84,11 +98,12 @@ export default function Show(props: Props) {
 
     return (
         <div className="flex h-full">
-            <Head title={nano.name} />
+            <Head title={pageTitle(nano, sideChat)} />
             <Chat
-                key={nano.id}
+                key={address}
                 nano={nano}
                 chat={chat}
+                sideChat={sideChat}
                 services={services}
                 // The button of what's open opens the list again...
                 openPanel={opened ? 'artifact' : (panel?.id ?? null)}

@@ -1,5 +1,6 @@
 import { EllipsisIcon } from 'lucide-react';
 import { useEffect, useRef } from 'react';
+import type { ReactNode } from 'react';
 
 import BarButton from '@/components/chat/BarButton';
 import { Button } from '@/components/ui/button';
@@ -22,10 +23,12 @@ const buttonId = (panel: string) => `open-${panel}`;
 interface Props {
     openPanel: string | null;
     onOpenPanel: (id: string | null) => void;
+    /** What else the menu of a narrow bar has, above the panels. */
+    actions?: ReactNode;
 }
 
 /** What opens beside a chat. Where the bar is narrow, the last ones are in a menu. */
-export default function PanelButtons({ openPanel, onOpenPanel }: Props) {
+export default function PanelButtons({ openPanel, onOpenPanel, actions }: Props) {
     const more = useRef<HTMLButtonElement>(null);
     const lastPanel = useRef(openPanel);
     const toggle = (id: string) => onOpenPanel(id === openPanel ? null : id);
@@ -73,6 +76,7 @@ export default function PanelButtons({ openPanel, onOpenPanel }: Props) {
                     <EllipsisIcon />
                 </DropdownMenuTrigger>
                 <DropdownMenuContent align="end" className="w-44">
+                    {actions}
                     {MORE.map(({ id, label, icon: Icon }) => (
                         <DropdownMenuCheckboxItem
                             key={id}

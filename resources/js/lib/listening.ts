@@ -17,10 +17,10 @@ export function useListening(place: string): string | undefined {
 
 /** Also reads each new answer of a nano by itself while its chat is open, if they want that. */
 export function useReadingAloud(
+    place: string,
     nano: Nano,
     chat: Pick<Chat, 'entries' | 'working'>,
 ): string | undefined {
-    const place = `/nanos/${nano.id}`;
     const isWanted = nano.reads_aloud;
     const { entries, working } = chat;
     const newest = newestAnswer(entries);

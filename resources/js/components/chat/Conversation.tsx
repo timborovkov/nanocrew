@@ -8,6 +8,7 @@ import CardLink from '@/components/chat/CardLink';
 import ChatError from '@/components/chat/ChatError';
 import ChatRemark from '@/components/chat/ChatRemark';
 import ChatLine from '@/components/chat/ChatLine';
+import AboutSideChat from '@/components/chat/AboutSideChat';
 import ChatStart from '@/components/chat/ChatStart';
 import DayHeading from '@/components/chat/DayHeading';
 import SubagentLine from '@/components/chat/SubagentLine';
@@ -39,7 +40,8 @@ import { placesOf } from '@/lib/subagents';
 import { answered } from '@/lib/replies';
 import type { Answered } from '@/lib/replies';
 import { signInsNeeded } from '@/lib/tools';
-import type { Chat, Nano, Service } from '@/lib/types';
+import { chatPath } from '@/lib/side-chats';
+import type { Chat, Nano, OpenedSideChat, Service } from '@/lib/types';
 import { firstOfWriter } from '@/lib/writers';
 
 interface Props {
@@ -53,15 +55,17 @@ interface Props {
     onReply?: (answers: Answered) => void;
     /** What to show before anything was said, to get someone going. */
     ideas?: ReactNode;
+    /** The other chat it is, or none for the nano's main one. */
+    sideChat?: OpenedSideChat | null;
 }
 
 export default function Conversation(props: Props) {
-    const { nano, chat, services, scroller, outgoing, onReply, ideas } = props;
-    const place = useReadingAloud(nano, chat);
+    const { nano, chat, services, scroller, outgoing, onReply, ideas, sideChat } = props;
+    const place = useReadingAloud(chatPath(nano, sideChat), nano, chat);
     const arriving = landing(outgoing, newestOwn(chat.entries, chat.queued));
     const queued = chat.queued.filter(({ key }) => key !== arriving);
     const { cards, teamwork, subagents, working, error, note } = chat;
-    const reach = useReach(chat, shownEntries(chat, useDraft(nano.id)));
+    const reach = useReach(chat, shownEntries(chat, useDraft(nano.id, sideChat)));
     const { entries, runs, pulls, gapsBefore, jump } = reach;
     const { lines: all, keep, toggle } = useLines(entries, { cards, runs, pulls, gapsBefore });
     const lines = all.filter(({ key }) => key !== arriving);
@@ -93,6 +97,7 @@ export default function Conversation(props: Props) {
         return (
             <ChatStart face={<Face nano={nano} className="size-20" />} ideas={ideas}>
                 {beginning(nano)}
+                <AboutSideChat nano={nano} sideChat={sideChat} />
             </ChatStart>
         );
     }

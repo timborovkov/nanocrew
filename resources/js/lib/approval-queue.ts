@@ -15,7 +15,8 @@ export interface Approval {
     held: number;
     /** What the nano said along with it. */
     said: string;
-    group: { id: number; name: string } | null;
+    /** The group or the other chat it's asked in, or null for its nano's main chat. */
+    place: { href: string; name: string } | null;
     /** The space it's in, for someone who's in several. */
     space: string | null;
     routine: string | null;
@@ -32,19 +33,19 @@ export function approvalId(messageId: number): string {
 }
 
 /** Where the chat is that it was asked in. */
-export function chatOf({ nano, group, guest }: Pick<Approval, 'nano' | 'group' | 'guest'>): string {
+export function chatOf({ nano, place, guest }: Pick<Approval, 'nano' | 'place' | 'guest'>): string {
     if (guest) {
         return `/pages/${guest.page_id}`;
     }
 
-    return group ? `/groups/${group.id}` : `/nanos/${nano.id}`;
+    return place?.href ?? `/nanos/${nano.id}`;
 }
 
 /** Where and why it was asked, as far as that isn't plain. */
-export function placeOf({ group, routine, space, guest }: Approval): string {
+export function placeOf({ place, routine, space, guest }: Approval): string {
     const asker = guest && `for ${reveal(guest.name)}, a guest of “${reveal(guest.page)}”`;
 
-    return [asker, group && `in ${group.name}`, routine && `for the routine “${routine}”`, space]
+    return [asker, place && `in ${place.name}`, routine && `for the routine “${routine}”`, space]
         .filter(Boolean)
         .join(' · ');
 }
