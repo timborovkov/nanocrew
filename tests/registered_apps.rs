@@ -2,7 +2,7 @@
 mod support;
 
 use app::actions::connections;
-use app::models::{Did, McpServer, RegisteredApp, User};
+use app::models::{AuditEntry, Did, McpServer, RegisteredApp, User};
 use app::services::mcp::Failure;
 use app::services::registrars::{Registrar, Registrars};
 use app::testing::is_logged;
@@ -429,7 +429,7 @@ async fn a_new_secret_is_used_from_then_on(app: Application) -> laravel::Result<
     assert!(connections::check(&connected).await?.is_ok());
     let renewal = company.token_requests().pop().expect("a request");
     assert!(renewal.contains("refresh-for-first") && renewal.contains("newer-secret") && !renewal.contains(SECRET));
-    assert!(is_logged(Did::AppRegistered).await?);
+    assert!(is_logged(Did::InstallChanged).await? && !is_logged(Did::AppRegistered).await?);
 
     Ok(())
 }
@@ -509,6 +509,10 @@ async fn removing_an_app_ends_its_sign_ins_and_no_others(app: Application) -> la
     assert_eq!(connections::check(&shared).await?.err(), Some(Failure::NeedsSignIn));
     assert!(!McpServer::find_or_fail(own.id).await?.needs_sign_in);
     assert_eq!(only_app().await?.user_id, Some(guest.id));
+    // It's a change for everyone here, so it isn't among what's only someone's own...
+    assert!(!is_logged(Did::AppRegistrationRemoved).await?);
+    let changes = AuditEntry::query().filter(AuditEntry::did.eq(Did::InstallChanged));
+    assert_eq!(changes.count().await?, 2);
     ended(&company, 1).await;
 
     Ok(())

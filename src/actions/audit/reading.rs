@@ -215,7 +215,7 @@ impl<'a> Reader<'a> {
         Ok(lines)
     }
 
-    /// Who there is to filter by. Nobody else is ever in what only someone's own.
+    /// Who there is to filter by. What's someone's own only has them in it.
     pub async fn people(&self) -> laravel::Result<Vec<Choice>> {
         let users = match self.view {
             View::Mine => return Ok(Vec::new()),
@@ -227,13 +227,16 @@ impl<'a> Reader<'a> {
                     .await?
                     .into_iter()
                     .collect();
-                // And those who were here...
-                let joined = AuditEntry::query()
+                // And those who were here. Whatever else they did is older, so it's gone before this is...
+                let gone = AuditEntry::query()
                     .filter(AuditEntry::space_id.eq(self.space_id))
-                    .filter(AuditEntry::did.eq(Did::Joined))
-                    .pluck(AuditEntry::user_id)
+                    .filter(AuditEntry::did.is_in([Did::Left, Did::MemberRemoved]))
+                    .get()
                     .await?;
-                ids.extend(joined.into_iter().flatten());
+                ids.extend(gone.iter().filter_map(|entry| match entry.did {
+                    Did::Left => entry.user_id,
+                    _ => entry.about_id,
+                }));
 
                 User::query()
                     .filter(User::id.is_in(ids))

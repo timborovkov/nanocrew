@@ -94,11 +94,12 @@ pub async fn show(
         .await?
         .ok_or_else(|| laravel::abort(404))?;
     let lines = reader.all(&shown.filter()).await?;
-    let entry = audit::by(&user, Did::LogDownloaded);
     let entry = match shown.view {
-        View::Mine => entry.detail("their own"),
-        View::Space => entry.in_space(reader.space_id).detail("the space’s"),
-        View::Install => entry.detail("the install’s"),
+        View::Mine => audit::by(&user, Did::LogDownloaded).detail("their own"),
+        View::Space => audit::by(&user, Did::LogDownloaded)
+            .in_space(reader.space_id)
+            .detail("the space’s"),
+        View::Install => audit::by(&user, Did::InstallLogDownloaded),
     };
     entry.save().await?;
 

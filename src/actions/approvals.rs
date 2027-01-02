@@ -27,9 +27,9 @@ use crate::ai::memory::Shown;
 use crate::ai::reviewer::{self, Action, Checked, OwnerWords};
 use crate::ai::{ChosenModel, Remedy, RunFailure};
 use crate::models::{
-    self, ApprovalMode, ApprovalRule, AskedComputer, AskedWorkplace, ChatId, CheckResult, Effect, Entry, Finding,
-    ListChange, McpTool, Memory, Nano, NanoChange, Person, Review, Reviewed, RuleKind, Run, SavedLogin, SkillBefore,
-    ToolRule, Trigger, User, YesToList,
+    self, About, ApprovalMode, ApprovalRule, AskedComputer, AskedWorkplace, ChatId, CheckResult, Did, Effect, Entry,
+    Finding, ListChange, McpTool, Memory, Nano, NanoChange, Person, Review, Reviewed, RuleKind, Run, SavedLogin,
+    SkillBefore, ToolRule, Trigger, User, YesToList,
 };
 use crate::services::approvals::{
     CHECKS_ALONE, Connected, Declared, Lasting, Reach, Rule, Site, Standing, UNDER, UsableLogin, Verdict, Versions,
@@ -279,8 +279,12 @@ impl Gate {
         let standing = self.refresh(nano).await?;
 
         for (tool, arguments) in calls {
-            self.log_refused(nano, &standing, tool, arguments, models::Decision::Unanswered)
-                .await?;
+            // What's blocked wouldn't have run with a yes either...
+            let decision = match standing.decide(tool, arguments) {
+                Verdict::Refuse(_) => audit::calls::refused_by(&standing, tool, arguments),
+                _ => models::Decision::Unanswered,
+            };
+            self.log_refused(nano, &standing, tool, arguments, decision).await?;
         }
 
         Ok(())
@@ -2121,6 +2125,11 @@ pub async fn always_allow(person: impl Into<Person>, offer: Offer) -> laravel::R
         Offer::Site { value } => (RuleKind::Site, value),
         Offer::Login { login_id, .. } => {
             keychain::always_allow(person, login_id).await?;
+            audit::by(person, Did::LoginChanged)
+                .about(About::SavedLogin, login_id)
+                .detail(audit::effect(Effect::Allow))
+                .save()
+                .await?;
 
             return no_longer_ask(person, "sign_in").await;
         }
@@ -2131,6 +2140,11 @@ pub async fn always_allow(person: impl Into<Person>, offer: Offer) -> laravel::R
             fingerprint,
         } => {
             connections::always_allow(server_id, tool_id, &fingerprint).await?;
+            audit::by(person, Did::AppToolsRuled)
+                .about(About::Connection, server_id)
+                .detail(audit::tool_rule(Some(ToolRule::Allow)))
+                .save()
+                .await?;
 
             // Its own rule takes over from one that said to ask...
             return no_longer_ask(person, &value).await;
@@ -2159,7 +2173,9 @@ pub async fn always_allow(person: impl Into<Person>, offer: Offer) -> laravel::R
     )
     .await?;
 
-    Ok(())
+    let did = if asked > 0 { Did::RuleChanged } else { Did::RuleMade };
+
+    audit::by(person, did).detail(audit::effect(Effect::Allow)).save().await
 }
 
 /// Save what someone decided about a tool or a site, in place of what they decided before.

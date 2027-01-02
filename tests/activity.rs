@@ -281,11 +281,26 @@ fn a_site_that_may_hold_a_key_is_left_out() {
         kept("https://news.example.com/a?b=c").as_deref(),
         Some("news.example.com")
     );
-    assert_eq!(kept("https://x7f3k29q8dm2lz.hooks.example.com/"), None);
+    for key in [
+        "x7f3k29q8dm2lz",
+        "qwkjzhxvbnmr",
+        "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    ] {
+        for service in ["example.com", "example.co.uk"] {
+            assert_eq!(
+                kept(&format!("https://{key}.hooks.{service}/")).as_deref(),
+                Some(service)
+            );
+            assert_eq!(kept(&format!("https://{key}.{service}/")).as_deref(), Some(service));
+        }
+    }
+    assert_eq!(kept("https://x7f3k29q8dm2lz.dev/"), None);
+    assert_eq!(kept("https://x7f3k29q8dm2lz.fly.dev/"), None);
     assert_eq!(
-        kept("https://aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.example.com/"),
-        None
+        kept("https://a-rather-long-name.com/").as_deref(),
+        Some("a-rather-long-name.com")
     );
+    assert_eq!(kept("http://192.168.100.100/").as_deref(), Some("192.168.100.100"));
 }
 
 #[laravel::test]
@@ -375,6 +390,8 @@ async fn nobody_reads_about_a_space_they_are_not_in(app: Application) -> laravel
     assert!(members::remove(&member, &home.ben).await?);
     assert!(is_logged(Did::Left).await?);
     assert_eq!(home.lines(&home.ben, "").await, own[..2]);
+    let people = home.log(&home.ann, "view=space").await["people"].to_string();
+    assert!(people.contains("Ann") && people.contains("Ben"), "{people}");
     let kept = home.lines(&home.ann, "view=space").await;
     assert_eq!(kept.last().map(String::as_str), Some("Ben changed a nano"));
     assert!(kept.contains(&"Ben left the space".to_owned()), "{kept:?}");
@@ -596,6 +613,18 @@ async fn a_name_is_never_a_formula_in_the_file(app: Application) -> laravel::Res
     assert!(file.contains("Ben changed a nano"), "{file}");
     assert!(file.contains("\"'=HYPERLINK("), "{file}");
     assert_eq!(newest().await?.did, Did::LogDownloaded);
+
+    // The install's log says who took it away too...
+    home.app
+        .get("/settings/activity/file?view=install")
+        .acting_as(&home.installer)
+        .await
+        .assert_ok();
+    assert_eq!(newest().await?.did, Did::InstallLogDownloaded);
+    assert_eq!(
+        home.lines(&home.installer, "view=install").await,
+        ["Ina downloaded the log of this install"]
+    );
 
     Ok(())
 }

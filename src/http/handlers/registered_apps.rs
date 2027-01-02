@@ -1,7 +1,7 @@
 use laravel::prelude::*;
 use laravel::session::Session;
 
-use crate::actions::audit;
+use crate::actions::audit::{self, Record};
 use crate::actions::devices::Login;
 use crate::actions::registered_apps::{self, BadApp, Copied, Whose};
 use crate::http::handlers::connection_sign_ins::read_secret;
@@ -54,11 +54,7 @@ pub async fn store(
         ));
     }
 
-    let entry = match whose {
-        Whose::Everyones => audit::by(&user, Did::InstallChanged).detail("an app that everyone signs in with"),
-        Whose::Own(_) => audit::by(&user, Did::AppRegistered),
-    };
-    entry.save().await?;
+    did(&user, whose, Did::AppRegistered).save().await?;
 
     Ok(Redirect::back())
 }
@@ -74,7 +70,7 @@ pub async fn update(
     let copied = checked(&user, &registrar, input.client_id, input.client_secret).await?;
     registered_apps::change(&Login::of(&session), &registered_app, &copied).await?;
 
-    audit::by(&user, Did::AppRegistered).save().await?;
+    did(&user, whose(&registered_app), Did::AppRegistered).save().await?;
 
     Ok(Redirect::back())
 }
@@ -92,10 +88,7 @@ pub async fn share(
         return Err(refused("share", "Everyone here has an app for that already."));
     }
 
-    audit::by(&user, Did::InstallChanged)
-        .detail("an app that everyone signs in with")
-        .save()
-        .await?;
+    did(&user, Whose::Everyones, Did::AppRegistered).save().await?;
 
     Ok(Redirect::back())
 }
@@ -105,11 +98,24 @@ pub async fn destroy(
     registered_app: RegisteredApp,
 ) -> laravel::Result<Redirect> {
     user.authorize(RegisteredAppPolicy::manage, &registered_app).await?;
+    let whose = whose(&registered_app);
     registered_apps::remove(registered_app).await?;
 
-    audit::by(&user, Did::AppRegistrationRemoved).save().await?;
+    did(&user, whose, Did::AppRegistrationRemoved).save().await?;
 
     Ok(Redirect::back())
+}
+
+fn whose(app: &RegisteredApp) -> Whose {
+    app.user_id.map_or(Whose::Everyones, Whose::Own)
+}
+
+/// What was done with an app. One that's for everyone is a matter of the install.
+fn did(user: &User, whose: Whose, with_their_own: Did) -> Record {
+    match whose {
+        Whose::Everyones => audit::by(user, Did::InstallChanged).detail("an app that everyone signs in with"),
+        Whose::Own(_) => audit::by(user, with_their_own),
+    }
 }
 
 async fn known(registrar: &str) -> laravel::Result<Registrar> {

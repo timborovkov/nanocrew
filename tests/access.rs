@@ -85,6 +85,7 @@ const CAUSED_ELSEWHERE: &[(Did, &str)] = &[
     (Did::PasswordReset, "activity"),
     (Did::BackupRestored, "backups"),
     (Did::Left, "activity"),
+    (Did::InstallLogDownloaded, "activity"),
 ];
 
 const ROUTES: &[(&str, Who, Logged)] = &[
@@ -135,7 +136,7 @@ const ROUTES: &[(&str, Who, Logged)] = &[
     ("GET /nanos/{nano}/pictures/{picture}", Members, Nothing(SHOWS)),
     ("POST /nanos/{nano}/messages", Members, Nothing(IN_ITS_CHAT)),
     ("GET /nanos/{nano}/uploads/{upload}", Members, Nothing(SHOWS)),
-    ("POST /nanos/{nano}/approvals", Members, Nothing(IN_ITS_CHAT)),
+    ("POST /nanos/{nano}/approvals", Members, AsIn(Did::RuleMade, "people")),
     ("POST /nanos/{nano}/logins", Members, AsIn(Did::LoginGiven, "keychain")),
     ("POST /nanos/{nano}/payments", Members, Nothing(IN_ITS_CHAT)),
     ("POST /nanos/{nano}/stop", Members, Nothing(IN_ITS_CHAT)),

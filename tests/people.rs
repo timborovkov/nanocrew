@@ -12,8 +12,8 @@ use app::actions::{
 };
 use app::ai::{ChosenModel, NanoAgent, Reviewer};
 use app::models::{
-    ApprovalMode, ApprovalRule, Effect, Exchange, Group, ModelConnection, Nano, Person, Provider, Routine, RuleKind,
-    Run, RunStatus, SpaceMember, SubagentKind, Trigger, User, When, Whens,
+    ApprovalMode, ApprovalRule, AuditEntry, Did, Effect, Exchange, Group, ModelConnection, Nano, Person, Provider,
+    Routine, RuleKind, Run, RunStatus, SpaceMember, SubagentKind, Trigger, User, When, Whens,
 };
 use app::services::feed::{Audience, Feed, FeedEvent};
 use app::services::runner::Runner;
@@ -264,6 +264,14 @@ async fn everyone_has_their_own_mode_and_rules(app: Application) -> laravel::Res
     settle(&nano).await?;
     assert_eq!(sandbox.commands(), ["ls"]);
     assert_eq!(ApprovalRule::query().pluck(ApprovalRule::user_id).await?, [ben.id]);
+    let made = AuditEntry::query()
+        .filter(AuditEntry::did.eq(Did::RuleMade))
+        .first_or_fail()
+        .await?;
+    assert_eq!(
+        (made.user_id, made.detail.as_deref(), made.space_id),
+        (Some(ben.id), Some("always allow"), None)
+    );
     drop(fake);
 
     // What one of them blocks stays open to the other...

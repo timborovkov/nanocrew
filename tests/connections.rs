@@ -14,8 +14,9 @@ use app::actions::webhooks::Sent;
 use app::actions::{approvals, chats, connections, expiries, github_access, groups, runs, tool_places, unread_tools};
 use app::ai::{NanoAgent, Reviewer};
 use app::models::{
-    ApprovalMode, ApprovalRule, Device, Did, Effect, McpServer, McpTool, Nano, NanoChoice, OnBehalf, Person, Place,
-    Review, Routine, RuleKind, Run, RunStatus, SignIn, Space, SpaceInvite, SpaceMember, ToolRule, Trigger, User, When,
+    About, ApprovalMode, ApprovalRule, AuditEntry, Device, Did, Effect, McpServer, McpTool, Nano, NanoChoice, OnBehalf,
+    Person, Place, Review, Routine, RuleKind, Run, RunStatus, SignIn, Space, SpaceInvite, SpaceMember, ToolRule,
+    Trigger, User, When,
 };
 use app::services::addresses::Address;
 use app::services::apps;
@@ -2662,6 +2663,14 @@ async fn always_allow_sets_the_rule_of_that_servers_tool(app: Application) -> la
         [("search".to_owned(), ToolRule::Default)]
     );
     assert!(approvals::rules(&user).await?.is_empty());
+    let ruled = AuditEntry::query()
+        .filter(AuditEntry::did.eq(Did::AppToolsRuled))
+        .first_or_fail()
+        .await?;
+    assert_eq!(
+        (ruled.about, ruled.about_id, ruled.detail.as_deref()),
+        (Some(About::Connection), Some(notes.id), Some("always allow"))
+    );
 
     let fake = NanoAgent::fake().script([searches(), Reply::call("wiki__search", json!({ "query": "milk" }))]);
     send(&app, &user, &nano).await?;

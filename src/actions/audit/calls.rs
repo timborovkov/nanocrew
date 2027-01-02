@@ -393,14 +393,22 @@ fn plain_name(name: &str) -> Option<String> {
     (!name.is_empty() && name.len() <= 64 && name.chars().all(is_plain)).then(|| name.to_owned())
 }
 
-/// A site's name, unless part of it could be a key. Some services put one in front of theirs.
+/// A site's name, without any part that could be a key. Some services put one in front of theirs, and then only
+/// theirs is left.
 pub fn plain_site(site: &Site) -> Option<String> {
     let host = site.host();
-    let could_be_key = |label: &str| {
-        let digits = label.chars().filter(char::is_ascii_digit).count();
+    let labels: Vec<&str> = host.split('.').collect();
+    let is_long = |label: &&str| label.len() >= 12;
+    let could_be_key =
+        |label: &&str| label.len() > 30 || is_long(label) && label.contains(|c: char| c.is_ascii_digit());
 
-        label.len() > 30 || label.len() >= 12 && digits >= 3 && digits < label.len()
+    // Theirs is the last two, or three where the one before the last is as short as in `co.uk`...
+    let theirs = match labels.as_slice() {
+        [.., short, _] if short.len() <= 3 => 3,
+        _ => 2,
     };
+    let (front, theirs) = labels.split_at(labels.len().saturating_sub(theirs));
+    let kept = if front.iter().any(is_long) { theirs } else { &labels };
 
-    (host.len() <= 100 && !host.split('.').any(could_be_key)).then(|| host.to_owned())
+    (host.len() <= 100 && !kept.iter().any(could_be_key)).then(|| kept.join("."))
 }
