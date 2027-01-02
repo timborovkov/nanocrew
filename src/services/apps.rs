@@ -8,6 +8,7 @@ use laravel::http::client::reqwest::Url;
 use serde::Serialize;
 
 use crate::models::SignIn;
+use crate::services::api::FileIn;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 pub enum Category {
@@ -44,7 +45,8 @@ pub struct App {
     pub token_page: Option<&'static str>,
     /// What to know about that token before making one.
     pub key_about: Option<&'static str>,
-    /// What a key is for, where the server itself doesn't take one.
+    /// What a key is for, where the server itself doesn't take one. Also the whole of an app that has no server of
+    /// its own, and then its address is the app's.
     pub key_api: Option<KeyApi>,
     /// How a key is sent, where that isn't as a plain token.
     #[serde(skip)]
@@ -64,25 +66,31 @@ pub struct App {
     /// For an app that costs its owner money, the tools that are known not to.
     #[serde(skip)]
     free: Option<&'static [&'static str]>,
+    /// Tools that write to others in their owner's name, so they ask until they're always allowed.
+    #[serde(skip)]
+    asks_first: &'static [&'static str],
     /// Other hosts where the same money can be spent, such as its API. Everything there costs.
     #[serde(skip)]
     costly_hosts: &'static [&'static str],
 }
 
-/// A service's own API, for a key that its MCP server doesn't take. Its tools come from a description in
-/// `services/api/own`, which only has what nanos need.
+/// A service's own API, for a key that its MCP server doesn't take, or for one without such a server. Its tools come
+/// from a description in `services/api/own`, which only has what nanos need.
 #[derive(Clone, Copy, Debug, Serialize)]
 pub struct KeyApi {
     /// Where it is, and the only place the key goes.
     pub address: &'static str,
     #[serde(skip)]
     pub description: &'static str,
-    /// A tool that needs no input and changes nothing, to try a key with.
+    /// A tool that needs no input and changes nothing, to try a key with. None where people only sign in.
     #[serde(skip)]
-    pub check: &'static str,
+    pub check: Option<&'static str>,
     /// Tools that only read, though their method says they could change something.
     #[serde(skip)]
     pub reads: &'static [&'static str],
+    /// Tools with a file in them that the description can't tell about.
+    #[serde(skip)]
+    pub files: &'static [(&'static str, FileIn)],
 }
 
 /// How to find out whether a key is right.
@@ -139,7 +147,30 @@ impl App {
             scope: None,
             key_check: None,
             free: None,
+            asks_first: &[],
             costly_hosts: &[],
+        }
+    }
+
+    /// One at Microsoft, where everything is in one API. Each part of it has an address of its own, so they aren't
+    /// taken for each other.
+    const fn at_microsoft(
+        self,
+        description: &'static str,
+        scope: &'static str,
+        files: &'static [(&'static str, FileIn)],
+    ) -> Self {
+        Self {
+            registrar: Some("microsoft"),
+            scope: Some(scope),
+            key_api: Some(KeyApi {
+                address: self.address,
+                description,
+                check: None,
+                reads: &[],
+                files,
+            }),
+            ..self
         }
     }
 
@@ -228,6 +259,10 @@ impl App {
         }
     }
 
+    const fn asks_before(self, asks_first: &'static [&'static str]) -> Self {
+        Self { asks_first, ..self }
+    }
+
     const fn costs_except(self, free: &'static [&'static str]) -> Self {
         Self {
             free: Some(free),
@@ -260,6 +295,11 @@ impl App {
         };
 
         Some((AUTHORIZATION, value))
+    }
+
+    /// Whether it has no MCP server, so what people sign in to is its own API.
+    pub fn is_api(&self) -> bool {
+        self.key_address() == Some(self.address)
     }
 
     fn key_address(&self) -> Option<&'static str> {
@@ -314,6 +354,33 @@ pub static APPS: &[App] = &[
     )
     .also(&["mail", "email", "google mail", "google"]),
     App::new(
+        "outlook",
+        "Outlook",
+        Category::Calendar,
+        "Search, read, sort and send mail. Your nanos ask before they send one.",
+        "https://graph.microsoft.com/v1.0/me",
+    )
+    .at_microsoft(
+        include_str!("api/own/outlook.yaml"),
+        "Mail.ReadWrite Mail.Send offline_access",
+        &[("save_attachment", FileIn::Answer)],
+    )
+    .asks_before(&["send_mail", "reply_to_mail", "reply_to_all", "forward_mail"])
+    .also(&["mail", "email", "hotmail", "outlook mail", "office 365", "microsoft 365", "microsoft"]),
+    App::new(
+        "outlook-calendar",
+        "Outlook Calendar",
+        Category::Calendar,
+        "Look up, plan and change events.",
+        "https://graph.microsoft.com/v1.0",
+    )
+    .at_microsoft(
+        include_str!("api/own/outlook-calendar.yaml"),
+        "Calendars.ReadWrite offline_access",
+        &[],
+    )
+    .also(&["calendar", "outlook", "office 365", "microsoft 365", "microsoft"]),
+    App::new(
         "cal-com",
         "Cal.com",
         Category::Calendar,
@@ -342,6 +409,20 @@ pub static APPS: &[App] = &[
          https://www.googleapis.com/auth/drive.file",
     )
     .also(&["drive", "gdrive", "docs", "google"]),
+    App::new(
+        "onedrive",
+        "OneDrive",
+        Category::Files,
+        "Find, read, add and share files.",
+        "https://graph.microsoft.com/v1.0/me/drive",
+    )
+    .at_microsoft(
+        include_str!("api/own/onedrive.yaml"),
+        "Files.ReadWrite offline_access",
+        &[("save_file", FileIn::Link), ("upload_file", FileIn::Request)],
+    )
+    .asks_before(&["share_with_link", "share_with_people"])
+    .also(&["one drive", "drive", "office 365", "microsoft 365", "microsoft"]),
     App::new(
         "notion",
         "Notion",
@@ -411,8 +492,9 @@ pub static APPS: &[App] = &[
     .key_goes_to(KeyApi {
         address: "https://app.asana.com/api/1.0",
         description: include_str!("api/own/asana.yaml"),
-        check: "get_me",
+        check: Some("get_me"),
         reads: &[],
+        files: &[],
     })
     .also(&["tasks"]),
     App::new(
@@ -457,8 +539,9 @@ pub static APPS: &[App] = &[
     .key_goes_to(KeyApi {
         address: "https://api.hubapi.com/",
         description: include_str!("api/own/hubspot.yaml"),
-        check: "list_owners",
+        check: Some("list_owners"),
         reads: &["search_records"],
+        files: &[],
     })
     .also(&["crm"]),
     App::new(
@@ -820,6 +903,11 @@ pub fn is_costly(address: &str, tool: &str) -> bool {
     host(address).is_some_and(|host| APPS.iter().any(|app| app.is_costly_at(&host, tool)))
 }
 
+/// Whether a tool of a saved server writes to others in its owner's name.
+pub fn asks_first(address: &str, tool: &str) -> bool {
+    at(address).is_some_and(|app| app.asks_first.contains(&tool))
+}
+
 /// The app at an address, if it's one that reaches many services.
 pub fn router_at(address: &str) -> Option<&'static App> {
     let host_there = host(address)?;
@@ -867,7 +955,10 @@ mod tests {
 
         assert_eq!(ids(" google calendar "), ["google-calendar"]);
         assert_eq!(ids("Jira"), ["atlassian"]);
-        assert_eq!(ids("calendar"), ["google-calendar", "cal-com", "calendly"]);
+        assert_eq!(
+            ids("calendar"),
+            ["google-calendar", "outlook-calendar", "cal-com", "calendly"]
+        );
         assert!(ids("https://evil.test/mcp").is_empty());
     }
 
@@ -1006,13 +1097,22 @@ mod tests {
             assert_eq!(read.left_out, 0);
             assert!(read.tools.iter().all(|tool| tool.problem.is_none()), "{}", app.id);
 
-            let check = read.tools.iter().find(|tool| tool.name == api.check).expect(api.check);
-            assert!(check.read_only && check.input_schema["required"] == serde_json::json!([]));
-            assert!(
-                api.reads
-                    .iter()
-                    .all(|name| read.tools.iter().any(|tool| tool.name == *name))
-            );
+            let tool = |name: &str| read.tools.iter().find(|tool| tool.name == name).expect(name);
+
+            // Only a fresh sign-in needs no check...
+            assert_eq!(api.check.is_none(), app.is_api(), "{}", app.id);
+
+            if let Some(check) = api.check {
+                assert!(tool(check).read_only && tool(check).input_schema["required"] == serde_json::json!([]));
+            }
+
+            for name in api.reads.iter().chain(api.files.iter().map(|(name, _)| name)) {
+                tool(name);
+            }
+
+            for name in app.asks_first {
+                assert!(!tool(name).read_only, "{name}");
+            }
 
             assert_eq!(at(api.address).map(|app| app.id), Some(app.id));
             assert_eq!(
@@ -1021,7 +1121,7 @@ mod tests {
             );
         }
 
-        assert_eq!(found, 2);
+        assert_eq!(found, 5);
         assert!(key_api_at("https://api.hubapi.com/openapi.json").is_none());
         assert!(key_api_at("nanocrew:linear").is_none());
     }
@@ -1061,7 +1161,7 @@ mod tests {
             }
 
             // The form has nowhere else to say it...
-            assert!(app.token_page.is_some() || (app.key_about.is_none() && app.key_api.is_none()));
+            assert!(app.token_page.is_some() || (app.key_about.is_none() && (app.key_api.is_none() || app.is_api())));
         }
     }
 }

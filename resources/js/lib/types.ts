@@ -874,8 +874,8 @@ export interface Work {
 }
 
 /** Part of a chat that `Chat` leaves out, around one message. */
-export interface Earlier {
-    entries: Entry[];
+export interface Earlier<One extends Entry = Entry> {
+    entries: One[];
     runs: Record<string, Work>;
     /** The key of the entry it comes before. */
     before: string | null;
@@ -883,6 +883,8 @@ export interface Earlier {
     gap_before: boolean;
     gap_after: boolean;
     pulls: PullRequest[];
+    /** What nanos asked each other in it. */
+    exchanges: Exchange[];
 }
 
 /** A message that gets a turn of its own once the work before it is done. */

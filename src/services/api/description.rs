@@ -453,6 +453,7 @@ impl<'a> Reader<'a> {
                 path: path.to_owned(),
                 inputs: self.inputs,
                 body,
+                file: None,
             },
             problem: self.problem,
         }

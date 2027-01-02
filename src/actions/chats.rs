@@ -4,7 +4,7 @@ use laravel::ai::Role;
 use serde::Serialize;
 
 use crate::actions::approvals::{self, Offer, Question};
-use crate::actions::delegation::{Errand, Teamwork};
+use crate::actions::delegation::{Errand, Mentioned, Teamwork};
 use crate::actions::message_queue::{self, Queue};
 use crate::actions::people::{self, Writer};
 use crate::actions::replies::{self, Quote, Within};
@@ -104,17 +104,19 @@ impl From<Run> for Work {
     }
 }
 
-/// Part of a chat that the page doesn't show, around one message.
+/// Part of a chat that the page doesn't show, around one message. In a group, each entry also says whose it is.
 #[derive(Serialize)]
-pub struct Earlier {
-    entries: Vec<Entry>,
-    runs: HashMap<u64, Work>,
-    pulls: Vec<pull_requests::Shown>,
+pub struct Earlier<E = Entry> {
+    pub entries: Vec<E>,
+    pub runs: HashMap<u64, Work>,
+    pub pulls: Vec<pull_requests::Shown>,
+    /// What nanos asked each other there.
+    pub exchanges: Vec<Mentioned>,
     /// The key of the entry it comes before.
-    before: Option<String>,
+    pub before: Option<String>,
     /// Whether there are messages between this part and what's around it that aren't here.
-    gap_before: bool,
-    gap_after: bool,
+    pub gap_before: bool,
+    pub gap_after: bool,
 }
 
 impl Chat {
@@ -281,7 +283,7 @@ fn why_it_failed(run: Run, other: Option<String>) -> Option<String> {
 /// `load` has it.
 pub async fn around(nano: &Nano, viewer: impl Into<Person>, key: &str) -> laravel::Result<Option<Earlier>> {
     let viewer = viewer.into();
-    let Some(row) = replies::find(nano, key).await?.and_then(|original| original.row) else {
+    let Some(row) = replies::row_of(nano, key).await? else {
         return Ok(None);
     };
     let Some(part) = Transcript::load(nano).await?.around(nano, row).await? else {
@@ -300,6 +302,7 @@ pub async fn around(nano: &Nano, viewer: impl Into<Person>, key: &str) -> larave
         entries,
         runs,
         pulls: pull_requests::shown(viewer, part.transcript.every_run()).await?,
+        exchanges: Mentioned::load(&[nano.id], part.transcript.exchange_ids(), viewer).await?,
         before: part.before,
         gap_before: part.gap_before,
         gap_after: part.gap_after,

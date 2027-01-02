@@ -23,6 +23,11 @@ export function jumpTo(id: string, smoothly = true): boolean {
         return false;
     }
 
+    // A mail is folded until someone wants to read it...
+    if (element instanceof HTMLDetailsElement) {
+        element.open = true;
+    }
+
     // Words that were never on screen only have a guessed height (`chat.css`), and it would land elsewhere...
     scroller.setAttribute('data-jumping', '');
 

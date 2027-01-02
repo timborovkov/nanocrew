@@ -254,7 +254,11 @@ async fn a_nano_offers_an_app_and_leaves_the_rest_to_its_owner(app: Application)
     // It has to know which one, and no other address gets on a card...
     let unsure = offer(&app, &user, &nano, "calendar").await?;
     assert_eq!(unsure["failed"], true);
-    assert!(unsure.to_string().contains("Google Calendar, Cal.com, Calendly"));
+    assert!(
+        unsure
+            .to_string()
+            .contains("Google Calendar, Outlook Calendar, Cal.com, Calendly")
+    );
     let made_up = offer(&app, &user, &nano, "https://evil.test/mcp").await?;
     assert_eq!(made_up["failed"], true);
     assert!(!made_up["output"].to_string().contains("evil.test"));

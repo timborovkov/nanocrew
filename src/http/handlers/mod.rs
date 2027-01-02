@@ -137,6 +137,7 @@ pub mod saved_logins;
 pub mod screens;
 pub mod screenshots;
 pub mod search_settings;
+pub mod searches;
 pub mod sent_messages;
 pub mod sessions;
 pub mod settings;

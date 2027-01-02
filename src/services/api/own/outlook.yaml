@@ -1,0 +1,297 @@
+# What nanos can do with mail at Microsoft, which has no MCP server that private accounts can use. Paths and
+# inputs are from its own reference, at https://learn.microsoft.com/graph/api/resources/mail-api-overview.
+# There's no tool to send a draft, because a question about that could only show its ID.
+openapi: 3.0.3
+info: { title: Outlook, version: v1.0 }
+servers: [{ url: https://graph.microsoft.com/v1.0/me }]
+security: [{ key: [] }]
+paths:
+    /messages:
+        get:
+            operationId: search_mail
+            summary: Find mail in all folders, the newest first.
+            description: Give `$search` or `$filter`, never both.
+            parameters:
+                - name: $search
+                  in: query
+                  description: >-
+                      Words in double quotes, such as `"invoice"` or `"from:ada subject:offer hasAttachments:true
+                      received>=2026-12-01"`.
+                  schema: { type: string }
+                - name: $filter
+                  in: query
+                  description: >-
+                      Such as `conversationId eq 'AAQk…'` for a whole conversation. Write a `'` inside a value twice.
+                  schema: { type: string }
+                - { $ref: '#/components/parameters/mailFields' }
+                - { $ref: '#/components/parameters/top' }
+                - name: $skiptoken
+                  in: query
+                  description: Where the next page starts with `$search`, from the address in `@odata.nextLink`.
+                  schema: { type: string }
+                - name: $skip
+                  in: query
+                  description: The same with `$filter`, also from that address.
+                  schema: { type: integer, minimum: 0 }
+        post:
+            operationId: create_draft
+            summary: Write a new mail and keep it as a draft. It isn't sent.
+            requestBody:
+                required: true
+                content:
+                    application/json: { schema: { $ref: '#/components/schemas/Message' } }
+    /mailFolders:
+        get:
+            operationId: list_folders
+            summary: See the folders at the top, with their IDs and how much in them is unread.
+            parameters:
+                [{ $ref: '#/components/parameters/top' }, { $ref: '#/components/parameters/skip' }]
+    /mailFolders/{folderId}/childFolders:
+        get:
+            operationId: list_subfolders
+            summary: See the folders in a folder.
+            parameters:
+                - { $ref: '#/components/parameters/folderId' }
+                - { $ref: '#/components/parameters/top' }
+                - { $ref: '#/components/parameters/skip' }
+    /mailFolders/{folderId}/messages:
+        get:
+            operationId: list_mail
+            summary: List the mail in a folder, such as all that's unread in the inbox.
+            parameters:
+                - { $ref: '#/components/parameters/folderId' }
+                - name: $filter
+                  in: query
+                  description: >-
+                      Such as `isRead eq false` or `receivedDateTime ge 2026-12-01T00:00:00Z`. With `$orderby`, what
+                      that sorts by has to come first in here.
+                  schema: { type: string }
+                - name: $orderby
+                  in: query
+                  description: Such as `receivedDateTime desc`.
+                  schema: { type: string }
+                - { $ref: '#/components/parameters/mailFields' }
+                - { $ref: '#/components/parameters/top' }
+                - { $ref: '#/components/parameters/skip' }
+    /messages/{messageId}:
+        parameters: [{ $ref: '#/components/parameters/messageId' }]
+        get:
+            operationId: read_mail
+            summary: Read one mail.
+            parameters:
+                - name: Prefer
+                  in: header
+                  required: true
+                  description: So that it comes as text, and not as HTML.
+                  schema: { type: string, enum: ['outlook.body-content-type="text"'] }
+                - name: $select
+                  in: query
+                  required: true
+                  schema:
+                      type: string
+                      enum:
+                          [
+                              'subject,from,toRecipients,ccRecipients,replyTo,receivedDateTime,body,hasAttachments,conversationId,isRead,isDraft,flag,categories,webLink',
+                          ]
+        patch:
+            operationId: update_mail
+            summary: Mark a mail as read or unread, flag it or give it categories. Or change a draft.
+            description: What you leave out stays as it is. Only a draft can get another subject, text or recipients.
+            requestBody:
+                required: true
+                content:
+                    application/json:
+                        schema:
+                            type: object
+                            properties:
+                                isRead: { type: boolean }
+                                flag:
+                                    type: object
+                                    required: [flagStatus]
+                                    properties:
+                                        flagStatus:
+                                            { type: string, enum: [notFlagged, flagged, complete] }
+                                categories:
+                                    type: array
+                                    description: All of them, because they replace the ones it has.
+                                    items: { type: string }
+                                subject: { type: string }
+                                body: { $ref: '#/components/schemas/Body' }
+                                toRecipients: { $ref: '#/components/schemas/Recipients' }
+                                ccRecipients: { $ref: '#/components/schemas/Recipients' }
+                                bccRecipients: { $ref: '#/components/schemas/Recipients' }
+    /messages/{messageId}/move:
+        post:
+            operationId: move_mail
+            summary: Move a mail to another folder. It gets a new ID there, which is in the answer.
+            parameters: [{ $ref: '#/components/parameters/messageId' }]
+            requestBody:
+                required: true
+                content:
+                    application/json:
+                        schema:
+                            type: object
+                            required: [destinationId]
+                            properties:
+                                destinationId:
+                                    type: string
+                                    description: >-
+                                        The ID of a folder, or `inbox`, `archive`, `junkemail` or `deleteditems`, where
+                                        its owner can still get it back.
+    /messages/{messageId}/attachments:
+        get:
+            operationId: list_attachments
+            summary: See which attachments a mail has, with their IDs.
+            parameters:
+                - { $ref: '#/components/parameters/messageId' }
+                - name: $select
+                  in: query
+                  required: true
+                  description: Without what's in them, which would be too much.
+                  schema: { type: string, enum: ['id,name,contentType,size,isInline'] }
+    /messages/{messageId}/attachments/{attachmentId}:
+        get:
+            operationId: save_attachment
+            summary: Save a file that's attached to a mail, such as an invoice, on your computer.
+            description: The answer says where it is. It can have up to 25 MB.
+            parameters:
+                - { $ref: '#/components/parameters/messageId' }
+                - {
+                      name: attachmentId,
+                      in: path,
+                      required: true,
+                      description: From `list_attachments`.,
+                      schema: { type: string },
+                  }
+    /messages/{messageId}/createReply:
+        post:
+            operationId: draft_reply
+            summary: Write a reply and keep it as a draft in the same conversation. It isn't sent.
+            parameters: [{ $ref: '#/components/parameters/messageId' }]
+            requestBody:
+                required: true
+                content:
+                    application/json: { schema: { $ref: '#/components/schemas/Comment' } }
+    /sendMail:
+        post:
+            operationId: send_mail
+            summary: Send a new mail. Nobody can take it back.
+            requestBody:
+                required: true
+                content:
+                    application/json:
+                        schema:
+                            type: object
+                            required: [message]
+                            properties:
+                                message: { $ref: '#/components/schemas/NewMessage' }
+    /messages/{messageId}/reply:
+        post:
+            operationId: reply_to_mail
+            summary: Send a reply to whoever wrote a mail. Nobody can take it back.
+            parameters: [{ $ref: '#/components/parameters/messageId' }]
+            requestBody:
+                required: true
+                content:
+                    application/json: { schema: { $ref: '#/components/schemas/Comment' } }
+    /messages/{messageId}/replyAll:
+        post:
+            operationId: reply_to_all
+            summary: Send a reply to everyone a mail is from and to. Nobody can take it back.
+            parameters: [{ $ref: '#/components/parameters/messageId' }]
+            requestBody:
+                required: true
+                content:
+                    application/json: { schema: { $ref: '#/components/schemas/Comment' } }
+    /messages/{messageId}/forward:
+        post:
+            operationId: forward_mail
+            summary: Send a mail on to someone else, with all that's attached. Nobody can take it back.
+            parameters: [{ $ref: '#/components/parameters/messageId' }]
+            requestBody:
+                required: true
+                content:
+                    application/json:
+                        schema:
+                            type: object
+                            required: [toRecipients, comment]
+                            properties:
+                                toRecipients: { $ref: '#/components/schemas/Recipients' }
+                                comment: { type: string, description: What to write above it. }
+components:
+    securitySchemes:
+        key: { type: http, scheme: bearer }
+    parameters:
+        messageId: { name: messageId, in: path, required: true, schema: { type: string } }
+        folderId:
+            name: folderId
+            in: path
+            required: true
+            description: The ID of a folder, or `inbox`, `drafts`, `sentitems`, `archive`, `junkemail` or `deleteditems`.
+            schema: { type: string }
+        mailFields:
+            name: $select
+            in: query
+            required: true
+            description: Without the whole text, which would be too much. Use `read_mail` for that.
+            schema:
+                type: string
+                enum:
+                    [
+                        'id,subject,from,toRecipients,receivedDateTime,bodyPreview,isRead,hasAttachments,conversationId',
+                    ]
+        top:
+            name: $top
+            in: query
+            description: How many to return. Otherwise only 10 come back.
+            schema: { type: integer, minimum: 1, maximum: 50 }
+        skip:
+            name: $skip
+            in: query
+            description: How many to leave out at the start, for the next page.
+            schema: { type: integer, minimum: 0 }
+    schemas:
+        Body:
+            type: object
+            required: [contentType, content]
+            properties:
+                contentType: { type: string, enum: [text, html] }
+                content: { type: string }
+        Recipients:
+            type: array
+            items:
+                type: object
+                required: [emailAddress]
+                properties:
+                    emailAddress:
+                        type: object
+                        required: [address]
+                        properties:
+                            address: { type: string }
+                            name: { type: string }
+        Message:
+            type: object
+            properties:
+                subject: { type: string }
+                body: { $ref: '#/components/schemas/Body' }
+                toRecipients: { $ref: '#/components/schemas/Recipients' }
+                ccRecipients: { $ref: '#/components/schemas/Recipients' }
+                bccRecipients: { $ref: '#/components/schemas/Recipients' }
+        NewMessage:
+            type: object
+            required: [subject, body, toRecipients]
+            properties:
+                subject: { type: string }
+                body: { $ref: '#/components/schemas/Body' }
+                toRecipients: { $ref: '#/components/schemas/Recipients' }
+                ccRecipients: { $ref: '#/components/schemas/Recipients' }
+                bccRecipients: { $ref: '#/components/schemas/Recipients' }
+        Comment:
+            type: object
+            required: [comment]
+            properties:
+                comment:
+                    {
+                        type: string,
+                        description: The text of the reply. The mail itself goes below it.,
+                    }

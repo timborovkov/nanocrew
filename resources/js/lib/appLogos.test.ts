@@ -25,7 +25,7 @@ test('every logo there is, is used', () => {
 
 test('an app goes by what Composio calls it too', () => {
     expect(logoOf('googlecalendar')).toBe('/apps/google-calendar.svg');
-    expect(logoOf('outlook')).toBe('/apps/outlook.svg');
+    expect(logoOf('one_drive')).toBe('/apps/onedrive.svg');
 });
 
 test('an app without a logo has none', () => {

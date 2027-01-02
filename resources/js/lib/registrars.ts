@@ -40,10 +40,19 @@ export function setUpOf(app: App, registrars: Registrar[]): string | null {
     return app.token_page ? 'Needs a token' : 'One-time set-up';
 }
 
+/** Whether one app at the company is for more than one of its apps here. */
+export function isForSeveral({ id }: Registrar): boolean {
+    return id === 'google' || id === 'microsoft';
+}
+
 /** Why a company won't send people back to this server, if it's clear that it won't. */
 export function redirectProblem({ id, name }: Registrar, address: string): string | null {
     const { protocol, hostname } = new URL(address);
     const isLocal = hostname === 'localhost' || hostname === '127.0.0.1' || hostname === '[::1]';
+
+    if (id === 'microsoft' && protocol === 'http:' && isLocal && hostname !== 'localhost') {
+        return 'Microsoft sends people back to localhost, but not to a number such as 127.0.0.1. Change APP_URL to http://localhost first.';
+    }
 
     if (isLocal) {
         return null;
