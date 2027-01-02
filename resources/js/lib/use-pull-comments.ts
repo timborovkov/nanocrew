@@ -1,3 +1,4 @@
+import { router } from '@inertiajs/react';
 import { useRef, useState } from 'react';
 
 import { keepPullDraft, NOTHING, placed, readPullDraft, sendComments } from '@/lib/pull-comments';
@@ -103,7 +104,11 @@ export function usePullComments({ pull, group, changes, onSent }: Options): Pull
                 setOpen(false);
                 onSent();
             },
-            onDoubt: setDoubt,
+            onDoubt: (next) => {
+                setDoubt(next);
+                // A refusal brings no props, and only the latest commit can go along with "Send anyway"...
+                router.reload({ only: ['pull'] });
+            },
             onProblem: setProblem,
             onFinish: () => setSending(false),
         });
@@ -117,7 +122,8 @@ export function usePullComments({ pull, group, changes, onSent }: Options): Pull
         started,
         wanted,
         isSending,
-        doubt: doubt ?? (hasChanged ? { kind: 'changed' } : undefined),
+        // That it changed is known then, also where GitHub didn't answer just now...
+        doubt: hasChanged ? { kind: 'changed' } : doubt,
         problem,
         onOpen: (next) => {
             setOpen(next);

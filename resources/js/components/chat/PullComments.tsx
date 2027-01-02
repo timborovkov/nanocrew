@@ -121,28 +121,30 @@ function Send({ state, nanoName, onReload }: Pick<Props, 'state' | 'nanoName' | 
     }
 
     return (
-        <div className="flex flex-wrap items-center gap-2 text-body-sm text-muted-foreground">
-            <p role="status" className="min-w-48 flex-1">
+        <div className="space-y-2">
+            <p role="status" className="text-body-sm text-muted-foreground">
                 {doubt.kind === 'changed'
                     ? 'The pull request has changed since you looked.'
                     : doubt.text}
             </p>
-            <Button
-                variant="secondary"
-                size="sm"
-                disabled={isSending}
-                onClick={doubt.kind === 'changed' ? onReload : () => onSend()}
-            >
-                {doubt.kind === 'changed' ? 'Show the new changes' : 'Try again'}
-            </Button>
-            <Button
-                variant="secondary"
-                size="sm"
-                disabled={isSending}
-                onClick={() => onSend({ anyway: true })}
-            >
-                {icon} Send anyway
-            </Button>
+            <div className="flex flex-wrap justify-end gap-2">
+                <Button
+                    variant="secondary"
+                    size="sm"
+                    disabled={isSending}
+                    onClick={doubt.kind === 'changed' ? onReload : () => onSend()}
+                >
+                    {doubt.kind === 'changed' ? 'Show the new changes' : 'Try again'}
+                </Button>
+                <Button
+                    variant="secondary"
+                    size="sm"
+                    disabled={isSending}
+                    onClick={() => onSend({ anyway: true })}
+                >
+                    {icon} Send anyway
+                </Button>
+            </div>
         </div>
     );
 }
