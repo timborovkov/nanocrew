@@ -9,10 +9,10 @@ use serde_json::json;
 use crate::actions::message_queue::Words;
 use crate::actions::replies::{MAX_TEXT_CHARS, Quote, words_between};
 use crate::actions::runs::{self, Work};
-use crate::actions::{groups, pull_requests};
+use crate::actions::{coding_sessions, groups, pull_requests};
+use crate::ai::tools::coding::Coding;
 use crate::models::{
-    CodingSession, CodingWorkplace, Group, GroupMessage, Nano, Person, PullComment, PullComments, PullRequest,
-    PullState, Run, Trigger,
+    CodingSession, Group, GroupMessage, Nano, Person, PullComment, PullComments, PullRequest, PullState, Run, Trigger,
 };
 use crate::services::github::is_revision;
 use crate::services::hidden;
@@ -244,13 +244,29 @@ pub async fn framed(nano: &Nano, run: &Run) -> laravel::Result<Option<String>> {
         }
     }
 
-    if let Some((session, workplace)) = opened_by(nano, run.into(), comments.pull_id).await? {
-        told.push_str(&format!(
-            " A coding agent opened it for you, in session {session} of the code workplace {}. Unless they want it done \
-             another way, tell that agent with continue_coding: all comments in one message, each with its file, its \
-             lines and the commit.",
-            json!(workplace)
-        ));
+    if let Some(session) = opened_by(nano, run.into(), comments.pull_id).await? {
+        match coding_sessions::for_run(nano, run).await? {
+            Coding::In(workplaces) => {
+                let workplace = workplaces
+                    .iter()
+                    .find(|workplace| Some(workplace.id) == session.coding_workplace_id);
+
+                if let Some(workplace) = workplace {
+                    told.push_str(&format!(
+                        " A coding agent opened it for you, in session {} of the code workplace {}. Unless they want it \
+                         done another way, tell that agent with continue_coding: all comments in one message, each with \
+                         its file, its lines and the commit.",
+                        session.id,
+                        json!(workplace.name)
+                    ));
+                }
+            }
+            Coding::NotHere => told.push_str(
+                " A coding agent opened it for you, but you can only send it back to that in your own chat with your \
+                 owner. Say so if the comments need it.",
+            ),
+            Coding::Offline | Coding::Nowhere(_) => {}
+        }
     }
 
     Ok(Some(told))
@@ -327,22 +343,15 @@ fn in_words((from, to): (u32, u32)) -> String {
     }
 }
 
-/// The coding agent's session that this came of, and its code workplace, as far as the nano can go on there.
-async fn opened_by(nano: &Nano, person: Person, pull_id: u64) -> laravel::Result<Option<(u64, String)>> {
-    let session = CodingSession::query()
+/// The coding agent's session that this came of.
+async fn opened_by(nano: &Nano, person: Person, pull_id: u64) -> laravel::Result<Option<CodingSession>> {
+    CodingSession::query()
         .filter(CodingSession::nano_id.eq(nano.id))
         .filter(CodingSession::user_id.eq(person.id()))
         .filter(CodingSession::opened_pull_id.eq(pull_id))
         .order_by(CodingSession::id.desc())
         .first()
-        .await?;
-    let Some((id, Some(workplace_id))) = session.map(|session| (session.id, session.coding_workplace_id)) else {
-        return Ok(None);
-    };
-
-    Ok(CodingWorkplace::find(workplace_id)
-        .await?
-        .map(|workplace| (id, workplace.name)))
+        .await
 }
 
 #[cfg(test)]

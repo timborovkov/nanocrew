@@ -1,4 +1,4 @@
-import { nameOfLines } from '@/lib/pull-comments';
+import { moreLines, nameOfLines } from '@/lib/pull-comments';
 import { reveal } from '@/lib/reveal';
 import type { CommentedLines } from '@/lib/types';
 
@@ -26,7 +26,7 @@ export default function QuotedLines({ lines }: { lines: CommentedLines }) {
             {(rest || isCut) && (
                 <details className="font-mono text-label">
                     <summary className="w-fit cursor-pointer rounded-sm font-sans outline-none focus-visible:ring-2 focus-visible:ring-ring pointer-coarse:py-2.5">
-                        {rest ? `${all.length - MOST} more lines` : 'Cut short'}
+                        {rest ? moreLines(all.length - MOST) : 'Cut short'}
                     </summary>
                     <pre className="font-mono wrap-anywhere whitespace-pre-wrap">
                         {reveal(rest)}

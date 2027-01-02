@@ -5,6 +5,7 @@ use app::models::{
     CodingAgent, CodingSession, CodingWorkplace, Group, GroupMessage, McpServer, Nano, PullRequest, PullState, Run,
     SignIn, Trigger, User,
 };
+use app::services::sandbox::Sandbox;
 use app::testing::{join, settle};
 use laravel::ai::Agent;
 use laravel::http::client::{self, HttpFake};
@@ -313,10 +314,15 @@ async fn it_is_only_for_whoever_it_was_shown_to(app: Application) -> laravel::Re
 
 #[laravel::test]
 async fn the_agent_that_opened_it_gets_them_all_at_once(app: Application) -> laravel::Result<()> {
+    let _sandbox = app.swap(Sandbox::fake_with_browser());
     let (user, nano, pull) = set_up().await?;
     let _http = github(HEAD);
-    let fake = NanoAgent::fake().reply("On it.").prevent_stray_prompts();
-    let workplace = create!(CodingWorkplace {
+    let fake = NanoAgent::fake()
+        .reply("On it.")
+        .reply("Not here.")
+        .reply("I'll look.")
+        .prevent_stray_prompts();
+    let mut workplace = create!(CodingWorkplace {
         user_id: user.id,
         name: "Shop",
         repository: "mara/shop",
@@ -354,7 +360,42 @@ async fn the_agent_that_opened_it_gets_them_all_at_once(app: Application) -> lar
         prompt
             .text()
             .contains(&format!("session {} of the code workplace \"Shop\"", session.id))
-            && prompt.text().contains("continue_coding")
+            && prompt.text().contains("tell that agent with continue_coding")
+    });
+
+    // In a group it has no such tool, and can only say where it does...
+    let (space_id, user_id) = (nano.space_id, user.id);
+    let other = Nano::factory()
+        .state(move |made, _| made.creator_id(user_id).space_id(space_id))
+        .create()
+        .await?;
+    let group = groups::start(nano.space_id, &user, "Launch", &[nano.id, other.id])
+        .await?
+        .expect("a group");
+    app.post(to(&pull))
+        .acting_as(&user)
+        .json(json!({ "comments": [cart()], "seen": HEAD, "group": group.id }))
+        .await
+        .assert_redirect();
+    settle(&nano).await?;
+    fake.assert_prompted(|prompt| {
+        prompt.text().contains("only send it back to that in your own chat")
+            && !prompt.text().contains("tell that agent with continue_coding")
+    });
+
+    // ...and it isn't told to go on where it may not work any more.
+    update!(workplace { all_nanos: false }).await?;
+    let mut comment = cart();
+    comment["text"] = json!("One more thing");
+    app.post(to(&pull))
+        .acting_as(&user)
+        .json(json!({ "comments": [comment], "seen": HEAD }))
+        .await
+        .assert_redirect();
+    settle(&nano).await?;
+    fake.assert_prompted(|prompt| {
+        prompt.text().contains("\"comment\":\"One more thing\"")
+            && !prompt.text().contains("tell that agent with continue_coding")
     });
 
     Ok(())

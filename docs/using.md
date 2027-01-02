@@ -170,7 +170,7 @@ Open **See changes**, and say what should be different right where it is:
 
 1. Press the number of a line, or select some code and press **Comment**. To take in more lines, hold Shift and press another number. On a phone, tap the first and then the last.
 2. Write your comment and press **Comment**. Go on with the next one, in any file. For something about all of it, just write in the field.
-3. Press **Send to** your nano. It gets all comments as one message, with the file, the lines and the commit of each. If a coding agent opened the pull request, your nano can pass them on to it.
+3. Press **Send to** your nano. It gets all comments as one message, with the file, the lines and the commit of each. If a coding agent opened the pull request, your nano can pass them on to it. In a group it can't do that, so send those from its own chat.
 
 With the keyboard, go to a line number with Tab, move with the arrow keys, hold Shift for more lines and press Enter.
 

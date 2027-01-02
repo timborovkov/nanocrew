@@ -29,7 +29,10 @@ export default function CommentField(props: Props) {
 
     useEffect(() => {
         if (started > 0) {
-            field.current?.focus();
+            const { current } = field;
+            current?.focus();
+            // They go on after what's there...
+            current?.setSelectionRange(current.value.length, current.value.length);
         }
     }, [started]);
 

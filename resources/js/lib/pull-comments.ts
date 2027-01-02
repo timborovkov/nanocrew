@@ -2,6 +2,7 @@ import { router } from '@inertiajs/react';
 
 import { changedLinesOf } from '@/lib/pulls';
 import type { ChangedLine } from '@/lib/pulls';
+import { formKey } from '@/lib/records';
 import { inBackground, orSay } from '@/lib/saves';
 import type { Changes, CommentedLines, PullRequest } from '@/lib/types';
 
@@ -121,6 +122,9 @@ export function placed<T extends { about?: Lines }>(
         : comment;
 }
 
+/** How much more there is of some code than is shown, such as "1 more line". */
+export const moreLines = (count: number) => `${count} more ${count === 1 ? 'line' : 'lines'}`;
+
 const ranged = ([from, to]: [number, number], name: string) =>
     from === to ? `${name} ${from}` : `${name}s ${from}–${to}`;
 
@@ -155,6 +159,20 @@ export function keepPullDraft(pull: number, draft: PullDraft): void {
     } catch {
         // Without permission or room for it, it only lasts as long as the panel is open...
     }
+}
+
+/** All that can go by now, with what's in the field, because they'd miss it otherwise. */
+export function readyToSend({ comments, text, about }: PullDraft): PullDraft {
+    const all = [...comments, { key: formKey(), text, about }];
+
+    return {
+        comments: all.flatMap((one) =>
+            one.text.trim() ? [{ ...one, text: one.text.trim() }] : [],
+        ),
+        text: '',
+        // Without any words, they may still want to write about these lines...
+        ...(about && !text.trim() && { about }),
+    };
 }
 
 /** Why it wasn't sent yet, where that's up to them. */

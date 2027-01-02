@@ -4,7 +4,7 @@ paths:
     - 'src/services/{own_computers,pull_requests,github}.rs'
     - 'src/ai/tools/{coding,own_computers,pull_requests}.rs'
     - 'src/models/{coding_*,own_*,pull_request,pull_comment}.rs'
-    - 'src/http/handlers/{coding_*,own_computer*}.rs'
+    - 'src/http/handlers/{coding_*,own_computer*,pull_comments}.rs'
     - 'link/**'
     - 'resources/js/components/{coding,own-computers}/**'
     - 'resources/js/components/chat/{Coding,Pull,ChangedLines,QuotedLines}*.tsx'

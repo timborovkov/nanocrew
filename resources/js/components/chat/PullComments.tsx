@@ -1,11 +1,13 @@
 import { PencilIcon, SendIcon, Trash2Icon, XIcon } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
+import type { KeyboardEvent, MouseEvent } from 'react';
 
 import CommentField from '@/components/artifacts/CommentField';
 import CommentsSection from '@/components/artifacts/CommentsSection';
 import Problem from '@/components/Problem';
 import { Button } from '@/components/ui/button';
 import { Spinner } from '@/components/ui/spinner';
+import { replace } from '@/lib/focus';
 import { MAX_COMMENTS, nameOfLines } from '@/lib/pull-comments';
 import type { Lines, Placed } from '@/lib/pull-comments';
 import { reveal } from '@/lib/reveal';
@@ -33,7 +35,8 @@ function Pane({ state, nanoName, isLoaded, onReload }: Props) {
     const list = useRef<HTMLOListElement>(null);
     const count = comments.length;
     // What's in the field goes along, but nothing goes without a comment on some line...
-    const hasLines = comments.some((one) => one.about) || (about && text.trim() !== '');
+    const hasLines =
+        comments.some((one) => one.about && one.text.trim()) || (about && text.trim() !== '');
     const isFull = count >= MAX_COMMENTS;
 
     useEffect(() => {
@@ -161,11 +164,42 @@ interface CommentProps {
 
 function Comment({ comment, isGone, state }: CommentProps) {
     const { key, about, text, rows } = comment;
-    const [edited, setEdited] = useState<string>();
+    /** What it said before they began to change it. What they type counts right away, or sending would lose it. */
+    const [before, setBefore] = useState<string>();
+    const isEdited = before !== undefined;
+    const pencil = useRef<HTMLButtonElement>(null);
     const where = about ? placeOf(about) : 'all of it';
 
+    function close(said: string) {
+        replace(
+            () => {
+                state.onChange(key, said);
+                setBefore(undefined);
+            },
+            () => pencil.current,
+        );
+    }
+
+    function cancelOnEscape(event: KeyboardEvent) {
+        if (event.key === 'Escape' && isEdited) {
+            event.preventDefault();
+            close(before);
+        }
+    }
+
+    function remove({ currentTarget }: MouseEvent<HTMLElement>) {
+        const row = currentTarget.closest('li');
+        const beside = row?.nextElementSibling ?? row?.previousElementSibling;
+        const section = currentTarget.closest('section');
+
+        replace(
+            () => state.onRemove(key),
+            () => (beside ?? section)?.querySelector('button'),
+        );
+    }
+
     return (
-        <article className="space-y-1 rounded-xl px-3 py-2">
+        <article className="space-y-1 rounded-xl px-3 py-2" onKeyDown={cancelOnEscape}>
             <div className="flex items-center gap-2">
                 {about && rows ? (
                     <button
@@ -185,12 +219,13 @@ function Comment({ comment, isGone, state }: CommentProps) {
                     </span>
                 )}
                 <Button
+                    ref={pencil}
                     variant="ghost"
                     size="icon-xs"
                     aria-label={`Edit the comment on ${where}`}
-                    aria-expanded={edited !== undefined}
+                    aria-expanded={isEdited}
                     className="text-muted-foreground"
-                    onClick={() => setEdited(edited === undefined ? text : undefined)}
+                    onClick={() => (isEdited ? close(before) : setBefore(text))}
                 >
                     <PencilIcon />
                 </Button>
@@ -199,27 +234,25 @@ function Comment({ comment, isGone, state }: CommentProps) {
                     size="icon-xs"
                     aria-label={`Delete the comment on ${where}`}
                     className="text-muted-foreground"
-                    onClick={() => state.onRemove(key)}
+                    onClick={remove}
                 >
                     <Trash2Icon />
                 </Button>
             </div>
-            {edited === undefined ? (
-                <p dir="auto" className="text-body wrap-anywhere whitespace-pre-wrap">
-                    {text}
-                </p>
-            ) : (
+            {isEdited ? (
                 <CommentField
                     label={`Comment on ${where}`}
                     action="Save"
-                    text={edited}
+                    text={text}
+                    isSaving={state.isSending}
                     started={1}
-                    onText={setEdited}
-                    onSubmit={() => {
-                        state.onChange(key, edited.trim());
-                        setEdited(undefined);
-                    }}
+                    onText={(next) => state.onChange(key, next)}
+                    onSubmit={() => close(text.trim())}
                 />
+            ) : (
+                <p dir="auto" className="text-body wrap-anywhere whitespace-pre-wrap">
+                    {text}
+                </p>
             )}
         </article>
     );

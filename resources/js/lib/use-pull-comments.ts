@@ -1,9 +1,15 @@
 import { router } from '@inertiajs/react';
 import { useRef, useState } from 'react';
 
-import { keepPullDraft, NOTHING, placed, readPullDraft, sendComments } from '@/lib/pull-comments';
+import {
+    keepPullDraft,
+    NOTHING,
+    placed,
+    readPullDraft,
+    readyToSend,
+    sendComments,
+} from '@/lib/pull-comments';
 import type { Doubt, Lines, Placed, PullDraft } from '@/lib/pull-comments';
-import { formKey } from '@/lib/records';
 import type { Changes, PullRequest } from '@/lib/types';
 
 /** Everything about what someone says about the lines of a pull request, until it's sent. */
@@ -71,20 +77,8 @@ export function usePullComments({ pull, group, changes, onSent }: Options): Pull
         }
     }
 
-    /** With what's in the field, because they'd miss it otherwise. */
-    function withCurrent(): PullDraft {
-        const { text, about } = draft;
-
-        return text.trim()
-            ? {
-                  comments: [...draft.comments, { key: formKey(), text: text.trim(), about }],
-                  text: '',
-              }
-            : draft;
-    }
-
     function send(anyway: boolean) {
-        const all = withCurrent();
+        const all = readyToSend(draft);
         change(all);
 
         if (hasChanged && !anyway) {
@@ -146,11 +140,14 @@ export function usePullComments({ pull, group, changes, onSent }: Options): Pull
         onAll: () => change({ ...draft, about: undefined }),
         onText: (text) => change({ ...draft, text }),
         onAdd: () => {
+            change(readyToSend(draft));
+
             if (draft.about) {
                 goBack();
+            } else {
+                // The button they may have pressed is gone...
+                setStarted(started + 1);
             }
-
-            change(withCurrent());
         },
         onChange: (key, text) =>
             change({

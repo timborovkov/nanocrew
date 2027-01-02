@@ -3,10 +3,12 @@ import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
 import {
     keepPullDraft,
     linesAt,
+    moreLines,
     nameOfLines,
     NOTHING,
     placed,
     readPullDraft,
+    readyToSend,
     rowsOf,
     rowsTo,
 } from '@/lib/pull-comments';
@@ -64,6 +66,10 @@ describe('picking lines', () => {
         expect(rowsTo(lines, 3, 7)).toEqual({ from: 3, to: 4 });
         expect(rowsTo(lines, 7, 0)).toEqual({ from: 6, to: 7 });
         expect(rowsTo(lines, 3, 1)).toEqual({ from: 1, to: 3 });
+    });
+
+    test('how many more there are fits one too', () => {
+        expect([moreLines(1), moreLines(3)]).toEqual(['1 more line', '3 more lines']);
     });
 
     test('they have a name', () => {
@@ -131,5 +137,26 @@ describe('what is not sent yet', () => {
 
         keepPullDraft(1, NOTHING);
         expect(kept.size).toBe(0);
+    });
+
+    test('goes along with what is in the field, and without comments that were emptied', () => {
+        const about = linesAt('a.ts', 'c1', lines, { from: 1, to: 1 });
+        const ready = readyToSend({
+            comments: [
+                { key: 'a', text: ' Why? ', about },
+                { key: 'b', text: ' ', about },
+            ],
+            text: 'And this ',
+            about,
+        });
+
+        expect(ready.comments.map(({ text }) => text)).toEqual(['Why?', 'And this']);
+        expect(ready.comments[1]?.about).toEqual(about);
+        expect(ready).not.toHaveProperty('about');
+        expect(readyToSend({ comments: [], text: '', about })).toEqual({
+            comments: [],
+            text: '',
+            about,
+        });
     });
 });
