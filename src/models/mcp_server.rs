@@ -36,6 +36,17 @@ pub struct McpServer {
     pub needs_sign_in: bool,
     /// Why it couldn't be used the last time, in words for its owner.
     pub problem: Option<String>,
+    /// When its token ends, if the service says so or its owner typed it. Never for a sign-in, which renews itself.
+    pub expires_at: Option<Timestamp>,
+    #[default]
+    pub expires_typed: bool,
+    /// Whether its owner heard that it ends soon.
+    #[default]
+    pub told_soon: bool,
+    /// How often in a row it was turned down without a clear reason, and since when.
+    #[default]
+    pub key_failures: u32,
+    pub failing_since: Option<Timestamp>,
     /// New each time its owner signs in again.
     #[serde(skip)]
     pub version: String,

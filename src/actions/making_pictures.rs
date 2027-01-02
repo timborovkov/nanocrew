@@ -13,6 +13,7 @@ use super::models::{self, ModelGroup};
 use super::pictures::{self, Redrawn};
 use super::plan_pictures::{self, Need};
 use super::spending;
+use crate::actions::expiries;
 use crate::ai::chosen_model;
 use crate::models::{ModelConnection, Nano, Person, Provider, Purpose, UsageRecord, User};
 use crate::services::feed::Feed;
@@ -176,6 +177,15 @@ pub async fn make(
                 Answer::nothing("The computer that Codex runs on didn't answer.".to_owned(), true)
             }),
         };
+
+        // Codex has a sign-in of its own, so that says nothing about this one...
+        if access.is_some() {
+            if answer.picture.is_ok() {
+                Box::pin(expiries::worked(connection.id, &connection.version)).await;
+            } else {
+                Box::pin(expiries::failed(connection.id, &connection.version, answer.key_trouble)).await;
+            }
+        }
 
         if let Err(error) = settle(person, record, &answer).await {
             laravel::report(error);

@@ -203,6 +203,7 @@ function useServerForm(preset: Preset, access: Access, servers: Server[]) {
         sign_in: preset.signIn,
         header_name: preset.headerName,
         secret: '',
+        expires_on: '',
         client_id: '',
         client_secret: '',
         on_computers: false,
@@ -435,6 +436,7 @@ function WithSecret({ form, app, registrar, onRegister, onManaged }: WithSecretP
                 tokenLabel={usual || app?.id === 'google-maps' ? 'API key' : undefined}
                 header_name={data.header_name}
                 secret={data.secret}
+                expires_on={data.expires_on}
                 errors={errors}
                 onChange={(field, value) => setData(field, value)}
             />

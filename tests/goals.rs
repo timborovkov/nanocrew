@@ -244,7 +244,8 @@ async fn a_failure_is_tried_again_later(app: Application) -> laravel::Result<()>
     go_on(&nano).await?;
     let goal = latest().await?;
     assert_eq!(goal.status, GoalStatus::NeedsYou, "{goal:?}");
-    assert_eq!(heard().await?.len(), 1);
+    // That the key ended, and that the goal waits...
+    assert_eq!(heard().await?.len(), 2);
 
     Ok(())
 }

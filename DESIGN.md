@@ -213,6 +213,8 @@ On a phone the list has the same ground as every page, up to the top edge, and r
 
 A chat with something new since someone last looked has a dot at the end of its second line, before the pin, in `primary` like the badge in the `TabBar`. Its name is one step bolder, and its time and what it says are in the colour of the text instead of the muted one. A status keeps its own colour. The chat that's open never has it.
 
+When a key or sign-in has to be replaced, a dot in `destructive` (`NeedsYou`) leads there: on the account in the sidebar and the `TabBar`, in its menu, and on the page in the list of settings. It goes away once that's done.
+
 What someone pinned is on top, in the order they put it, with a little space below it instead of a title. Below that, the nano or group used last comes first. The pin is under the time of its row. With several, dragging a row moves it, with a finger after a long press, and so does the menu that its pin opens. On a touch screen only what's pinned has one. A pinned artifact is among them, with its nano's name on the second line. Its icon (`AppIcon`), one letter on a colour, is the one it has on a home screen. Pulling a row to the left shows Pin and Archive (`SwipeRow`), and resting a finger on it opens a menu with both, which has a button for screen readers. From six chats on there's a search, because a field above three rows would only be in the way.
 
 The list only has nanos someone works with. What's archived is in the menu of the space (`SpaceMenu`), which opens `ArchivedNanos`, with a search of its own from six on, and a search finds it too, below the others.

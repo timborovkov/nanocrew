@@ -556,12 +556,19 @@ async fn a_failed_run_says_what_to_fix_and_never_repeats_the_provider(app: Appli
         .await?;
     nano_choices::set_model(&nano, owner(&nano).await?, Some((connection.id, "m".to_owned()))).await?;
 
+    {
+        let _http = client::fake().with("*", client::failed_connection());
+        let error = send(&app, &user, &nano).await?.expect("an error");
+        assert!(error.contains("couldn't reach"), "{error}");
+    }
+
     for (status, kind, expected) in [
-        (401, "authentication_error", "key didn't work"),
         (404, "not_found_error", "doesn't know this model"),
         (402, "billing_error", "out of credit"),
         (429, "rate_limit_error", "Try again in a minute"),
         (529, "overloaded_error", "having trouble"),
+        // The last one, because a key that's turned down isn't tried again...
+        (401, "authentication_error", "key didn't work"),
     ] {
         let _http = client::fake().with(
             "api.anthropic.com/*",
@@ -574,10 +581,6 @@ async fn a_failed_run_says_what_to_fix_and_never_repeats_the_provider(app: Appli
         assert!(error.contains(expected), "{status}: {error}");
         assert!(!error.contains("leaky"), "{error}");
     }
-
-    let _http = client::fake().with("*", client::failed_connection());
-    let error = send(&app, &user, &nano).await?.expect("an error");
-    assert!(error.contains("couldn't reach"), "{error}");
 
     Ok(())
 }
